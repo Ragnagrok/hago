@@ -1,0 +1,31 @@
+{-# LANGUAGE FlexibleInstances #-}
+-- Instances for a type constructor applied to types, not only to variables
+-- (FlexibleInstances): one for [Int] and another for [Bool], and one for
+-- Length Meters only, in Units. Two instances a constraint could both be
+-- are refused, so the instance is never a matter of which comes first.
+import Units
+
+class Describe a where
+  describe :: a -> String
+
+instance Describe [Int] where
+  describe xs = "numbers: " ++ show (sum xs)
+
+instance Describe [Bool] where
+  describe bs = "flags: " ++ show (length (filter id bs))
+
+instance Show a => Describe (Maybe [a]) where
+  describe m = maybe "nothing" (\xs -> "a list of " ++ show (length xs)) m
+
+instance Describe (Maybe Int) where
+  describe m = maybe "no number" show m
+
+main :: IO ()
+main = do
+  putStrLn (describe [1, 2, 3 :: Int])
+  putStrLn (describe [True, False, True])
+  putStrLn (describe (Just ['a', 'b', 'c']))
+  putStrLn (describe (Just (5 :: Int)))
+  -- the literal's type is not given: defaulting makes it Int, so Maybe Int
+  putStrLn (describe (Just 7))
+  print (Length 1.5 + Length 2 :: Length Meters, Length 3 * 2 :: Length Meters)

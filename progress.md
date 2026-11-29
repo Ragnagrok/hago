@@ -853,8 +853,16 @@ decided or ordered yet:
 - [ ] **Rank-N types.** Not needed so far: `runST` has a rule of its own, and a lens library can
       use `data Lens s a = Lens (s -> a) (a -> s -> s)`. Like GADTs, they would bring back
       dictionaries where the function given is not known.
-- [ ] **`FlexibleInstances` and `StandaloneDeriving`.** Hugen had `instance Fractional (Expr Fx)`
-      (generalised to every `Expr a` in the port) and standalone deriving clauses.
+- [x] **`FlexibleInstances`.** An instance's type may be a constructor applied to any types:
+      `instance C [Int]` and `instance C [Bool]`, `instance Num (Length Meters)`, with
+      contexts. The instances of a class for a constructor are kept by the constructor and
+      their type ("T Int"), a constraint takes the one that can be it, waits while several can
+      (`C (Maybe _)`) until the rest of the program or defaulting says, and is ambiguous if
+      nothing does. Two instances a constraint could both be are refused, in one module or in
+      two that do not import each other (no `OverlappingInstances`: the instance never depends
+      on which is found first). `examples/flexible-instances.hgo`, with `Units`.
+- [ ] **`StandaloneDeriving`.** Cheap (the derived instance of a type whose constructors are in
+      scope), little needed so far.
 - [x] **`show` of a `Double` is Haskell's:** Go's shortest digits, laid out as `showFloat` does
       (fixed from 0.1 up to 10^7, `1.0e7` and `1.0e-3` outside it), `Infinity` and `NaN`, and
       `-0.0` in parentheses where a negative number has them. Found on the way: arithmetic on

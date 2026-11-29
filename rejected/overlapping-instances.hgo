@@ -1,0 +1,16 @@
+-- expects: the instance C (T a) overlaps C (T Int)
+-- A constraint on T Int could be either instance, and Hago does not choose
+-- between instances (there is no OverlappingInstances).
+class C a where
+  c :: a -> String
+
+data T a = T a
+
+instance C (T a) where
+  c _ = "any"
+
+instance C (T Int) where
+  c _ = "an Int"
+
+main :: IO ()
+main = putStrLn (c (T (1 :: Int)))

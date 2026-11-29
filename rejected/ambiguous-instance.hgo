@@ -1,0 +1,13 @@
+-- expects: ambiguous type: C (Maybe _) could be C (Maybe Bool) or C (Maybe Int)
+-- Nothing says what is in the Maybe, so nothing says which instance it is.
+class C a where
+  c :: a -> String
+
+instance C (Maybe Int) where
+  c _ = "an Int"
+
+instance C (Maybe Bool) where
+  c _ = "a Bool"
+
+main :: IO ()
+main = putStrLn (c Nothing)

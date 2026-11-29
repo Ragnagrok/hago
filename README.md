@@ -122,6 +122,13 @@ label t = traverse step t
       pure (n, x)
 ```
 
+- **An instance's type may be a constructor applied to any types** (`FlexibleInstances`):
+  `instance Describe [Int]` and `instance Describe [Bool]`, or `instance Num (Length Meters)`
+  for metres only. A constraint takes the instance that can be it, and when several can
+  (`Describe (Maybe _)` for `Maybe Int` and `Maybe Bool`), what the rest of the program or
+  defaulting says decides, or the compiler asks for an annotation. Two instances a constraint
+  could both be (`C (T a)` and `C (T Int)`) are refused: Hago never chooses between instances,
+  so the one taken does not depend on which was found first.
 - **`do` works in any monad.** It compiles to straight-line Go in IO, and to `>>=` elsewhere.
   `p <- e` can bind a pattern.
 - **Data types can take a type constructor,** so monad transformers can be written:
@@ -1088,7 +1095,7 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
   every case, as any guards must), a `do`, a lambda, a `case`, an `if` or a `let` as the last
   argument (`when c do ...`, `forM_ xs \x -> ...`), and `import M qualified as N`. A
   `{-# LANGUAGE #-}` pragma may name the extensions Hago has anyway (`BangPatterns`,
-  `LambdaCase`, `TupleSections`, `MultiWayIf`, `BlockArguments`, `EmptyCase`,
+  `LambdaCase`, `TupleSections`, `MultiWayIf`, `BlockArguments`, `FlexibleInstances`, `EmptyCase`,
   `NumericUnderscores`, `MultilineStrings`, `OverloadedRecordDot`, `StrictData` and others);
   any other is refused.
 - `show` of a `Char` or a `String` writes Haskell's escapes (`'\SOH'`, `"\SO\&H"`), and `read`

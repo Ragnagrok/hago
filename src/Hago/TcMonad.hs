@@ -10,7 +10,7 @@ import Control.Monad.Except
 import Control.Monad.State
 import Data.Data (Data)
 import qualified Data.IntMap as IM
-import Data.List (intercalate, nub)
+import Data.List (intercalate, isPrefixOf, nub)
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Hago.Core
@@ -26,7 +26,10 @@ data Env = Env
   , envCons :: M.Map Name ConInfo
   , envTypes :: M.Map Name Int             -- ^ type constructors and their arity
   , envClasses :: M.Map Name ClassInfo
-  , envInsts :: M.Map (Name, Name) InstHead -- ^ by class and type constructor
+  , envInsts :: M.Map (Name, Name) InstHead
+      -- ^ by class and type constructor; an instance whose type is not the
+      -- constructor applied to distinct variables (FlexibleInstances), by
+      -- the constructor and that type, as "T Int" (see 'instancesFor')
   , envGivens :: [(Pred, Dict)]            -- ^ constraints available as dictionary parameters
   , envRecords :: M.Map Name Record        -- ^ the fields of each record type
   , envLocal :: S.Set Name                 -- ^ the local variables in scope
@@ -195,15 +198,90 @@ showPred (IsIn c ts) = unwords (unqual c : map prettyAtom ts)
 -- those of the key, and fresh ones for the variables only the context
 -- fixes. The dependency makes the other types the instance's.
 byInstance :: Env -> InstHead -> Pred -> TC (M.Map Name Type)
-byInstance env ih p@(IsIn c _) = do
-  let keyVars = tyVarsOf (keyOf env (IsIn c (ihHead ih)))
-      kts = case keyOf env p of
-        TCon _ ts -> ts
-        _ -> []
-  others <- mapM (\v -> (,) v <$> fresh) (filter (`notElem` keyVars) (ihVars ih))
-  let s = M.fromList (zip keyVars kts ++ others)
-  zipWithM_ unify (dependents env p) (map (substT s) (dependents env (IsIn c (ihHead ih))))
-  pure s
+byInstance env ih p@(IsIn c _) = case keyOf env (IsIn c (ihHead ih)) of
+  TCon _ hs | all isVar hs -> do
+    let keyVars = tyVarsOf (keyOf env (IsIn c (ihHead ih)))
+        kts = case keyOf env p of
+          TCon _ ts -> ts
+          _ -> []
+    others <- mapM (\v -> (,) v <$> fresh) (filter (`notElem` keyVars) (ihVars ih))
+    let s = M.fromList (zip keyVars kts ++ others)
+    zipWithM_ unify (dependents env p) (map (substT s) (dependents env (IsIn c (ihHead ih))))
+    pure s
+  -- a flexible instance's type: the constraint's must be it, with its
+  -- variables standing for whatever is in their place
+  hk -> do
+    s <- M.fromList <$> mapM (\v -> (,) v <$> fresh) (ihVars ih)
+    unify (substT s hk) (keyOf env p)
+    zipWithM_ unify (dependents env p) (map (substT s) (dependents env (IsIn c (ihHead ih))))
+    pure s
+  where
+    isVar = \case
+      TVar _ -> True
+      _ -> False
+
+-- | The instances of a class for a type constructor: the one for the
+-- constructor applied to variables, or those for it applied to types
+-- (FlexibleInstances), whose keys follow its name and a space.
+instancesFor :: Env -> Name -> Name -> [InstHead]
+instancesFor env c k =
+  [ ih | ((c', k'), ih) <- M.toList (M.takeWhileAntitone (<= (c, k ++ "!")) (M.dropWhileAntitone (< (c, k)) (envInsts env)))
+  , c' == c, k' == k || (k ++ " ") `isPrefixOf` k' ]
+
+-- | The instances that may be the one for a constraint, as far as its type
+-- is known: a type not known yet may be anything.
+candidates :: Env -> Pred -> [InstHead]
+candidates env p@(IsIn c _) = case keyOf env p of
+  TCon kc _ -> [ih | ih <- instancesFor env c kc, mayMatch (keyOf env (IsIn c (ihHead ih))) (keyOf env p)]
+  TFun _ _ -> [ih | ih <- instancesFor env c "->", mayMatch (keyOf env (IsIn c (ihHead ih))) (keyOf env p)]
+  _ -> []
+
+-- | Whether an instance's type (its variables stand for anything) may be a
+-- type whose unknown parts (unification variables) may be anything.
+mayMatch :: Type -> Type -> Bool
+mayMatch h t = case (h, t) of
+  (TVar _, _) -> True
+  (_, TMeta _) -> True
+  (TCon a as, TCon b bs) -> a == b && length as == length bs && and (zipWith mayMatch as bs)
+  (TFun a b, TFun c d) -> mayMatch a c && mayMatch b d
+  (TApp f x, TApp g y) -> mayMatch f g && mayMatch x y
+  (_, TApp _ _) -> True
+  _ -> False
+
+-- | Whether two instances' types are the same for some types in place of
+-- their variables: then a constraint could be either, and both cannot be.
+overlap :: Type -> Type -> Bool
+overlap a b = case go M.empty (rename "l" a) (rename "r" b) of
+    Just _ -> True
+    Nothing -> False
+  where
+    rename tag = substTV' (\v -> TVar (tag ++ v))
+    substTV' f = \case
+      TVar v -> f v
+      TCon k ts -> TCon k (map (substTV' f) ts)
+      TFun x y -> TFun (substTV' f x) (substTV' f y)
+      TApp x y -> TApp (substTV' f x) (substTV' f y)
+      x -> x
+    go s x y = case (walk s x, walk s y) of
+      (TVar v, t) -> bind s v t
+      (t, TVar v) -> bind s v t
+      (TCon k xs, TCon k' ys) | k == k', length xs == length ys -> foldM (\s' (x', y') -> go s' x' y') s (zip xs ys)
+      (TFun x1 x2, TFun y1 y2) -> go s x1 y1 >>= \s' -> go s' x2 y2
+      (TApp x1 x2, TApp y1 y2) -> go s x1 y1 >>= \s' -> go s' x2 y2
+      _ -> Nothing
+    walk s = \case
+      TVar v | Just t <- M.lookup v s -> walk s t
+      t -> t
+    bind s v t
+      | t == TVar v = Just s
+      | v `elem` tyVarsOf (resolve s t) = Nothing
+      | otherwise = Just (M.insert v t s)
+    resolve s = \case
+      TVar v | Just t <- M.lookup v s -> resolve s t
+      TCon k ts -> TCon k (map (resolve s) ts)
+      TFun x y -> TFun (resolve s x) (resolve s y)
+      TApp x y -> TApp (resolve s x) (resolve s y)
+      t -> t
 
 -- | Applies the functional dependencies of the waiting constraints whose
 -- key is known by now, so what they fix is known while checking goes on:
@@ -216,8 +294,8 @@ improve env = do
     let k = keyOf env p
     case [g | (g@(IsIn gc _), _) <- envGivens env, gc == c, keyOf env g == k] of
       g : _ -> zipWithM_ unify (dependents env p) (dependents env g)
-      [] -> case k of
-        TCon kc _ | Just ih <- M.lookup (c, kc) (envInsts env) -> void (byInstance env ih p)
+      [] -> case candidates env p of
+        [ih] -> void (byInstance env ih p)
         _ -> pure ()
 
 -- | Solves every waiting constraint. Constraints on a type constructor are
@@ -252,15 +330,18 @@ solveGen env gen0 = do
         (g, d) : _ -> do
           zipWithM_ unify (dependents env p) (dependents env g)
           solved h d >> pure []
-        [] -> case k of
-          TMeta _ -> pure [(h, p, l)]
-          TCon kc _ | Just ih <- M.lookup (c, kc) (envInsts env) -> do
+        [] -> case (k, candidates env p) of
+          (TMeta _, _) -> pure [(h, p, l)]
+          (_, [ih]) -> do
             s <- byInstance env ih p
             subs <- mapM (\(IsIn c' pts) -> newHole (IsIn c' (map (substT s) pts))) (ihCtx ih)
             solved h (DInst (ihId ih) [s M.! v | v <- ihVars ih] subs)
             pure []
-          TVar _ -> throw ("no instance for (" ++ showPred p ++ "): add it to the type signature")
-          TCon f [] | c == "Enum", f `elem` ["Double", "Float"] ->
+          -- several instances may be it (T Int and T Bool for T _): wait
+          -- until what is not known yet is (see finish)
+          (_, _ : _ : _) -> pure [(h, p, l)]
+          (TVar _, _) -> throw ("no instance for (" ++ showPred p ++ "): add it to the type signature")
+          (TCon f [], _) | c == "Enum", f `elem` ["Double", "Float"] ->
             throw ("no instance for Enum " ++ f ++ ": a range of floating-point numbers is not exact; map over a range of Int instead, as in map (\\i -> fromIntegral i / 10) [0 .. 10]")
           _ | c == "Data.HashTable.Key" ->
                 throw ("no instance for " ++ showPred p ++ ": the keys of a hash table are the types Go compares \
@@ -277,7 +358,9 @@ solveGen env gen0 = do
         ts' <- mapM zonkT ts
         pure (h, IsIn c ts', l)
       let stillMeta = [(h, p, m, l) | (h, p, l) <- deferred', TMeta m <- [keyOf env p]]
-          resolvedNow = [(h, p, l) | (h, p, l) <- deferred', not (isMetaT (keyOf env p))]
+          known = [(h, p, l) | (h, p, l) <- deferred', not (isMetaT (keyOf env p))]
+          -- waiting between instances (FlexibleInstances): T _ for T Int and T Bool
+          (between, resolvedNow) = span' (\(_, p, _) -> length (candidates env p) > 1) known
       -- defaulting may have resolved some of them already
       unless (null resolvedNow) $ modify (\s -> s {stWanted = resolvedNow ++ stWanted s})
       gen' <- close gen stillMeta
@@ -296,8 +379,15 @@ solveGen env gen0 = do
           Nothing -> atLoc l (throw ("ambiguous type: nothing fixes the type with " ++ intercalate ", " cs))
       unless (null ambiguous) $
         modify (\s -> s {stWanted = [(h, p, l) | (h, p, _, l) <- ambiguous] ++ stWanted s})
+      -- those between instances wait for what the rest fixes; when nothing
+      -- more is fixed, nothing will say which instance it is
+      case between of
+        (_, p@(IsIn c _), l) : _ | null ambiguous && null resolvedNow ->
+          atLoc l (throw ("ambiguous type: " ++ showPred p ++ " could be " ++ intercalate " or "
+            [unwords (unqual c : map prettyAtom (ihHead ih)) | ih <- candidates env p] ++ "; a type annotation says which"))
+        _ -> modify (\s -> s {stWanted = between ++ stWanted s})
       let extra = M.toList (M.difference gen' gen)
-      (rest, extra') <- if null ambiguous && null resolvedNow then pure ([], []) else loop gen' []
+      (rest, extra') <- if null ambiguous && null resolvedNow && null between then pure ([], []) else loop gen' []
       pure (preds ++ rest, extra ++ extra')
     -- the variables a generalised constraint's key determines are generalised too
     close gen ds = do

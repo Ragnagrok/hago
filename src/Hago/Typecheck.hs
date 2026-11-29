@@ -5,7 +5,7 @@
 -- the program into the typed core. Laziness is type-directed: an expression
 -- checked against @Lazy t@ is suspended, and a variable of type @Lazy t@ used
 -- where a @t@ is expected is forced. Constraints become dictionaries.
-module Hago.Typecheck (Checked (..), typecheckModule, programOf, primSchemes, pretty) where
+module Hago.Typecheck (Checked (..), typecheckModule, programOf, primSchemes, pretty, instanceText, overlappingHeads) where
 
 import Data.Bifunctor (first)
 import Data.Data (Data, cast, gmapQ)
@@ -940,6 +940,23 @@ closeUp sub solved = everywhere (eraseSkolems . zonk sub) . everywhere fill
       DSuper d s -> DSuper (fillAll d) s
       d -> d
 
+-- | Whether a constraint could be both instances.
+overlappingHeads :: Int -> InstHead -> InstHead -> Bool
+overlappingHeads key a b = overlap (ihHead a !! key) (ihHead b !! key)
+
+instanceText :: Name -> InstHead -> String
+instanceText c ih = unwords (unqual c : map prettyAtom (ihHead ih))
+
+-- | A type as part of a Go name: T Int is T_Int, [Maybe a] List_Maybe_a.
+typeTag :: Type -> String
+typeTag = \case
+  TCon k [] -> tyconId k
+  TCon k ts -> tyconId k ++ concatMap (("_" ++) . typeTag) ts
+  TFun a b -> "Fn_" ++ typeTag a ++ "_" ++ typeTag b
+  TApp f x -> typeTag f ++ "_" ++ typeTag x
+  TVar v -> v
+  _ -> "x"
+
 tyconId :: Name -> String
 tyconId = \case
   "[]" -> "List"
@@ -1036,23 +1053,39 @@ tcModule interactive modName' before ds = do
     let vars = M.fromList [(v, TVar v) | st <- sts, v <- stypeVars st]
     ts <- mapM (fromSType envCl vars) sts
     let keyT = ts !! clsKey ci
-    (k, vs) <- case keyT of
-      TCon k args | all isTVar args, length (nub args) == length args -> pure (k, [v | TVar v <- args])
-      TFun (TVar a) (TVar b) | a /= b -> pure ("->", [a, b])
-      _ -> throw "an instance type must be a type constructor applied to distinct variables"
-    let kind = clsKinds ci !! clsKey ci
+    -- a type constructor applied to types: distinct variables, as Haskell
+    -- 98 asks, or any types (FlexibleInstances), as instance C (T Int)
+    (k, args) <- case keyT of
+      TCon k args -> pure (k, args)
+      TFun a b -> pure ("->", [a, b])
+      _ -> throw "an instance type must be a type constructor applied to types"
+    let vs = nub (concatMap tyVarsOf args)
+        flexible = not (all isTVar args && length vs == length args)
+        kind = clsKinds ci !! clsKey ci
         arity = M.findWithDefault 0 k (envTypes envCl)
-    unless (length vs + kind == arity) $
+    unless (length args + kind == arity) $
       throw ("the instance type must take " ++ show kind ++ " more argument(s) to match the class")
     preds <- contextPreds envCl vars ctx
     -- the other types may only use what the chosen type, or the context, fixes
     let rest = nub (concat [tyVarsOf t | (i, t) <- zip [0 ..] ts, i /= clsKey ci]) \\ vs
     forM_ rest $ \v -> unless (any (\(IsIn _ pts) -> v `elem` concatMap tyVarsOf pts) preds) $
       throw ("the type variable " ++ v ++ " is not fixed by " ++ prettyAtom keyT ++ ", which chooses the instance")
-    pure ((c, k), InstHead ("inst_" ++ c ++ "_" ++ tyconId k) (vs ++ rest) preds ts, ts, (l, body))
+    -- a flexible instance is known by its type too: T Int and T Bool are two
+    let (key, ident)
+          | flexible = (k ++ " " ++ unwords (map prettyAtom args), "inst_" ++ c ++ "_" ++ tyconId k ++ concatMap (("_" ++) . typeTag) args)
+          | otherwise = (k, "inst_" ++ c ++ "_" ++ tyconId k)
+    pure ((c, key), InstHead ident (vs ++ rest) preds ts, ts, (l, body))
   case [key | (key, n) <- M.toList (M.fromListWith (+) ([(key, 1 :: Int) | (key, _, _, _) <- instDecls] ++ [(key, 1) | key <- M.keys (ckInsts before)])), n > 1] of
     ((c, k) : _) -> throw ("duplicate instance " ++ c ++ " " ++ k)
     [] -> pure ()
+  -- two instances a constraint could both be: there is no choosing between
+  -- them (no OverlappingInstances), so the second is refused
+  let allHeads = [(c, ih) | ((c, _), ih) <- M.toList (ckInsts before)] ++ [(c, ih) | ((c, _), ih, _, _) <- instDecls]
+  forM_ instDecls $ \((c, _), ih, _, (l, _)) ->
+    case [ih' | (c', ih') <- allHeads, c' == c, ihId ih' /= ihId ih, overlappingHeads (keyPos envCl c) ih ih'] of
+      ih' : _ -> atLoc l $ throw ("the instance " ++ instanceText c ih ++ " overlaps " ++ instanceText c ih'
+        ++ ": a constraint could be either, and Hago does not choose between instances")
+      [] -> pure ()
   let ownInsts = M.fromList [(key, ih) | (key, ih, _, _) <- instDecls]
       env0 = envCl {envInsts = M.union (ckInsts before) ownInsts}
   -- foreign imports, signatures and bindings

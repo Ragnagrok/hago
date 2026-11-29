@@ -161,13 +161,14 @@ moduleDoc allChecked origins (name, path, src, iface) =
         after = ["Methods with a default definition: " ++ intercalate ", " (map (\m -> "`" ++ m ++ "`") defaults) ++ "." | not (null defaults)]
 
     -- instances of a type of the library, wherever they are defined
-    instancesOf i = case [(key, ih) | (key@(_, k), ih) <- M.toList (ckInsts allChecked), k == i] of
+    -- a flexible instance's key is its constructor and its type, as "T Int"
+    instancesOf i = case [(key, ih) | (key@(_, k), ih) <- M.toList (ckInsts allChecked), takeWhile (/= ' ') k == i] of
       [] -> []
       ihs -> "" : [instanceLine ih ++ from key | (key, ih) <- ihs]
     from key = case M.lookup key origins of
       Just m | m /= name -> "  -- in " ++ m
       _ -> ""
-    builtinInstances = case [ih | ((_, k), ih) <- M.toList (ckInsts (ifChecked iface)), builtinType k, not (bigTuple k)] of
+    builtinInstances = case [ih | ((_, k), ih) <- M.toList (ckInsts (ifChecked iface)), builtinType (takeWhile (/= ' ') k), not (bigTuple k)] of
       [] -> []
       ihs ->
         [ "## Instances for the types the language has", "" ]

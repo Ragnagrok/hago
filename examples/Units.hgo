@@ -1,0 +1,13 @@
+-- Lengths whose unit is a type with no values: see flexible-instances.hgo.
+module Units (Meters, Feet, Length (..)) where
+
+data Meters
+data Feet
+newtype Length u = Length Double deriving (Show, Eq, Ord)
+
+-- metres can be multiplied by a number; the instance is only for metres
+instance Num (Length Meters) where
+  Length a + Length b = Length (a + b)
+  Length a * Length b = Length (a * b)
+  negate (Length a) = Length (negate a)
+  fromInteger n = Length (fromInteger n)

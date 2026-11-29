@@ -24,7 +24,9 @@ import Hago.Rename (Renamed (..), renameModule)
 import Hago.Sink (sinkLocals)
 import Hago.Specialize (specialize)
 import Hago.Syntax
-import Hago.Typecheck (Checked (..), programOf, typecheckModule)
+import Hago.Typecheck (Checked (..), instanceText, overlappingHeads, programOf, typecheckModule)
+import Hago.Core (ClassInfo (..))
+import Hago.TcMonad (InstHead (..))
 import System.Directory (doesFileExist, getCurrentDirectory)
 import System.Environment (lookupEnv)
 import System.FilePath (joinPath, splitDirectories, splitSearchPath, takeDirectory, takeFileName, (<.>), (</>))
@@ -295,7 +297,17 @@ duplicateInstances :: FilePath -> [Checked] -> Either String ()
 duplicateInstances file checked =
   case [(c, k) | ((c, k), n) <- M.toList (M.fromListWith (+) [(key, 1 :: Int) | ck <- checked, key <- M.keys (ckInsts ck)]), n > 1] of
     (c, k) : _ -> Left (file ++ ": two modules define the instance " ++ c ++ " " ++ k)
-    [] -> pure ()
+    [] -> case overlapping of
+      (c, a, b) : _ -> Left (file ++ ": two modules define instances that overlap, " ++ instanceText c a ++ " and " ++ instanceText c b)
+      [] -> pure ()
+  where
+    -- as FlexibleInstances allows: C (T a) in one, C (T Int) in another
+    classes = M.unions (map ckClasses checked)
+    insts = nubOn (\(_, ih) -> ihId ih) [(c, ih) | ck <- checked, ((c, _), ih) <- M.toList (ckInsts ck)]
+    nubOn f = M.elems . M.fromList . map (\x -> (f x, x))
+    overlapping =
+      [ (c, a, b) | ((c, a), i) <- zip insts [0 :: Int ..], ((c', b), j) <- zip insts [0 ..], i < j, c == c'
+      , overlappingHeads (maybe 0 clsKey (M.lookup c classes)) a b ]
 
 generateProgram :: Lines -> FilePath -> [(Name, Checked)] -> Either String String
 generateProgram lns file modules = do
