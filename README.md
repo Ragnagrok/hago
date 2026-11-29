@@ -278,8 +278,19 @@ every name each one exports, with its type and what it does:
 
 The Prelude reads and writes files and standard input: `getContents` and `interact` (which
 read the whole input first), and `readFile`, `writeFile` and `appendFile`, which return an
-`Either String` since they can fail. `getLine` gives `""` at the end of the input, which
-`System.IO.isEOF` tells apart from an empty line.
+`Either IOError` since they can fail. `getLine` gives `""` at the end of the input, which
+`System.IO.isEOF` tells apart from an empty line. An `IOError` has a `kind` (`NotFound`,
+`PermissionDenied`, `AlreadyExists`, `IsADirectory`, `OtherError`), the `path` of the file and
+Go's `message`, so a program tells a file that is not there from one it cannot read without
+reading the message, as Go does with `errors.Is` and Rust with `io::ErrorKind`:
+
+```haskell
+config <- readFile "config.json"
+case config of
+  Left e | e.kind == NotFound -> pure defaults
+  Left e -> error e.message
+  Right s -> parse s
+```
 
 Each class passes through the other transformers, as in mtl, so a function can ask for
 `(MonadReader Config m, MonadState Int m, MonadError String m)` and run on any stack that has
@@ -449,7 +460,9 @@ foreign import go "math.MaxInt32"  maxInt32     :: Int
   the boundary unchanged. `Integer` is a `*big.Int` that is never modified.
 - A Go function that returns `(T, error)` is declared as returning `Either String T`, or
   `IO (Either String T)` if it has effects. One that returns only an `error` is an
-  `Either String ()`.
+  `Either String ()`. Declared with `IOError` instead of `String`, the error comes as the
+  Prelude's `IOError`, whose kind `errors.Is` tells (`fs.ErrNotExist` is `NotFound`), as for a
+  function of `os`: `foreign import go "os.Remove" remove :: String -> IO (Either IOError ())`.
 - `IO ()` means the Go function is called for its effects and its results are ignored.
 - The package is imported from the path before the last dot: `"path/filepath.Join"` imports
   `path/filepath`.

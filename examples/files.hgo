@@ -1,7 +1,11 @@
 -- Files and the command line. Reading or writing a file can fail, so the
--- result is an Either; Data.String works on String without unpacking it.
+-- result is an Either, whose IOError says what kind of error it is;
+-- Data.String works on String without unpacking it.
 import qualified Data.String as S
 import System.Environment
+
+-- A Go function that returns an error, declared to give an IOError.
+foreign import go "os.Symlink" symlink :: String -> String -> IO (Either IOError ())
 
 main :: IO ()
 main = do
@@ -14,6 +18,14 @@ main = do
     Right s -> do
       print (S.length s, S.uncons s, S.isPrefixOf "fir" s, S.stripPrefix "first\n" s)
       print (S.elem 'w' s, S.null s, S.null "", S.replicate 3 "ab", S.concat ["a", "b", "c"])
-    Left err -> putStrLn err
+    Left e -> putStrLn e.message
   missing <- readFile "no/such/file"
-  putStrLn (either (const "no such file") id missing)
+  case missing of
+    Left e | e.kind == NotFound -> putStrLn ("no such file: " ++ e.path)
+    Left e -> putStrLn e.message
+    Right _ -> putStrLn "there after all"
+  directory <- readFile "."
+  print (either (\e -> e.kind) (const OtherError) directory)
+  first <- symlink "notes.txt" "link.txt"
+  again <- symlink "notes.txt" "link.txt"
+  print (first, either (\e -> (e.kind, e.path)) (const (OtherError, "")) again)

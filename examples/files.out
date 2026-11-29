@@ -2,4 +2,6 @@
 Right ()
 (18,Just ('f',"irst\nsecond\nthird"),True,Just "second\nthird")
 (False,False,True,"ababab","abc")
-no such file
+no such file: no/such/file
+IsADirectory
+(Right (),(AlreadyExists,"link.txt"))

@@ -896,12 +896,14 @@ decided or ordered yet:
       of exceptions, `throwIO` or exceptions from other threads, on purpose. Fixed on the way: a
       `main` whose type nothing fixes (`main = ... >> error "..."`, `IO b`) compiled to Go
       without a `main_`; it is now taken at `()`.
-- [ ] **Errors of IO with a type.** `readFile` and the rest give `Either String`, so telling a
-      file that is not there from one that cannot be read means reading the message. An
-      `IOError` with a kind (`NotFound`, `PermissionDenied`, `AlreadyExists`, ...), the path and
-      the message, as Rust's `io::ErrorKind` and Gleam's `FileError`, and foreign functions that
-      return `(T, error)` declared as `Either IOError T`, classified with `errors.Is`. It changes
-      the types of the file functions.
+- [x] **Errors of IO with a type.** `readFile`, `writeFile` and `appendFile` give an
+      `Either IOError`, not an `Either String`: an `IOError` has a `kind` (`NotFound`,
+      `PermissionDenied`, `AlreadyExists`, `IsADirectory`, `OtherError`), the `path` and Go's
+      `message`, as Rust's `io::ErrorKind` and Gleam's `FileError`. A foreign function that
+      returns `(T, error)` and is declared to give an `Either IOError T` gives one too, its kind
+      told by `errors.Is` in the runtime and the value made by code generation, so any binding
+      of `os` has it. `examples/files.hgo` checks every kind but `PermissionDenied`, which
+      depends on who runs it.
 - [ ] **Ideas for libraries, from the user:** lenses (simple ones, or van Laarhoven's at rank 1,
       to see how well they inline) and FRP (events over goroutines and channels, or Yampa's
       arrows at a fixed step, as Hög's update is).

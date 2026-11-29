@@ -31,7 +31,7 @@ main = do
   case args of
     [file] -> do
       s <- readFile file
-      putStrLn (either id (pretty 80) (s >>= decode))
+      putStrLn (either (\e -> e.message) (either id (pretty 80) . decode) s)
     _ -> examples
 
 examples :: IO ()

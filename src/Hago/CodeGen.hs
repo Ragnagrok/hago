@@ -102,13 +102,16 @@ generate runtime prog =
       , "package main"
       , "import (" ]
         ++ baseImports
-        ++ (if concurrent then ["rt_reflect \"reflect\"", "rt_syscall \"syscall\""] else [])
+        ++ (if concurrent then ["rt_reflect \"reflect\""] else [])
         ++ partImports
         ++ [show p | p <- foreignPkgs]
         ++ [")"]
     baseImports =
       [ "rt_bufio \"bufio\""
+      , "rt_errors \"errors\""
       , "rt_fmt \"fmt\""
+      , "rt_fs \"io/fs\""
+      , "rt_syscall \"syscall\""
       , "rt_os \"os\""
       , "rt_debug \"runtime/debug\""
       , "rt_runtime \"runtime\""
@@ -1419,18 +1422,35 @@ foreignParts ctx f targs adapted as0 = (declared, t, goCall, eitherBody)
       ('.' : _, []) -> error ("codegen: the selector " ++ fSymbol f ++ " needs a value to select from")
       _ | fArity f == 0 && not isIO -> sym
       _ -> sym ++ "(" ++ commas as ++ ")"
-    -- a Go function that returns (T, error) is an Either String T; one that
-    -- returns only an error is an Either String ()
+    -- a Go function that returns (T, error) is an Either String T, or an
+    -- Either IOError T (the Prelude's), whose kind rt_ioErrorKind tells; one
+    -- that returns only an error is an Either String () or Either IOError ()
     eitherBody e =
       let targsOf = case e of TCon _ ts -> ts; _ -> []
           unitRight = case declared of
             TCon "IO" [TCon "Either" [_, TCon "()" []]] -> True
             TCon "Either" [_, TCon "()" []] -> True
             _ -> False
+          leftValue = case targsOf of
+            TCon "IOError" [] : _ -> ioErrorValue ctx "hg_err"
+            _ -> "hg_err.Error()"
        in unlines
             [ (if unitRight then "hg_err := " else "hg_v, hg_err := ") ++ goCall
-            , "if hg_err != nil { return " ++ conValue ctx "Left" targsOf ["hg_err.Error()"] ++ " }"
+            , "if hg_err != nil { return " ++ conValue ctx "Left" targsOf [leftValue] ++ " }"
             , "return " ++ conValue ctx "Right" targsOf [if unitRight then "struct{}{}" else "hg_v"] ]
+
+-- | The Prelude's IOError for a Go error: its kind, by its place among
+-- IOErrorKind's constructors (see rt_ioErrorKind), the file, and Go's message.
+ioErrorValue :: Ctx -> String -> String
+ioErrorValue ctx err =
+  conValue ctx "IOError" [] [kindValue, "rt_ioErrorPath(" ++ err ++ ")", err ++ ".Error()"]
+  where
+    kinds = maybe [] diCons (M.lookup "IOErrorKind" (progData (cxProg ctx)))
+    kindTy = goTy ctx (TCon "IOErrorKind" [])
+    kindValue =
+      "func() " ++ kindTy ++ " {\nswitch rt_ioErrorKind(" ++ err ++ ") {\n"
+        ++ concat ["case " ++ show i ++ ":\nreturn " ++ conValue ctx k [] [] ++ "\n" | (i, k) <- zip [0 :: Int ..] (init kinds)]
+        ++ "}\nreturn " ++ conValue ctx (last kinds) [] [] ++ "\n}()"
 
 -- | A Hago function or action already computed, given to a Go function: see
 -- 'foreignArg', which makes better code when it sees the function's source.

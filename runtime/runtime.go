@@ -5,7 +5,9 @@ package main
 
 import (
 	rt_bufio "bufio"
+	rt_errors "errors"
 	rt_fmt "fmt"
+	rt_fs "io/fs"
 	rt_iter "iter"
 	rt_big "math/big"
 	rt_os "os"
@@ -18,6 +20,7 @@ import (
 	rt_strings "strings"
 	rt_sync "sync"
 	rt_atomic "sync/atomic"
+	rt_syscall "syscall"
 	rt_time "time"
 	rt_unsafe "unsafe"
 )
@@ -193,6 +196,36 @@ func rt_appendFile(path string, s string) error {
 	defer f.Close()
 	_, err = f.WriteString(s)
 	return err
+}
+
+// The kind of an error of a file, as its place among the constructors of
+// the Prelude's IOErrorKind, which code generation makes it (see
+// 'foreignParts'), and the file it is about. Keep the order the Prelude's.
+func rt_ioErrorKind(err error) int {
+	switch {
+	case rt_errors.Is(err, rt_fs.ErrNotExist):
+		return 0
+	case rt_errors.Is(err, rt_fs.ErrPermission):
+		return 1
+	case rt_errors.Is(err, rt_fs.ErrExist):
+		return 2
+	case rt_errors.Is(err, rt_syscall.EISDIR):
+		return 3
+	}
+	return 4
+}
+
+func rt_ioErrorPath(err error) string {
+	var pe *rt_fs.PathError
+	if rt_errors.As(err, &pe) {
+		return pe.Path
+	}
+	// a link or a rename: the file it would make
+	var le *rt_os.LinkError
+	if rt_errors.As(err, &le) {
+		return le.New
+	}
+	return ""
 }
 
 // Whether standard input has nothing more to read.

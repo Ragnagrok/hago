@@ -1263,9 +1263,30 @@ print x = putStrLn (show x)
 foreign import go "rt_getContents" getContents :: IO String
 
 -- Reading or writing a file can fail, so the error comes back as a value.
-foreign import go "rt_readFile" readFile :: String -> IO (Either String String)
-foreign import go "rt_writeFile" writeFile :: String -> String -> IO (Either String ())
-foreign import go "rt_appendFile" appendFile :: String -> String -> IO (Either String ())
+foreign import go "rt_readFile" readFile :: String -> IO (Either IOError String)
+foreign import go "rt_writeFile" writeFile :: String -> String -> IO (Either IOError ())
+foreign import go "rt_appendFile" appendFile :: String -> String -> IO (Either IOError ())
+
+-- The error of a file: what kind it is, the file, and Go's message, as
+-- "open notes.txt: no such file or directory".
+--
+--   r <- readFile "notes.txt"
+--   case r of
+--     Left e | e.kind == NotFound -> pure ""
+--     Left e -> putStrLn e.message >> pure ""
+--     Right s -> pure s
+--
+-- A Go function that returns (T, error) and is declared to give an
+-- Either IOError T gives one too (see the README's Calling Go).
+data IOError = IOError {kind :: IOErrorKind, path :: String, message :: String}
+  deriving (Eq, Show)
+
+-- The kind of an error of a file, as Go's errors.Is tells it: fs.ErrNotExist,
+-- fs.ErrPermission, fs.ErrExist and syscall.EISDIR, and OtherError for the
+-- rest, whose message says what it is. The runtime's rt_ioErrorKind gives
+-- the place of each in this list, which has to stay in this order.
+data IOErrorKind = NotFound | PermissionDenied | AlreadyExists | IsADirectory | OtherError
+  deriving (Eq, Show)
 
 -- The whole of standard input, given to f, and what f gives printed. The
 -- input is read in full first: Hago is strict.

@@ -707,15 +707,46 @@ getContents :: IO String
 All of standard input.
 
 ```haskell
-readFile :: String -> IO (Either String String)
+readFile :: String -> IO (Either IOError String)
 ```
 
 Reading or writing a file can fail, so the error comes back as a value.
 
 ```haskell
-writeFile :: String -> String -> IO (Either String ())
-appendFile :: String -> String -> IO (Either String ())
+writeFile :: String -> String -> IO (Either IOError ())
+appendFile :: String -> String -> IO (Either IOError ())
 ```
+
+```haskell
+data IOError = IOError { kind :: IOErrorKind, path :: String, message :: String }
+
+instance Eq IOError
+instance Show IOError
+```
+
+The error of a file: what kind it is, the file, and Go's message, as
+"open notes.txt: no such file or directory".
+
+  r <- readFile "notes.txt"
+  case r of
+    Left e | e.kind == NotFound -> pure ""
+    Left e -> putStrLn e.message >> pure ""
+    Right s -> pure s
+
+A Go function that returns (T, error) and is declared to give an
+Either IOError T gives one too (see the README's Calling Go).
+
+```haskell
+data IOErrorKind = NotFound | PermissionDenied | AlreadyExists | IsADirectory | OtherError
+
+instance Eq IOErrorKind
+instance Show IOErrorKind
+```
+
+The kind of an error of a file, as Go's errors.Is tells it: fs.ErrNotExist,
+fs.ErrPermission, fs.ErrExist and syscall.EISDIR, and OtherError for the
+rest, whose message says what it is. The runtime's rt_ioErrorKind gives
+the place of each in this list, which has to stay in this order.
 
 ```haskell
 interact :: (String -> String) -> IO ()
