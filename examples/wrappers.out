@@ -1,0 +1,4 @@
+([Meters 1.0,Meters 2.5],Just (Meters 3.0),Feet 328.084)
+("Ana",Name {unName = "Bea"})
+a lazy field is not computed
+10

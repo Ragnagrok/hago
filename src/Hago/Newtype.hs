@@ -4,15 +4,18 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
 
--- | Newtypes cost nothing at run time. In a strict language a newtype means
--- what a data type with one constructor and one field means; the keyword
--- only promises that it is free. So after specialisation, when every
--- instance has been chosen by type, each newtype is replaced by the type it
--- wraps: wrapping and unwrapping disappear, and so does the Go struct.
+-- | Newtypes cost nothing at run time, and neither do data types with one
+-- constructor and one strict field: in a strict language the two mean the
+-- same, and the keyword newtype only promises that it is free. So after
+-- specialisation, when every instance has been chosen by type, each of them
+-- is replaced by the type it wraps: wrapping and unwrapping disappear, and
+-- so does the Go struct, and a [Meters] is a Go []float64's list as a
+-- [Double] is.
 --
--- A newtype stays a struct when it cannot be replaced: if it contains itself
+-- One stays a struct when it cannot be replaced: if it contains itself
 -- (newtype Fix f = Fix (f (Fix f))), or if it is passed somewhere without all
 -- its arguments, as the m of StateT s m a, where Go needs a type of its own.
+-- A data type whose field is lazy (~) stays too: the field is a thunk.
 module Hago.Newtype (eraseNewtypes) where
 
 import Data.Data (Data, gmapQ, gmapT)
@@ -30,10 +33,13 @@ eraseNewtypes prog0 = finish (loop (S.fromList acyclic))
   where
     -- every type is resolved now, so the substitution is no longer needed
     prog = (outermost (zonk (progSubst prog0)) prog0) {progSubst = IM.empty}
-    newtypes = M.filter diNewtype (progData prog)
+    newtypes = M.filter wrapper (progData prog)
+    wrapper d = diForeign d == Nothing && (diNewtype d || case diCons d of
+      [k] | Just ci <- M.lookup k (progCons prog), [(False, _)] <- ciFields ci -> True
+      _ -> False)
     field n = case diCons (newtypes M.! n) of
       [k] | [(_, t)] <- ciFields (progCons prog M.! k) -> (k, t)
-      _ -> error "eraseNewtypes: not a newtype"
+      _ -> error "eraseNewtypes: not a type with one constructor and one field"
     acyclic = [n | AcyclicSCC n <- stronglyConnComp [(n, n, conNames (snd (field n))) | n <- M.keys newtypes]]
     arity n = length (diParams (newtypes M.! n))
 

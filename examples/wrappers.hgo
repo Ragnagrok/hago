@@ -1,0 +1,41 @@
+-- A data type with one constructor and one strict field means what a
+-- newtype means, in a strict language, and costs the same: nothing. Both
+-- are replaced by the type they wrap once instances are chosen, so a
+-- Meters is a float64 in the Go, and both may wrap a function that two
+-- values defined in terms of each other share.
+data Meters = Meters Double
+  deriving (Eq, Ord, Show)
+
+newtype Feet = Feet Double
+  deriving (Eq, Ord, Show)
+
+data Name = Name {unName :: String}
+  deriving (Eq, Show)
+
+toFeet :: Meters -> Feet
+toFeet (Meters m) = Feet (m * 3.28084)
+
+-- a lazy field is a thunk, so this one stays a struct
+data Later = Later ~Int
+
+-- two values that need each other, through a function in a data type
+data Step = Step (Int -> Int)
+
+apply :: Step -> Int -> Int
+apply (Step f) x = f x
+
+countdown :: Step -> Int -> Int
+countdown other n = if n == 0 then 0 else 1 + apply other (n - 1)
+
+ping, pong :: Step
+ping = Step (countdown pong)
+pong = Step (countdown ping)
+
+main :: IO ()
+main = do
+  print (map Meters [1, 2.5], maximum [Meters 1, Meters 3], toFeet (Meters 100))
+  let n = Name {unName = "Ana"}
+  print (n.unName, n {unName = "Bea"})
+  case Later (error "never computed") of
+    Later _ -> putStrLn "a lazy field is not computed"
+  print (apply ping 10)

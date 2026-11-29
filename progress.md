@@ -924,6 +924,15 @@ decided or ordered yet:
       at `Double` and `Int`. The conversions are runtime functions Go inlines, as `rt_val` is,
       because a Go conversion of a literal is a constant (`int(float64(float32(2.7)))` does not
       compile). `examples/floats.hgo` prints what GHC does.
+- [x] **`data` with one strict field is a `newtype`.** Measured again first: the README's
+      0.36 s against 0.02 s for fifty million additions was from before a one-constructor
+      `data` was passed by value; both took 0.024 s. What was left was the Go type
+      (`struct{F0 float64}` against `float64`, so a `[Meters]` was not a list of `float64`) and
+      the check of values defined in terms of each other, which exempted a function wrapped in
+      a `newtype` and not one in a `data`. Now both are erased the same way after
+      specialisation and both are exempt; `newtype` stays, for Haskell code, and keeps its
+      check of one constructor with one field. A lazy field keeps its struct. The Prelude's
+      `Sum`, `Product`, `All` and `Any` (`data` here) went with it. Every benchmark the same.
 - [ ] **Found on the way, not done:** `show` of a `Char` or a `String` escapes as Go does
       (`'\x01'`), not as Haskell (`'\SOH'`); `deriving Show` asks for `Show` of every
       parameter, a phantom one too (`newtype Tagged t`); `LambdaCase`, `TupleSections`,

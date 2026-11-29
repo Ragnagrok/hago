@@ -389,20 +389,22 @@ the others: in `map (.name) people`, the type of `people` is known before `(.nam
 As in Haskell 98, an update can change a type parameter that only the updated fields mention:
 setting the `item` of a `Box Int` to a string gives a `Box String`.
 
-## Newtypes are free
+## Newtypes are free, and so is data with one field
 
-In a strict language, `newtype` means the same as `data` with one constructor and one field.
-What the keyword adds is a promise that the wrapper costs nothing, and Hago keeps it. After
-specialisation, when every instance has already been chosen by type, each newtype is replaced by
-the type it wraps. Wrapping, unwrapping and the Go type disappear. `newtype Meters = Meters
-Double` is a `float64` in the Go output, and it keeps its own instances.
+In a strict language, `newtype` means the same as `data` with one constructor and one strict
+field: Haskell needs the keyword because there a `data` adds a value of its own, the box not
+computed yet, and here nothing is computed later. So in Hago the two are the same, and both are
+free. After specialisation, when every instance has already been chosen by type, each is
+replaced by the type it wraps. Wrapping, unwrapping and the Go type disappear: `newtype Meters
+= Meters Double` and `data Meters = Meters Double` are both a `float64` in the Go output, a
+`[Meters]` is a list of `float64`, and each keeps its own instances. A `StateT` compiles to
+plain closures. Both may wrap a function that values defined in terms of each other share
+(`examples/wrappers.hgo`).
 
-With `data`, a loop that adds `Meters` allocates a box at each step. Fifty million additions
-take 0.36 s and 10 MB with `data`, and 0.02 s and 3.7 MB with `newtype`. A `StateT` declared
-with `newtype` compiles to plain closures.
-
-A newtype stays a Go type only if it contains itself (`newtype Fix f = Fix (f (Fix f))`), or if
-it is passed without all its arguments to a data type that takes a type constructor.
+`newtype` stays, so that Haskell code compiles, and still says that the type has one
+constructor with one field. A `data` whose field is lazy (`~`) is not replaced, since its field
+is a thunk, and neither is either kind if it contains itself (`newtype Fix f = Fix (f (Fix f))`)
+or is passed without all its arguments to a data type that takes a type constructor.
 
 ## Synonyms, comprehensions, deriving
 
@@ -459,9 +461,10 @@ func map_[T_a any, T_b any](_arg0 func(T_a) T_b, _arg1 List[T_a]) List[T_b] {
 }
 ```
 
-- **Data types** are kept the cheapest way their shape allows. One with a single constructor
-  is that constructor's struct, passed by value, so `data Meters = Meters Double` costs what
-  `newtype` does; if it is too big for that (more than eight words) or contains itself, a
+- **Data types** are kept the cheapest way their shape allows. One with one constructor and
+  one strict field is the type it wraps (see [Newtypes are free](#newtypes-are-free-and-so-is-data-with-one-field)).
+  One with a single constructor is that constructor's struct, passed by value; if it is too
+  big for that (more than eight words) or contains itself, a
   pointer to the struct, whose fields are read through it. A small sum that does not contain
   itself (`Maybe`, `Either`, `Ordering`) is one struct with a tag, also by value. One with two
   constructors, one without fields (a list, `Data.Map`'s trees), is a pointer, `nil` for the

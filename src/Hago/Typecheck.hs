@@ -1160,8 +1160,10 @@ tcModule interactive modName' before ds = do
         TFun _ _ -> True
         TCon "IO" _ -> True
         TCon c ts
-          | Just di <- M.lookup c allData, diNewtype di, [k] <- diCons di
-          , Just ci <- M.lookup k cons, [(_, ft)] <- ciFields ci ->
+          -- a newtype, or a data type with one constructor and one strict
+          -- field, which means the same and is erased the same way
+          | Just di <- M.lookup c allData, [k] <- diCons di
+          , Just ci <- M.lookup k cons, [(False, ft)] <- ciFields ci ->
               funLike (depth + 1) (substT (M.fromList (zip (ciParams ci) ts)) ft)
         _ -> False
       isValue b = tbArity b == 0 && null (tbDicts b)
