@@ -1,0 +1,15 @@
+-- Numeric: numbers in other bases and with a given number of decimals, and
+-- read back. The output is GHC's, digit for digit; the read functions give
+-- a Maybe where Haskell gives a list.
+import Numeric
+
+main :: IO ()
+main = do
+  print (showHex (255 :: Int) "", showOct (8 :: Int) "", showBin (5 :: Int) "", showInt (0 :: Int) "", showHex (2 ^ 70 :: Integer) "")
+  print (showIntAtBase 2 (\d -> if d == 0 then 'o' else 'x') (5 :: Int) "", showSigned showInt 7 (-3 :: Int) "", showSigned showInt 0 (-3 :: Int) "")
+  let xs = [0, 0.25, 0.35, 1.5, 2.5, 3.14159, 1234.5, 0.001, 1.0e-2, 9.995, 123456789.123, 1.0e22, -2.5, -0.0] :: [Double]
+  mapM_ (\x -> print (showFFloat (Just 2) x "", showFFloat (Just 0) x "", showFFloat Nothing x "", showEFloat (Just 2) x "", showEFloat Nothing x "", showGFloat (Just 2) x "", showEFloat (Just 0) x "")) xs
+  print (showFFloatAlt (Just 0) (2.5 :: Double) "", showGFloatAlt Nothing (3 :: Double) "", showFloat (0.1 :: Float) "", showFFloat (Just 3) (0.1 :: Float) "")
+  print (showFFloat (Just 2) (1 / 0 :: Double) "", showEFloat Nothing (0 / 0 :: Double) "")
+  print (readHex "ff rest" :: Maybe (Int, String), readOct "17" :: Maybe (Int, String), readDec "42x" :: Maybe (Integer, String), readBin "1011" :: Maybe (Int, String), readHex "zz" :: Maybe (Int, String))
+  print (readSigned readDec "  -12 rest" :: Maybe (Int, String), readFloat "2.5e-3 x" :: Maybe (Double, String), readFloat "12." :: Maybe (Double, String), readFloat "Infinity" :: Maybe (Double, String))

@@ -3,6 +3,7 @@
 [0,1,14,127,32,1,27,65,65,65]
 (31,"\x0eH is two characters, \x01 one; Ӓ5")
 one, two
+(("",1),["","a"],True)
 Roses are red,
   "violets" are blue;
 a tab	here.

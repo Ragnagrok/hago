@@ -55,6 +55,7 @@ libraryModules = M.fromList
   , ("Data.Vector", $(embedFile "lib/Data/Vector.hgo"))
   , ("Data.Iter", $(embedFile "lib/Data/Iter.hgo"))
   , ("Data.Ratio", $(embedFile "lib/Data/Ratio.hgo"))
+  , ("Numeric", $(embedFile "lib/Numeric.hgo"))
   , ("Data.Time", $(embedFile "lib/Data/Time.hgo"))
   , ("Text.Regex", $(embedFile "lib/Text/Regex.hgo"))
   , ("Data.String.Builder", $(embedFile "lib/Data/String/Builder.hgo"))
@@ -110,7 +111,8 @@ runtime = Runtime
       , $(embedFile "runtime/lib_http.go")
       , $(embedFile "runtime/lib_mutable.go")
       , $(embedFile "runtime/lib_bits.go")
-      , $(embedFile "runtime/lib_exception.go") ]
+      , $(embedFile "runtime/lib_exception.go")
+      , $(embedFile "runtime/lib_numeric.go") ]
   }
   where
     part src = RuntimePart (afterMarker src) (definedIn src) (importsOf src)

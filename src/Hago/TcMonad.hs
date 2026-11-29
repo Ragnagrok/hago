@@ -324,7 +324,7 @@ solveGen env gen0 = do
 -- equality, order or showing.
 defaultFor :: [Name] -> Maybe Type
 defaultFor cs
-  | any (`elem` ["Fractional", "Floating", "RealFrac"]) cs = Just tDouble
+  | any (`elem` ["Fractional", "Floating", "RealFrac", "RealFloat"]) cs = Just tDouble
   | any (`elem` ["Num", "Integral", "Real"]) cs = Just tInt
   | all (`elem` ["Eq", "Ord", "Show"]) cs = Just tUnit
   | otherwise = Nothing

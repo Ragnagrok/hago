@@ -88,7 +88,7 @@ lexer src = fieldDots . bangs src <$> go 1 1 src
       | ch == '\'' = case lexChar cs of
           Just (Just v, n, '\'' : rest) -> emit (TChar v) (n + 2) rest
           _ -> Left (pos ++ ": bad character literal")
-      | '"' : '"' : r <- cs = multiline l (c + 3) "" r
+      | ch == '"', '"' : '"' : r <- cs = multiline l (c + 3) "" r
       | ch == '"' = lexString l (c + 1) "" cs
       | ch `elem` "()[],;`{}" = emit (TSpecial [ch]) 1 cs
       | symChar ch =
@@ -197,7 +197,9 @@ extensions =
 multilineText :: String -> String
 multilineText raw = dropEnd (dropStart (intercalate "\n" (first : map strip rest)))
   where
-    first : rest = splitLines (collapse raw)
+    (first, rest) = case splitLines (collapse raw) of
+      l : ls -> (l, ls)
+      [] -> ([], [])
     collapse = \case
       '\\' : '\\' : r -> '\\' : '\\' : collapse r
       '\\' : r@(x : _) | isSpace x, '\\' : r' <- dropWhile isSpace r -> collapse r'

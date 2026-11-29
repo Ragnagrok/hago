@@ -1,0 +1,225 @@
+-- Numbers as text in other bases and with a given number of decimals, and
+-- text read back as numbers: Haskell's Numeric.
+--
+--   showHex 255 ""                -- "ff"
+--   showFFloat (Just 2) 3.14159 "" -- "3.14"
+--   readHex "ff rest"             -- Just (255, " rest")
+--
+-- The show functions give a ShowS, as Haskell's do, so they chain with (.)
+-- and end with "". The read functions give Maybe a number and the rest of
+-- the text, where Haskell gives a list of them: there is never more than one
+-- way to read a number.
+--
+-- A negative number in another base fails, as in Haskell: the program
+-- should have seen to its sign (showSigned does).
+module Numeric
+  ( showSigned, showInt, showHex, showOct, showBin, showIntAtBase
+  , showEFloat, showFFloat, showGFloat, showFFloatAlt, showGFloatAlt, showFloat
+  , readSigned, readInt, readDec, readOct, readHex, readBin, readFloat
+  ) where
+
+import Data.Char (isHexDigit)
+import qualified Data.String as S
+
+-- Whole numbers --------------------------------------------------------------
+
+-- A number with its sign: in parentheses when it is negative and the
+-- precedence around it is above 6, as show does.
+--
+--   showSigned showInt 7 (-3) ""   -- "(-3)"
+showSigned :: Real a => (a -> ShowS) -> Int -> a -> ShowS
+showSigned showPos p x
+  | x < 0 = showParen (p > 6) (showChar '-' . showPos (negate x))
+  | otherwise = showPos x
+
+showInt, showHex, showOct, showBin :: Integral a => a -> ShowS
+showInt n = showIntAtBase 10 digit n
+showHex n = showIntAtBase 16 digit n
+showOct n = showIntAtBase 8 digit n
+showBin n = showIntAtBase 2 digit n
+
+-- A number in a base, each digit made by the function given.
+--
+--   showIntAtBase 2 (\d -> if d == 0 then 'o' else 'x') 5 ""   -- "xox"
+showIntAtBase :: Integral a => a -> (Int -> Char) -> a -> ShowS
+showIntAtBase base toChar n rest
+  | base <= 1 = error "Numeric.showIntAtBase: the base must be 2 or more"
+  | n < 0 = error "Numeric.showIntAtBase: a negative number"
+  | otherwise = pack (go n []) ++ rest
+  where
+    go m acc =
+      let (q, r) = quotRem m base
+          acc' = toChar (toInt r) : acc
+       in if q == 0 then acc' else go q acc'
+
+-- 0-9 and a-z.
+digit :: Int -> Char
+digit d = if d < 10 then chr (ord '0' + d) else chr (ord 'a' + d - 10)
+
+-- Decimals -------------------------------------------------------------------
+
+-- With an exponent: showEFloat (Just 2) 1234.5 "" is "1.23e3", and with
+-- Nothing, as many digits as the number needs.
+showEFloat :: RealFloat a => Maybe Int -> a -> ShowS
+showEFloat decs x = showString (formatFloat Exponent decs False x)
+
+-- Without one: showFFloat (Just 2) 3.14159 "" is "3.14", and
+-- showFFloat Nothing 1.0e-2 "" is "0.01".
+showFFloat :: RealFloat a => Maybe Int -> a -> ShowS
+showFFloat decs x = showString (formatFloat Fixed decs False x)
+
+-- Without an exponent between 0.1 and 10^7, with one elsewhere, as show.
+showGFloat :: RealFloat a => Maybe Int -> a -> ShowS
+showGFloat decs x = showString (formatFloat Generic decs False x)
+
+-- The same, with the point even when there are no decimals after it:
+-- showFFloatAlt (Just 0) 2.5 "" is "2.", where showFFloat gives "2".
+showFFloatAlt, showGFloatAlt :: RealFloat a => Maybe Int -> a -> ShowS
+showFFloatAlt decs x = showString (formatFloat Fixed decs True x)
+showGFloatAlt decs x = showString (formatFloat Generic decs True x)
+
+-- As show, without the parentheses of a negative number.
+showFloat :: RealFloat a => a -> ShowS
+showFloat x = showString (formatFloat Generic Nothing False x)
+
+data Format = Exponent | Fixed | Generic
+
+-- GHC's formatRealFloatAlt, from the shortest digits that make the same
+-- number (Go's), rounded to the decimals asked for, half to even: so these
+-- give what GHC's give, digit for digit.
+formatFloat :: RealFloat a => Format -> Maybe Int -> Bool -> a -> String
+formatFloat fmt decs alt x
+  | isNaN x = "NaN"
+  | isInfinite x = if x < 0 then "-Infinity" else "Infinity"
+  | x < 0 || isNegativeZero x = "-" ++ pack (format fmt (digitsOf (negate x)))
+  | otherwise = pack (format fmt (digitsOf x))
+  where
+    bits = if floatDigits x <= 24 then 32 else 64
+    digitsOf y =
+      let d = toDouble y
+       in (map (\c -> ord c - ord '0') (unpack (goDigits d bits)), goExponent d bits)
+    format f (is, e) = case f of
+      Generic -> format (if e < 0 || e > 7 then Exponent else Fixed) (is, e)
+      Exponent -> exponent is e
+      Fixed -> fixed is e
+    -- d.ddde±n
+    exponent is e = case decs of
+      Nothing -> case map toDigit is of
+        ['0'] -> unpack "0.0e0"
+        [d] -> d : unpack (".0e" ++ show (e - 1))
+        d : ds -> d : '.' : ds ++ unpack ("e" ++ show (e - 1))
+        [] -> unpack "0.0e0"
+      Just dec | dec <= 0 -> case is of
+        [0] -> unpack "0e0"
+        _ ->
+          let (ei, is') = roundTo 1 is
+           in case map toDigit (if ei > 0 then dropLast is' else is') of
+                n : _ -> n : unpack ("e" ++ show (e - 1 + ei))
+                [] -> unpack "0e0"
+      Just dec ->
+        let dec' = max dec 1
+         in case is of
+              [0] -> '0' : '.' : replicate dec' '0' ++ unpack "e0"
+              _ ->
+                let (ei, is') = roundTo (dec' + 1) is
+                 in case map toDigit (if ei > 0 then dropLast is' else is') of
+                      d : ds -> d : '.' : ds ++ unpack ("e" ++ show (e - 1 + ei))
+                      [] -> unpack "0e0"
+    -- ddd.ddd
+    fixed is e = case decs of
+      Nothing
+        | e <= 0 -> unpack "0." ++ replicate (negate e) '0' ++ map toDigit is
+        | otherwise -> point e [] (map toDigit is)
+      Just dec ->
+        let dec' = max dec 0
+         in if e >= 0
+              then
+                let (ei, is') = roundTo (dec' + e) is
+                    (ls, rs) = splitAt (e + ei) (map toDigit is')
+                 in nonEmpty ls ++ (if null rs && not alt then [] else '.' : rs)
+              else
+                let (ei, is') = roundTo dec' (replicate (negate e) 0 ++ is)
+                 in case map toDigit (if ei > 0 then is' else 0 : is') of
+                      d : ds -> d : (if null ds && not alt then [] else '.' : ds)
+                      [] -> ['0']
+    -- the digits with the point after the first e of them
+    point 0 before after = nonEmpty (reverse before) ++ '.' : nonEmpty after
+    point n before [] = point (n - 1) ('0' : before) []
+    point n before (r : rs) = point (n - 1) (r : before) rs
+    nonEmpty ds = if null ds then ['0'] else ds
+    toDigit d = chr (ord '0' + d)
+
+-- The digits rounded to n of them, half to even, and 1 if that carried one
+-- more digit in front (9.99 to 10.0).
+roundTo :: Int -> [Int] -> (Int, [Int])
+roundTo n is = case go n True is of
+    (0, ds) -> (0, ds)
+    (_, ds) -> (1, 1 : ds)
+  where
+    go k _ [] = (0, replicate k 0)
+    go 0 evenBefore (x : xs) = (if x == 5 && evenBefore && all (== 0) xs then 0 else if x >= 5 then 1 else 0, [])
+    go k _ (i : xs) =
+      let (c, ds) = go (k - 1) (even i) xs
+          i' = c + i
+       in if i' == 10 then (1, 0 : ds) else (0, i' : ds)
+
+dropLast :: [a] -> [a]
+dropLast xs = case xs of
+  [] -> []
+  [_] -> []
+  y : ys -> y : dropLast ys
+
+foreign import go "rt_floatDigits" goDigits :: Double -> Int -> String
+foreign import go "rt_floatExponent" goExponent :: Double -> Int -> Int
+
+-- Reading ----------------------------------------------------------------------
+
+-- A number with an optional minus before it, after spaces, read by the
+-- function given: readSigned readDec "-12 rest" is Just (-12, " rest").
+readSigned :: Real a => (String -> Maybe (a, String)) -> String -> Maybe (a, String)
+readSigned readPos s =
+  let t = S.dropWhile isSpace s
+   in case S.uncons t of
+        Just ('-', rest) -> fmap (\(x, r) -> (negate x, r)) (readPos (S.dropWhile isSpace rest))
+        _ -> readPos t
+
+-- Digits in a base, at least one: the base, which characters are digits,
+-- and the value of each.
+readInt :: Num a => a -> (Char -> Bool) -> (Char -> Int) -> String -> Maybe (a, String)
+readInt base isDigitOf valueOf s =
+  let (ds, rest) = S.span isDigitOf s
+   in if S.null ds then Nothing else Just (foldl (\acc c -> acc * base + fromInteger (valueOf c)) 0 (unpack ds), rest)
+
+readDec, readOct, readHex, readBin :: (Eq a, Num a) => String -> Maybe (a, String)
+readDec s = readInt 10 isDigit value s
+readOct s = readInt 8 (\c -> c >= '0' && c <= '7') value s
+readHex s = readInt 16 isHexDigit value s
+readBin s = readInt 2 (\c -> c == '0' || c == '1') value s
+
+value :: Char -> Int
+value c
+  | c >= 'a' = ord c - ord 'a' + 10
+  | c >= 'A' = ord c - ord 'A' + 10
+  | otherwise = ord c - ord '0'
+
+-- A decimal number without a sign, as Haskell writes one: 12, 1.5, 2.5e-3.
+readFloat :: RealFrac a => String -> Maybe (a, String)
+readFloat s = do
+  let (whole, r1) = S.span isDigit s
+  if S.null whole then Nothing else do
+    let (frac, r2) = case S.uncons r1 of
+          Just ('.', r) | (ds, r') <- S.span isDigit r, not (S.null ds) -> ("." ++ ds, r')
+          _ -> ("", r1)
+        (ex, r3) = case S.uncons r2 of
+          Just (e, r) | e == 'e' || e == 'E' ->
+            let (sign, r') = case S.uncons r of
+                  Just (c, r'') | c == '-' || c == '+' -> (pack [c], r'')
+                  _ -> ("", r)
+                (ds, r'') = S.span isDigit r'
+             in if S.null ds then ("", r2) else ("e" ++ sign ++ ds, r'')
+          _ -> ("", r2)
+    case goParseFloat (whole ++ frac ++ ex) 64 of
+      Right d -> Just (fromDouble d, r3)
+      Left _ -> Nothing
+
+foreign import go "strconv.ParseFloat" goParseFloat :: String -> Int -> Either String Double

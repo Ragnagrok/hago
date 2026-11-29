@@ -200,7 +200,10 @@ still lives with:
   where Haskell has `fromRational`: a decimal literal is a `Double`, and `realToFrac` (a `Float`
   as a `Double`, an `Int` as a `Float`) goes through one, without making a fraction of big
   numbers. `RealFrac` is what `truncate`, `round`, `floor` and `ceiling` take, with Haskell's
-  types (`(RealFrac a, Integral b) => a -> b`).
+  types (`(RealFrac a, Integral b) => a -> b`), and `RealFloat` has `isNaN`, `isInfinite`,
+  `isNegativeZero` and `floatDigits`. `ShowS`, `shows`, `showString`, `showChar` and
+  `showParen` are there for code that builds text from the right, though `showsPrec` gives a
+  `String`.
 - **`foldl` is strict,** because the language is, so there is no `foldl'`.
 - **`String` is not `[Char]`.**
 
@@ -294,6 +297,7 @@ every name each one exports, with its type and what it does:
 | `System.Environment` | `getArgs`, `getProgName` |
 | `System.IO` | `stdin`, `stdout`, `stderr`, `hPutStrLn`, `hPrint`, `isEOF`, and the rest of Haskell's names for the three standard handles |
 | `System.Exit` | `exitWith`, `exitSuccess`, `exitFailure`, which run the cleanups first |
+| `Numeric` | `showHex`, `showOct`, `showBin`, `showIntAtBase`, `showSigned`, `showFFloat`, `showEFloat`, `showGFloat` (what GHC gives, digit for digit), and `readHex`, `readOct`, `readDec`, `readSigned`, `readFloat`, which give a `Maybe` where Haskell gives a list |
 | `Control.Exception` | `try`, `evaluate`, `bracket`, `bracket_`, `finally`, `onException`: see [Failures and cleanup](#failures-and-cleanup) |
 | `System.Random` | `StdGen` (SplitMix64), `mkStdGen`, `randomR`, `random`, `randomRs`, `randoms`, `split`; in IO `newStdGen`, `randomRIO`, seeded by the clock or by `HAGO_RANDOM_SEED` |
 | `Control.Concurrent` | `forkIO`, `threadDelay`, `yield`, `getNumCapabilities`; `MVar` with `takeMVar`, `putMVar`, `readMVar`, the `try` versions, `modifyMVar_`, `modifyMVar`, `withMVar` |

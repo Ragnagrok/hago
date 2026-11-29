@@ -933,6 +933,16 @@ decided or ordered yet:
       specialisation and both are exempt; `newtype` stays, for Haskell code, and keeps its
       check of one constructor with one field. A lazy field keeps its struct. The Prelude's
       `Sum`, `Product`, `All` and `Any` (`data` here) went with it. Every benchmark the same.
+- [x] **`Numeric`, `RealFloat` and `ShowS`.** `showHex`, `showOct`, `showBin`, `showIntAtBase`,
+      `showSigned`, and `showFFloat`, `showEFloat`, `showGFloat` and their `Alt` versions, a
+      port of GHC's `formatRealFloatAlt` over Go's shortest digits, rounded half to even, so
+      they print what GHC does digit for digit (`examples/numeric.hgo` is diffed against
+      GHC); `readHex`, `readOct`, `readDec`, `readBin`, `readInt`, `readSigned` and
+      `readFloat` give a `Maybe` where Haskell gives a list. The Prelude got `RealFloat`
+      (`isNaN`, `isInfinite`, `isNegativeZero`, `floatDigits`) and `ShowS` with `shows`,
+      `showString`, `showChar` and `showParen`; its own `readSigned`, used by `Read`, is
+      `readNumber` now. Fixed on the way: since the last commit, `""` right after a bracket or
+      a comma was read as the start of a `"""` string.
 - [ ] **Found on the way, not done:** `show` of a `Char` or a `String` escapes as Go does
       (`'\x01'`), not as Haskell (`'\SOH'`); `deriving Show` asks for `Show` of every
       parameter, a phantom one too (`newtype Tagged t`); `LambdaCase`, `TupleSections`,

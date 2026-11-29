@@ -68,6 +68,8 @@ main = do
   print (map fromEnum controls)
   print (length (unpack separated), separated)
   putStrLn gapped
+  -- an empty string right after a bracket or a comma is not the start of """
+  print (("", 1), ["", "a"], [1, 2] == [1, 2] || "" == "")
   putStrLn poem
   let !s = add 1 2
   !t <- pure (s * 2)

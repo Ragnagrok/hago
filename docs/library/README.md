@@ -51,6 +51,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Data.Vector.Mutable](Data.Vector.Mutable.md) | Mutable vectors: a fixed number of elements, each read and written in constant time. |
 | [Data.Word](Data.Word.md) | Unsigned integers of fixed sizes, as Haskell's Data.Word: Go's uint8, uint16, uint32, uint64 and uint. |
 | [Network.HTTP](Network.HTTP.md) | Asking web servers for pages, with Go's net/http: get and post, with the whole answer read. |
+| [Numeric](Numeric.md) | Numbers as text in other bases and with a given number of decimals, and text read back as numbers: Haskell's Numeric. |
 | [System.Environment](System.Environment.md) | The command line. |
 | [System.Exit](System.Exit.md) | Ending the program with a status: 0 for success, anything else for a failure, which the shell sees in $?. |
 | [System.IO](System.IO.md) | The standard handles, for writing to standard error and testing for the end of standard input. |

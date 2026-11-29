@@ -130,6 +130,23 @@ class Show a where
   show x = showsPrec 0 x
   showsPrec _ x = show x
 
+-- Text built from the right, as Haskell's: showString "x = " . shows 3 $ ""
+-- is "x = 3". showsPrec gives a String here, so these are for code that
+-- builds with them, and for Numeric's functions, which give a ShowS.
+type ShowS = String -> String
+
+shows :: Show a => a -> ShowS
+shows x s = show x ++ s
+
+showChar :: Char -> ShowS
+showChar c s = pack [c] ++ s
+
+showString :: String -> ShowS
+showString t s = t ++ s
+
+showParen :: Bool -> ShowS -> ShowS
+showParen b p = if b then showChar '(' . p . showChar ')' else p
+
 -- Used by derived instances.
 thenCmp :: Ordering -> Lazy Ordering -> Ordering
 thenCmp x y = x <> y
@@ -506,6 +523,29 @@ instance Real Float where
   toDouble x = goFloat64 x
 
 instance RealFrac Float
+
+-- The floating-point numbers: NaN, the infinities and -0.0 are among their
+-- values, and floatDigits is how many binary digits they keep (53 for a
+-- Double, 24 for a Float).
+class (RealFrac a, Floating a) => RealFloat a where
+  isNaN, isInfinite, isNegativeZero :: a -> Bool
+  floatDigits :: a -> Int
+
+foreign import go "math.IsNaN" goIsNaN :: Double -> Bool
+foreign import go "math.IsInf" goIsInf :: Double -> Int -> Bool
+foreign import go "math.Signbit" goSignbit :: Double -> Bool
+
+instance RealFloat Double where
+  isNaN x = goIsNaN x
+  isInfinite x = goIsInf x 0
+  isNegativeZero x = x == 0 && goSignbit x
+  floatDigits _ = 53
+
+instance RealFloat Float where
+  isNaN x = goIsNaN (goFloat64 x)
+  isInfinite x = goIsInf (goFloat64 x) 0
+  isNegativeZero x = x == 0 && goSignbit (goFloat64 x)
+  floatDigits _ = 24
 
 -- Other built-in types ---------------------------------------------------------
 
@@ -1107,8 +1147,8 @@ readParens p d s = p d s <|> inParens
 
 -- | A number with an optional sign; a negative one only where show would
 -- leave it without parentheses.
-readSigned :: (String -> Maybe a) -> Int -> [Char] -> Maybe (a, [Char])
-readSigned number d s = case lexToken s of
+readNumber :: (String -> Maybe a) -> Int -> [Char] -> Maybe (a, [Char])
+readNumber number d s = case lexToken s of
     Just (t, rest)
       | t == ['-'] -> if d > 6 then Nothing else unsigned "-" rest
       | t == ['+'] -> unsigned "+" rest
@@ -1128,16 +1168,16 @@ fromRight (Right x) = Just x
 fromRight (Left _) = Nothing
 
 instance Read Int where
-  readsPrec = readParens (readSigned (\t -> fromRight (goAtoi t)))
+  readsPrec = readParens (readNumber (\t -> fromRight (goAtoi t)))
 
 instance Read Integer where
-  readsPrec = readParens (readSigned (\t -> fromRight (integerParse t)))
+  readsPrec = readParens (readNumber (\t -> fromRight (integerParse t)))
 
 instance Read Double where
-  readsPrec = readParens (readSigned (\t -> fromRight (goParseFloat t 64)))
+  readsPrec = readParens (readNumber (\t -> fromRight (goParseFloat t 64)))
 
 instance Read Float where
-  readsPrec = readParens (readSigned (\t -> fmap goFloat32 (fromRight (goParseFloat t 32))))
+  readsPrec = readParens (readNumber (\t -> fmap goFloat32 (fromRight (goParseFloat t 32))))
 
 instance Read Char where
   readsPrec = readParens (\_ s -> do

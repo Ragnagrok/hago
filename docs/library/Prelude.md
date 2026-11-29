@@ -133,6 +133,21 @@ class Show a where
 Methods with a default definition: `show`, `showsPrec`.
 
 ```haskell
+type ShowS = String -> String
+```
+
+Text built from the right, as Haskell's: showString "x = " . shows 3 $ ""
+is "x = 3". showsPrec gives a String here, so these are for code that
+builds with them, and for Numeric's functions, which give a ShowS.
+
+```haskell
+shows :: Show a => a -> String -> String
+showChar :: Char -> String -> String
+showString :: String -> String -> String
+showParen :: Bool -> (String -> String) -> String -> String
+```
+
+```haskell
 thenCmp :: Ordering -> Lazy Ordering -> Ordering
 ```
 
@@ -418,6 +433,24 @@ goFloat32 :: Double -> Float
 goIntToFloat :: Int -> Float
 ```
 
+```haskell
+class (RealFrac a, Floating a) => RealFloat a where
+  isNaN :: a -> Bool
+  isInfinite :: a -> Bool
+  isNegativeZero :: a -> Bool
+  floatDigits :: a -> Int
+```
+
+The floating-point numbers: NaN, the infinities and -0.0 are among their
+values, and floatDigits is how many binary digits they keep (53 for a
+Double, 24 for a Float).
+
+```haskell
+goIsNaN :: Double -> Bool
+goIsInf :: Double -> Int -> Bool
+goSignbit :: Double -> Bool
+```
+
 ## Functor, Applicative, Monad
 
 ```haskell
@@ -654,7 +687,7 @@ readParens :: (Int -> [Char] -> Maybe (a, [Char])) -> Int -> [Char] -> Maybe (a,
 A reader that also takes its value in parentheses, at any precedence.
 
 ```haskell
-readSigned :: (String -> Maybe a) -> Int -> [Char] -> Maybe (a, [Char])
+readNumber :: (String -> Maybe a) -> Int -> [Char] -> Maybe (a, [Char])
 ```
 
 A number with an optional sign; a negative one only where show would
@@ -895,6 +928,8 @@ instance Real Double
 instance Real Float
 instance Real Int
 instance Real Integer
+instance RealFloat Double
+instance RealFloat Float
 instance RealFrac Double
 instance RealFrac Float
 instance Semigroup ()
