@@ -7,12 +7,38 @@ module Hago.Derive (expandDeriving) where
 
 import Data.Char (isAlpha)
 import Data.List (intercalate, nub)
+import qualified Data.Map as M
 import Hago.Syntax
 
-expandDeriving :: [Decl] -> Either String [Decl]
-expandDeriving ds = (ds ++) . concat <$> mapM derive [d | DData d <- ds]
+-- | The instances of deriving clauses, and of deriving instance declarations
+-- (StandaloneDeriving), for a type of this module or one an import gives
+-- with its constructors (imported).
+expandDeriving :: M.Map Name DataDecl -> [Decl] -> Either String [Decl]
+expandDeriving imported ds = do
+  clauses <- concat <$> mapM derive [d | DData d <- ds]
+  standalones <- mapM standalone [(l, ctx, c, t) | DDeriving l ctx c t <- ds]
+  pure ([d | d <- ds, not (isStandalone d)] ++ clauses ++ standalones)
   where
     derive d = mapM (instanceFor precedenceOf d) (ddDeriving d)
+    datas = M.union (M.fromList [(ddName d, d) | DData d <- ds]) imported
+    isStandalone = \case
+      DDeriving {} -> True
+      _ -> False
+    -- the instance a clause would make, for the type and with the context
+    -- written: deriving instance Show (T Int) needs no Show a
+    standalone (l, ctx, c, t) = case headOf t of
+      Just n | Just d <- M.lookup n datas -> do
+        derived <- instanceFor precedenceOf d c
+        case derived of
+          DInstance _ _ c' _ methods -> pure (DInstance l ctx c' [t] methods)
+          other -> pure other
+      Just n -> Left (maybe "" ((++ ": ") . showLoc) l ++ "cannot derive " ++ unqual c ++ " for " ++ unqual n
+        ++ ": its constructors are not in scope (a type of another module needs them exported, as " ++ unqual n ++ " (..))")
+      Nothing -> Left (maybe "" ((++ ": ") . showLoc) l ++ "cannot derive " ++ unqual c ++ ": the instance must be for a data type")
+    headOf = \case
+      STCon n _ -> Just n
+      STApp h _ -> headOf h
+      _ -> Nothing
     -- an infix constructor is shown at the precedence it was declared with
     precedenceOf k = case [p | DFixity _ p ks <- ds, k `elem` ks] of
       p : _ -> p

@@ -135,6 +135,7 @@ data Decl
   | DBind Name [Clause]
   | DFixity Assoc Int [Name]
   | DForeign Bool String Name SType   -- ^ sequential (see 'Hago.Core.Foreign'), Go symbol, Hago name, type
+  | DDeriving (Maybe Loc) Context Name SType   -- ^ deriving instance ctx => C t (StandaloneDeriving)
   deriving (Eq, Show, Data)
 
 isConName :: Name -> Bool

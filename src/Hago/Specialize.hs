@@ -353,6 +353,8 @@ desugarDo m d r = go
       [CSExpr _ e] -> e
       CSExpr a e : rest -> CApp (bindAt a) [e, CLam [("_unused", a)] (mt r) (go rest)]
       CSBind x a e : rest -> CApp (bindAt a) [e, CLam [(x, a)] (mt r) (go rest)]
+      -- a line's mark is for IO's statements only: here it would be a let
+      CSLet bs : rest | Just _ <- lineOfMark bs -> go rest
       CSLet bs : rest -> CLet bs (go rest) (mt r)
       [] -> error "desugarDo: empty"
 

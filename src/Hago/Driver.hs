@@ -20,7 +20,7 @@ import Hago.Lift (floatStatics, liftLocals)
 import Hago.Newtype (eraseNewtypes)
 import Hago.Parser (fixityConflict, fixitiesOf, parseModule, resolveFixity)
 import Hago.Cache
-import Hago.Rename (Renamed (..), renameModule)
+import Hago.Rename (Renamed (..), Table (..), renameModule)
 import Hago.Sink (sinkLocals)
 import Hago.Specialize (specialize)
 import Hago.Syntax
@@ -170,10 +170,13 @@ compileModule :: Iface -> (FilePath, Module) -> Either String Iface
 compileModule before (path, m) = do
   (renamed, rn) <- renameModule (ifRenamed before) m
   expanded <- expandSynonyms (ifSynonyms before) renamed
-  decls <- expandDeriving expanded
+  decls <- expandDeriving (ifDatas before) expanded
   maybe (pure ()) Left (fixityConflict (ifFixities before) decls)
   checked <- typecheckModule path (modName m) (ifChecked before) (resolveFixity (ifFixities before) decls)
-  pure (Iface rn (synonymsOf renamed) (fixitiesOf renamed) checked)
+  -- the types whose constructors the module exports, for deriving instance elsewhere
+  let exported = maybe S.empty (S.fromList . M.elems . tVals) (M.lookup (modName m) (rnExports rn))
+      datas = M.fromList [(ddName d, d) | DData d <- expanded, ddForeign d == Nothing, not (null (ddCons d)), and [S.member k exported | ConDecl k _ _ <- ddCons d]]
+  pure (Iface rn (synonymsOf renamed) (fixitiesOf renamed) checked datas)
 
 -- | A module to compile: its file, name, source, and, but for the Prelude,
 -- which is parsed only when it has to be checked, its parse.
@@ -326,7 +329,8 @@ compileUnits stamp cache = go M.empty M.empty []
     go keys deps done (Unit path name src parsed : rest) = do
       let direct = [i | name /= "Prelude", i <- "Prelude" : maybe [] (map impModule . modImports) parsed]
           below = S.unions (S.fromList direct : [M.findWithDefault S.empty i deps | i <- direct])
-          key = moduleKey stamp src [M.findWithDefault "" i keys | i <- direct]
+          -- the path too: what is kept says where each definition is written
+          key = moduleKey stamp (path ++ "\0" ++ src) [M.findWithDefault "" i keys | i <- direct]
           before = mconcat [iface | (n, iface) <- reverse done, S.member n below]
       kept <- if "<" `isPrefixOf` path then pure Nothing else maybe (pure Nothing) (\dir -> readIface dir name key) cache
       r <- case kept of

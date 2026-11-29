@@ -11,7 +11,8 @@
 -- the final substitution. Class constraints are explicit dictionaries.
 module Hago.Core where
 
-import Data.Char (isAlphaNum)
+import Data.Char (isAlphaNum, isDigit)
+import Data.List (stripPrefix)
 import Data.Data (Data, gmapQ, gmapT)
 import Data.Type.Equality ((:~:) (..))
 import Data.Typeable (Typeable, eqT)
@@ -174,6 +175,21 @@ data CExpr
   | CForce CExpr
   | CDo Type Dict Type [CStmt]      -- ^ do block: the monad, its Monad dictionary, the result type
   deriving (Show, Data)
+
+-- | The marks of where a statement of a do block is, for the line
+-- directives of the Go: a binding of () that nothing uses, in a let before
+-- the statement, which code generation makes no code of. Its name, which no
+-- source can write, has the line and the file: line-12-shop.hgo.
+lineMark :: Loc -> CStmt
+lineMark (f, l, _) = CSLet [CBind ("line-" ++ show l ++ "-" ++ f) (TCon "()" []) 0 (CCon "()" [] (TCon "()" []))]
+
+-- | The line and file of a mark, also after renaming has put #n or %n
+-- after its name.
+lineOfMark :: [CBind] -> Maybe (Int, FilePath)
+lineOfMark = \case
+  [CBind n _ _ _] | Just rest <- stripPrefix "line-" n, (ds@(_ : _), '-' : f) <- span isDigit rest ->
+    Just (read ds, takeWhile (`notElem` "#%") f)
+  _ -> Nothing
 
 coreRefs :: CExpr -> [Name]
 coreRefs = \case

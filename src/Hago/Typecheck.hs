@@ -52,6 +52,8 @@ primSchemes = M.fromList $
        -- trampolined IO without effects
        , ("primRunIO", Forall ["a"] [] (tIO a ~> a))
        , ("error", Forall ["a"] [] (tString ~> a))
+       -- error applied where it is written, with the place: file, line, column
+       , ("errorAt", Forall ["a"] [] (tString ~> tString ~> a))
        -- joins two Strings or two lists; anything else fails at run time, so
        -- only the Prelude's instances of Semigroup and deriving use it
        , ("primAppend", Forall ["a"] [] (a ~> tLazy a ~> a))
@@ -376,6 +378,12 @@ inferApp env expected e = do
   case (unLoc f, args) of
     -- f $ x is f x: a Lazy parameter of f stays lazy
     (EVar "$", g : x : rest) | not (S.member "$" (envLocal env)) -> inferApp env expected (foldl EApp (EApp g x) rest)
+    -- error "..." says where it is written, which a failure reports
+    (EVar "error", msg : rest) | not (S.member "error" (envLocal env)), Just (file, line, col) <- firstLoc f -> do
+      r <- fresh
+      cmsg <- check env msg tString
+      let c = CApp (CVar "errorAt" (Inst [r] []) (tString ~> tString ~> r)) [CLit (LStr (file ++ ":" ++ show line ++ ":" ++ show col)), cmsg]
+      if null rest then pure (c, r) else applyTo c r rest
     (EVar n, a : rest) | n == runSTName, not (S.member n (envLocal env)) -> do
       (c, t) <- atLoc (firstLoc f) (inferRunST env a)
       if null rest then pure (c, t) else applyTo c t rest
@@ -699,25 +707,29 @@ doStmts env m = \case
   [SExpr e] -> do
     r <- fresh
     c <- check env e (tApp m r)
-    pure (r, [CSExpr r c])
+    pure (r, marked e [CSExpr r c])
   [_] -> throw "the last statement of a do block must be an expression"
   SBindPat _ _ : _ -> throw "internal: pattern bind not desugared"
   SExpr e : rest -> do
     a <- fresh
     c <- check env e (tApp m a)
     (r, cs) <- doStmts env m rest
-    pure (r, CSExpr a c : cs)
+    pure (r, marked e (CSExpr a c : cs))
   SBind x e : rest -> do
     a <- fresh
     c <- check env e (tApp m a)
     improve env
     let env' = if x == "_" then env else extend env [(x, a)]
     (r, cs) <- doStmts env' m rest
-    pure (r, CSBind x a c : cs)
+    pure (r, marked e (CSBind x a c : cs))
   SLet ds : rest -> do
     (env', bs) <- localBinds env ds
     (r, cs) <- doStmts env' m rest
     pure (r, CSLet bs : cs)
+
+-- | A statement with the mark of its line before it (see 'lineMark').
+marked :: Expr -> [CStmt] -> [CStmt]
+marked e cs = maybe cs (\l -> lineMark l : cs) (firstLoc e)
 
 -- | let and where, a group of mutually recursive definitions at a time.
 --

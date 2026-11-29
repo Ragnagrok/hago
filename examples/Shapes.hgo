@@ -1,0 +1,11 @@
+-- Shapes for standalone-deriving.hgo, which derives their instances.
+module Shapes (Shape (..), Box (..), Secret, secret) where
+
+data Shape = Circle Double | Rect Double Double
+
+data Box a = Box a a
+
+data Secret = Secret Int
+
+secret :: Secret
+secret = Secret 42

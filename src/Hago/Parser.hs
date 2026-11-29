@@ -174,7 +174,8 @@ importDecl = do
 
 topDecl :: Parser [Decl]
 topDecl = choice
-  [ pure <$> dataDecl
+  [ pure <$> try derivingDecl
+  , pure <$> dataDecl
   , pure <$> typeDecl
   , pure <$> foreignDecl
   , pure <$> classDecl
@@ -219,6 +220,17 @@ classDecl = do
   pure (DClass supers cls vs deps body)
   where
     funDep = (,) <$> many1 varId <* key "->" <*> many1 varId
+
+-- | deriving instance Show a => Show (T a) (StandaloneDeriving): what a
+-- deriving clause makes, with the context and the type written out.
+derivingDecl :: Parser Decl
+derivingDecl = do
+  l <- here
+  key "deriving"
+  key "instance"
+  ctx <- context
+  cls <- conId
+  DDeriving (Just l) ctx cls <$> aType
 
 instanceDecl :: Parser Decl
 instanceDecl = do

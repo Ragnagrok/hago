@@ -188,7 +188,7 @@ extensions =
   , "MultiParamTypeClasses", "FunctionalDependencies", "InstanceSigs", "TypeSynonymInstances"
   , "DeriveFunctor", "DeriveFoldable", "DeriveTraversable", "NamedFieldPuns"
   , "OverloadedRecordDot", "DuplicateRecordFields", "NoFieldSelectors", "LambdaCase"
-  , "TupleSections", "MultiWayIf", "BlockArguments", "ImportQualifiedPost", "FlexibleInstances" ]
+  , "TupleSections", "MultiWayIf", "BlockArguments", "ImportQualifiedPost", "FlexibleInstances", "StandaloneDeriving" ]
 
 -- | The text of a multiline string, as GHC's MultilineStrings makes it: gaps
 -- collapsed, the indentation common to its lines after the first removed,

@@ -1,0 +1,16 @@
+-- A failure in a Hago function that Go calls back goes on, through the Go
+-- code in between, to the Hago code that called Go, when that is on the
+-- same goroutine: so a try around the call stops it, and the cleanups
+-- around it run. On a goroutine Go started, it ends the program.
+import Control.Exception
+
+foreign import go "strings.Map" mapRunes :: (Char -> Char) -> String -> String
+
+shout :: Char -> Char
+shout c = if c == '!' then error "no exclamations" else c
+
+main :: IO ()
+main = do
+  print (mapRunes shout "hello")
+  r <- try (evaluate (mapRunes shout "hi!") `finally` putStrLn "cleanup around the call to Go")
+  print r

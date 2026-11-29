@@ -12,7 +12,7 @@ import Control.Monad.State
 import Data.Char
 import Data.Data (Data, gmapQ)
 import Data.Graph (SCC (..), flattenSCCs, stronglyConnComp)
-import Data.List (find, intercalate, isPrefixOf, nub, sort)
+import Data.List (find, intercalate, isPrefixOf, nub, sort, stripPrefix)
 import qualified Data.IntMap as IM
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -50,6 +50,7 @@ data Ctx = Ctx
   , cxConfined :: M.Map Name [Bool]
     -- ^ for each top-level function, which of its parameters, mutable
     -- structures, it keeps in the thread that calls it (see 'unshare')
+  , cxLines :: Lines               -- ^ the files the line directives name
   , cxLoop :: (Int, M.Map Name (Int, [String]))
     -- ^ while generating a run form inside a loop over several (see
     -- 'genRunLoop'): which one this is, and for each, which it is and the
@@ -92,6 +93,18 @@ data Lines = Lines
     -- floated out), so that it is not counted as the code before it
   }
 
+-- | A line of the Go that is no code: where the statement after it is (see
+-- 'lineMark'), which 'generate' makes the line directive of the lines after.
+markLine :: (Int, FilePath) -> String
+markLine (l, f) = "\0line " ++ show l ++ " " ++ f
+
+-- | A place written file:line:column, as the file and line:column.
+breakPlace :: String -> (FilePath, String)
+breakPlace at =
+  let (col, rest) = break (== ':') (reverse at)
+      (line, file) = break (== ':') (drop 1 rest)
+   in (reverse (drop 1 file), reverse line ++ ":" ++ reverse col)
+
 -- | No directives (the REPL).
 noLines :: Lines
 noLines = Lines (const Nothing) Nothing
@@ -110,9 +123,17 @@ generate runtime lns prog =
       _ | null ls -> ls
       (Just (f, l, _), _) | Just p <- lineFile lns f -> directives p l ls
       (_, Just p) -> directives p (1 :: Int) ls
-      _ -> ls
-    directives p l ls =
-      zipWith (\i x -> (if i == (0 :: Int) then "/*line " ++ p ++ ":" else "/*line :") ++ show l ++ ":1*/" ++ x) [0 ..] (concatMap lines ls)
+      _ -> filter (not . ("\0line " `isPrefixOf`)) (concatMap lines ls)
+    -- each line at the place before it: the definition's, then each mark's
+    directives p l ls = go p l True (concatMap lines ls)
+      where
+        go _ _ _ [] = []
+        go file line first (x : rest)
+          | Just m <- stripPrefix "\0line " x =
+              let (n, f) = break (== ' ') m
+                  file' = fromMaybe file (lineFile lns (drop 1 f))
+               in go file' (read n) (first || file' /= file) rest
+          | otherwise = ((if first then "/*line " ++ file ++ ":" else "/*line :") ++ show line ++ ":1*/" ++ x) : go file line False rest
     usedForeign = S.fromList (concatMap (coreRefs . tbBody) (progBinds prog))
     used = [f | (n, f) <- M.toList (progForeign prog), S.member n usedForeign]
     concurrent = any (\f -> fSymbol f `elem` rtConcurrentSymbols runtime || startsGoroutines f) used
@@ -178,6 +199,7 @@ generate runtime lns prog =
       , cxGroup = S.empty
       , cxConfined = confinedParams ctx0 {cxConfined = M.empty} prog
       , cxLoop = (0, M.empty)
+      , cxLines = lns
       }
     -- a struct for each size of tuple the program uses
     tupleDecls =
@@ -447,7 +469,7 @@ genHkData prog (c, canon) =
     s = M.fromList (zip hkParams canon)
     name = instName c canon
     marker = "is" ++ name
-    ctx = Ctx M.empty Nothing [] params prog S.empty M.empty M.empty S.empty M.empty (0, M.empty)
+    ctx = Ctx M.empty Nothing [] params prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty)
     recv k = name ++ "_" ++ suffix k ++ (if null params then "" else "[" ++ commas (map tyVar params) ++ "]")
     suffix = conSuffix
     con k =
@@ -557,7 +579,7 @@ genData prog unboxed (n, DataInfo ps _ ks _ _)
   where
     marker = "is" ++ typeName n
     recv k = conStruct prog k ++ (if null ps then "" else "[" ++ commas (map tyVar ps) ++ "]")
-    ctx = Ctx M.empty Nothing [] ps prog S.empty M.empty M.empty S.empty M.empty (0, M.empty)
+    ctx = Ctx M.empty Nothing [] ps prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty)
     con k =
       let ci = progCons prog M.! k
           fields = [ "F" ++ show i ++ " " ++ goTy ctx (if lz then tLazy t else t) | (i, (lz, t)) <- zip [0 :: Int ..] (ciFields ci)]
@@ -1018,6 +1040,13 @@ genBinds ctx binds = do
 
 genExpr :: Ctx -> CExpr -> Gen String
 genExpr ctx e = case e of
+  -- error, with where it is written when that is in the program's files
+  CApp (CVar "errorAt" (Inst targs _) _) [CLit (LStr at), msg] | isPrim ctx "errorAt" -> do
+    m <- genExpr ctx msg
+    let (file, place) = breakPlace at
+    pure $ case lineFile (cxLines ctx) file of
+      Just p | not ("<hago>" `isPrefixOf` p) -> "rt_errorAt" ++ typeArgs ctx targs ++ "(" ++ m ++ ", " ++ genLit (LStr (p ++ ":" ++ place)) ++ ")"
+      _ -> "rt_error" ++ typeArgs ctx targs ++ "(" ++ m ++ ")"
   CLit l -> pure (genLit l)
   CNum n t _ -> pure (numLit ctx n t)
   CVar x ref t -> genVar ctx x ref t
@@ -1317,6 +1346,7 @@ genPrim ctx x targs as = case (x, as) of
   ("primThenIO", [a, b]) -> pure ("rt_then" ++ typeArgs ctx targs ++ "(" ++ a ++ ", " ++ b ++ ")")
   ("primRunIO", [a]) -> pure ("rt_run" ++ typeArgs ctx targs ++ "(" ++ a ++ ")")
   ("error", [a]) -> pure ("rt_error" ++ typeArgs ctx targs ++ "(" ++ a ++ ")")
+  ("errorAt", [_, a]) -> pure ("rt_error" ++ typeArgs ctx targs ++ "(" ++ a ++ ")")
   ("primAppend", [a, b]) -> case targs of
     [TCon "String" []] -> pure ("(" ++ a ++ " + " ++ b ++ ".force())")
     [TCon "[]" [el]] -> pure (mangle "append" ++ typeArgs ctx [el] ++ "(" ++ a ++ ", " ++ b ++ ")")
@@ -1515,7 +1545,7 @@ zipWith3M f as bs cs = sequenceA (zipWith3 f as bs cs)
 goFunc :: Ctx -> Bool -> [Type] -> Type -> ([String] -> String) -> String
 goFunc ctx runtime args res apply =
   "func(" ++ commas [p ++ " " ++ goTy ctx x | (p, x) <- zip ps args] ++ ")" ++ resTy
-    ++ " {\n" ++ (if runtime then "" else "defer rt_failed()\n") ++ body ++ "\n}"
+    ++ " {\n" ++ (if runtime then "" else "defer rt_calledBack()\n") ++ body ++ "\n}"
   where
     ps = ["hg_p" ++ show i | i <- [0 .. length args - 1]]
     applied = apply ps
@@ -1626,6 +1656,7 @@ genDo ctx0 r stmts = do
       CSExpr _ e -> (++) <$> genRun ctx RDiscard e <*> go ctx rest
       CSBind "_" _ e -> (++) <$> genRun ctx RDiscard e <*> go ctx rest
       CSBind x t e -> (\a b -> a ++ unshare ctx x e rest ++ b) <$> genRun ctx (RBind x t) e <*> go (bindLocals ctx [(x, 0)]) rest
+      CSLet bs | Just m <- lineOfMark bs -> (markLine m :) <$> go ctx rest
       CSLet bs -> do
         (ctx', ls) <- genBinds ctx bs
         (ls ++) <$> go ctx' rest
@@ -1879,6 +1910,7 @@ runStmts ctx k = \case
   CSExpr _ e : rest -> (++) <$> genRun ctx RDiscard e <*> runStmts ctx k rest
   CSBind "_" _ e : rest -> (++) <$> genRun ctx RDiscard e <*> runStmts ctx k rest
   CSBind x t e : rest -> (\a b -> a ++ unshare ctx x e rest ++ b) <$> genRun ctx (RBind x t) e <*> runStmts (bindLocals ctx [(x, 0)]) k rest
+  CSLet bs : rest | Just m <- lineOfMark bs -> (markLine m :) <$> runStmts ctx k rest
   CSLet bs : rest -> do
     (ctx', ls) <- genBinds ctx bs
     (ls ++) <$> runStmts ctx' k rest
@@ -3037,6 +3069,7 @@ fuseFoldrIO ctx0 k0 xs0 = do
           CSExpr _ a : rest -> (++) <$> genRun c' RDiscard a <*> stmts c' rest
           CSBind "_" _ a : rest -> (++) <$> genRun c' RDiscard a <*> stmts c' rest
           CSBind v vt a : rest -> (++) <$> genRun c' (RBind v vt) a <*> stmts (bindLocals c' [(v, 0)]) rest
+          CSLet bs : rest | Just m <- lineOfMark bs -> (markLine m :) <$> stmts c' rest
           CSLet bs : rest -> do
             (c'', ls) <- genBinds c' bs
             (ls ++) <$> stmts c'' rest

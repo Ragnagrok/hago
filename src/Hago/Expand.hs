@@ -43,6 +43,7 @@ expandSynonyms before ds = do
       DBind n _ -> "in " ++ unqual n
       DClass _ c _ _ _ -> "in class " ++ unqual c
       DInstance l _ c _ _ -> maybe "" ((++ ": ") . showLoc) l ++ "in instance " ++ unqual c
+      DDeriving l _ c _ -> maybe "" ((++ ": ") . showLoc) l ++ "in deriving instance " ++ unqual c
       DForeign _ _ n _ -> "in " ++ unqual n
       _ -> "in a declaration"
 

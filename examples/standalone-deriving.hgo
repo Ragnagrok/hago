@@ -1,0 +1,25 @@
+-- deriving instance (StandaloneDeriving): the instance a deriving clause
+-- makes, for a type of this module or of one that exports its constructors,
+-- with the context and the type written out, so it may be for one type only.
+{-# LANGUAGE StandaloneDeriving #-}
+import Shapes
+
+data Colour = Red | Green
+
+deriving instance Show Colour
+deriving instance Eq Colour
+
+-- types of another module, which exports their constructors
+deriving instance Show Shape
+deriving instance Eq Shape
+deriving instance Show a => Show (Box a)
+deriving instance Functor Box
+
+-- for one type only, with no context
+data Pair a = Pair a a
+deriving instance Show (Pair Int)
+
+main :: IO ()
+main = do
+  print (Red, Red == Green, [Circle 1, Rect 2 3], Circle 1 == Circle 1)
+  print (fmap (+ 1) (Box 1 (2 :: Int)), Pair 1 (2 :: Int))

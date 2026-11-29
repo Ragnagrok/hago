@@ -35,14 +35,17 @@ data Iface = Iface
   , ifSynonyms :: M.Map Name ([Name], SType)
   , ifFixities :: [(Name, (Assoc, Int))]
   , ifChecked :: Checked
+  , ifDatas :: M.Map Name DataDecl
+    -- ^ the data types whose constructors are exported, as declared, for
+    -- deriving instance in the modules that import them
   }
   deriving (Generic)
 
 instance Semigroup Iface where
-  a <> b = Iface (ifRenamed a <> ifRenamed b) (M.union (ifSynonyms a) (ifSynonyms b)) (ifFixities a ++ ifFixities b) (ifChecked a <> ifChecked b)
+  a <> b = Iface (ifRenamed a <> ifRenamed b) (M.union (ifSynonyms a) (ifSynonyms b)) (ifFixities a ++ ifFixities b) (ifChecked a <> ifChecked b) (M.union (ifDatas a) (ifDatas b))
 
 instance Monoid Iface where
-  mempty = Iface mempty M.empty [] mempty
+  mempty = Iface mempty M.empty [] mempty M.empty
 
 -- | A key for a module: FNV-1a over the compiler's stamp, the module's
 -- source, and its imports' keys.
@@ -113,6 +116,8 @@ deriving instance Generic InstInfo
 deriving instance Generic TopBind
 deriving instance Generic Lit
 deriving instance Generic SType
+deriving instance Generic DataDecl
+deriving instance Generic ConDecl
 deriving instance Generic Assoc
 deriving instance Generic InstHead
 deriving instance Generic Record
@@ -138,6 +143,8 @@ instance Binary InstInfo
 instance Binary TopBind
 instance Binary Lit
 instance Binary SType
+instance Binary DataDecl
+instance Binary ConDecl
 instance Binary Assoc
 instance Binary InstHead
 instance Binary Record

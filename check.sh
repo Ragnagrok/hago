@@ -50,9 +50,10 @@ for f in examples/concurrent-*.hgo examples/parallel.hgo examples/http-server.hg
 done
 
 # programs that compile, and then fail as their "-- expects:" line says,
-# and say in which of their definitions (see rt_failedAt)
+# and say where in them, at the line of an "-- at:" one if they have it
 for f in failing/*.hgo; do
   expected=$(sed -n 's/^-- expects: //p' "$f")
+  at=$(sed -n 's/^-- at: //p' "$f")
   name=failing-$(basename "$f" .hgo)
   mkdir -p "$out/$name"
   if ! "$hago" build "$f" -o "$out/$name/main.go"; then
@@ -61,8 +62,9 @@ for f in failing/*.hgo; do
   (cd "$out/$name" && go build -o prog main.go)
   if output=$("$out/$name/prog" 2>&1); then
     echo "FAIL $f didn't fail"; failures=1
-  elif [ "$(head -1 <<<"$output")" == "$expected" ] && { [ "$(wc -l <<<"$output")" -eq 1 ] || { [ "$(wc -l <<<"$output")" -eq 2 ] && [[ "$(tail -1 <<<"$output")" == "  in the definition at $f:"* ]]; }; }; then
-    echo "ok   $f fails: $expected"
+  elif [ "$(head -1 <<<"$output")" == "$expected" ] && { [ "$(wc -l <<<"$output")" -eq 1 ] || { [ "$(wc -l <<<"$output")" -eq 2 ] && [[ "$(tail -1 <<<"$output")" == "  at $f:"* ]]; }; } \
+      && { [ -z "$at" ] || [ "$(tail -1 <<<"$output")" == "  at $f:$at" ]; }; then
+    echo "ok   $f fails: $expected${at:+, at line $at}"
   else
     echo "FAIL $f failed with:"; echo "$output"; failures=1
   fi

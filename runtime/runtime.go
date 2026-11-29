@@ -60,6 +60,9 @@ var _ = rt_time.Now
 
 func rt_error[T any](msg string) T { panic(msg) }
 
+// error, where the program's source has it: a full path, line and column.
+func rt_errorAt[T any](msg string, at string) T { panic(rt_failure{msg, at}) }
+
 // The garbage collector runs when the heap has grown by 200% of what was
 // left alive, not Go's 100%: a functional program allocates much and
 // briefly, and Go's collector, which is not generational, marks everything
@@ -119,14 +122,93 @@ func rt_tuneGC() {
 // and bracket have run.
 func rt_failed() {
 	if r := recover(); r != nil {
-		if e, ok := r.(rt_exit); ok {
-			rt_os.Exit(e.status)
+		rt_end(r)
+	}
+}
+
+func rt_end(r any) {
+	if e, ok := r.(rt_exit); ok {
+		rt_os.Exit(e.status)
+	}
+	at := ""
+	if f, ok := r.(rt_failure); ok {
+		r, at = f.value, f.at
+	} else {
+		at = rt_failedAt()
+	}
+	rt_fmt.Fprintln(rt_os.Stderr, "error:", r)
+	if at != "" {
+		rt_fmt.Fprintln(rt_os.Stderr, "  at", rt_relative(at))
+	}
+	rt_os.Exit(1)
+}
+
+// A place file:line or file:line:column, with the file relative to the
+// working directory when it is in it.
+func rt_relative(at string) string {
+	file, rest := at, ""
+	for i := 0; i < 2; i++ {
+		if j := rt_strings.LastIndexByte(file, ':'); j > 0 && rt_strings.Trim(file[j+1:], "0123456789") == "" {
+			file, rest = file[:j], file[j:]+rest
 		}
-		rt_fmt.Fprintln(rt_os.Stderr, "error:", r)
-		if at := rt_failedAt(); at != "" {
-			rt_fmt.Fprintln(rt_os.Stderr, "  in the definition at", at)
+	}
+	if cwd, err := rt_os.Getwd(); err == nil {
+		if rel, err := rt_filepath.Rel(cwd, file); err == nil && !rt_strings.HasPrefix(rel, "..") {
+			file = rel
 		}
-		rt_os.Exit(1)
+	}
+	return file + rest
+}
+
+// A failure that knows where it happened, because it went on from where it
+// was stopped first (rt_calledBack), and the frames of that place are gone.
+type rt_failure struct {
+	value any
+	at    string
+}
+
+func (f rt_failure) String() string { return rt_fmt.Sprint(f.value) }
+
+// Deferred in a Hago function that Go calls: a failure or an exit in it goes
+// on, through the Go code in between, to the Hago code that called Go, as a
+// failure inside that code would, so that its cleanups run and its try can
+// stop it, when that code is below on this goroutine: one Hago started
+// (main's, or a thread's). On a goroutine Go started (a net/http handler's),
+// there is none, and the program ends, as with a thread.
+func rt_calledBack() {
+	r := recover()
+	if r == nil {
+		return
+	}
+	if !rt_startedByHago() {
+		rt_end(r)
+	}
+	if _, ok := r.(rt_exit); ok {
+		panic(r)
+	}
+	if _, ok := r.(rt_failure); !ok {
+		r = rt_failure{r, rt_failedAt()}
+	}
+	panic(r)
+}
+
+// Whether this goroutine is main's or a thread's: what it started from.
+func rt_startedByHago() bool {
+	pcs := make([]uintptr, 256)
+	n := rt_runtime.Callers(0, pcs)
+	for n == len(pcs) && len(pcs) < 1<<20 {
+		pcs = make([]uintptr, 2*len(pcs))
+		n = rt_runtime.Callers(0, pcs)
+	}
+	frames := rt_runtime.CallersFrames(pcs[:n])
+	for {
+		f, more := frames.Next()
+		if f.Function == "main.main" || rt_strings.HasPrefix(f.Function, "main.init") || rt_strings.HasPrefix(f.Function, "main.rt_forkIO.") {
+			return true
+		}
+		if !more {
+			return false
+		}
 	}
 }
 
@@ -140,13 +222,7 @@ func rt_failedAt() string {
 	for {
 		f, more := frames.Next()
 		if rt_strings.HasSuffix(f.File, ".hgo") && !rt_strings.HasPrefix(f.File, "<hago>") {
-			file := f.File
-			if cwd, err := rt_os.Getwd(); err == nil {
-				if rel, err := rt_filepath.Rel(cwd, file); err == nil && !rt_strings.HasPrefix(rel, "..") {
-					file = rel
-				}
-			}
-			return file + ":" + rt_strconv.Itoa(f.Line)
+			return f.File + ":" + rt_strconv.Itoa(f.Line)
 		}
 		if !more {
 			return ""

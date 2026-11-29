@@ -1,0 +1,10 @@
+-- expects: error: no exclamations
+-- A failure in a function Go calls back is reported in that function's
+-- definition, which check.sh checks is in this file.
+foreign import go "strings.Map" mapRunes :: (Char -> Char) -> String -> String
+
+shout :: Char -> Char
+shout c = if c == '!' then error "no exclamations" else c
+
+main :: IO ()
+main = putStrLn (mapRunes shout "hi!")

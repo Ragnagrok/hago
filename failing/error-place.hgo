@@ -1,0 +1,16 @@
+-- expects: error: no price for pie
+-- at: 13:5
+-- error says where it is written, to the column.
+import qualified Data.Map as M
+
+prices :: M.Map String Int
+prices = M.fromList [("tea", 3), ("cake", 5)]
+
+price :: String -> Int
+price item = case M.lookup item prices of
+  Just p -> p
+  Nothing ->
+    error ("no price for " ++ item)
+
+main :: IO ()
+main = print (price "tea" + price "pie")

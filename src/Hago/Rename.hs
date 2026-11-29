@@ -277,6 +277,9 @@ topDecl sc = \case
       DBind n cs -> DBind (methodOf c' n) <$> mapM (rnClause sc) cs
       d -> pure d
     pure (DInstance l ctx' c' t' body')
+  DDeriving l ctx c t -> do
+    let sc' = sc {scLoc = l}
+    DDeriving l <$> rnContext sc' ctx <*> resolveType sc' c <*> rnType sc' t
   DFixity a p ops -> pure (DFixity a p [M.findWithDefault op op (scOwnVals sc) | op <- ops])
   DForeign q s n t -> DForeign q s (own sc n) <$> rnType sc t
 

@@ -147,7 +147,10 @@ label t = traverse step t
   its own copy, so this costs nothing at run time.
 - **Instances can be partial applications,** as in `Functor (Either e)`, `Monad ((->) r)` (a
   reader) and `Monoid w => Monad ((,) w)` (a writer).
-- **`deriving (Eq, Ord, Show)`** expands into ordinary instances before type checking.
+- **`deriving (Eq, Ord, Show)`** expands into ordinary instances before type checking. A
+  `deriving instance Show a => Show (T a)` (`StandaloneDeriving`) makes the same instance with
+  the context and the type written out, so it can be for one type only (`Show (T Int)`), and
+  for a type of another module that exports its constructors.
 - **Integer literals** are overloaded through `fromInteger`, and decimal literals through
   `Fractional`. Ambiguous types default to `Int`, or to `Double` with `Fractional` or `Floating`,
   as in Haskell. Unsigned bindings without parameters follow the monomorphism restriction.
@@ -485,10 +488,12 @@ func map_[T_a any, T_b any](_arg0 func(T_a) T_b, _arg1 List[T_a]) List[T_b] {
 - **Every line of the Go says which definition of the source it comes from,** with Go's line
   directives (`/*line shop.hgo:12:1*/`), so a trace, a profile (`pprof`) and the place a
   failure is reported in are in the `.hgo` files, the Prelude's and the library's under
-  `<hago>/`. A failure names the innermost definition of the program's own that it went
-  through, not a line inside it: the core the optimisations work on keeps no positions inside
-  definitions. The directives make the Go a third bigger and `go build` 6% slower, and cost
-  nothing when the program runs.
+  `<hago>/`. Each statement of a `do` block in IO has the line it is written on, through a
+  mark in front of it that makes no code; pure code has the line of its definition, as the
+  core the optimisations work on keeps no positions inside expressions, and an `error` has
+  its own line and column. A failure names the innermost place in the program's own files
+  that it went through. The directives make the Go a third bigger and `go build` 6% slower,
+  and cost nothing when the program runs.
 - **Polymorphism** becomes Go generics.
 - **Calls** to known functions are direct Go calls. Partial application and function values use
   curried closures.
@@ -517,6 +522,12 @@ foreign import go "math.MaxInt32"  maxInt32     :: Int
 - The package is imported from the path before the last dot: `"path/filepath.Join"` imports
   `path/filepath`.
 - A function declared without `IO` is a promise you make that it is pure.
+- A Hago function given to Go and called back by it fails as Hago code does: a failure or an
+  `exitWith` in it goes on, through the Go code in between, to the Hago code that called Go,
+  whose `try` can stop it and whose cleanups run (`examples/callback-failures.hgo`), when that
+  is below it on the same goroutine. On a goroutine Go started (a `net/http` handler's, a
+  `time.AfterFunc`'s) there is none, and the program ends, as when a thread fails. The Go in
+  between is left as the failure left it, as in Go when a panic goes through a library.
 - A polymorphic one is a generic Go function, whose type parameters are the Hago type variables
   in the order they first appear in the signature.
 
@@ -643,12 +654,13 @@ and cleanups always run.
   map are expected.
 - **A failure is a bug:** `error`, a division by zero, an index out of range in a mutable
   vector, a value defined in terms of itself, a send on a closed channel. It ends the program
-  with `error:` and the reason, and status 1, and says in which of the program's definitions
-  it happened:
+  with `error:` and the reason, and status 1, and says where: the line and column of an
+  `error`, the line of the statement of a `do` block, and otherwise the line of the definition
+  it happened in:
 
   ```
   error: no price for pie
-    in the definition at shop.hgo:12
+    at shop.hgo:12:5
   ```
 
   A failure has no type, as a panic in Go has none that matters: a bug is not handled by its
@@ -1095,7 +1107,8 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
   every case, as any guards must), a `do`, a lambda, a `case`, an `if` or a `let` as the last
   argument (`when c do ...`, `forM_ xs \x -> ...`), and `import M qualified as N`. A
   `{-# LANGUAGE #-}` pragma may name the extensions Hago has anyway (`BangPatterns`,
-  `LambdaCase`, `TupleSections`, `MultiWayIf`, `BlockArguments`, `FlexibleInstances`, `EmptyCase`,
+  `LambdaCase`, `TupleSections`, `MultiWayIf`, `BlockArguments`, `FlexibleInstances`,
+  `StandaloneDeriving`, `EmptyCase`,
   `NumericUnderscores`, `MultilineStrings`, `OverloadedRecordDot`, `StrictData` and others);
   any other is refused.
 - `show` of a `Char` or a `String` writes Haskell's escapes (`'\SOH'`, `"\SO\&H"`), and `read`

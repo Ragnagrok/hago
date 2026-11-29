@@ -1,0 +1,8 @@
+-- expects: cannot derive Show for IORef: its constructors are not in scope
+-- An IORef has no constructors to show, here or anywhere.
+import Data.IORef
+
+deriving instance Show (IORef Int)
+
+main :: IO ()
+main = newIORef (1 :: Int) >>= print

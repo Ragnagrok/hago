@@ -861,8 +861,11 @@ decided or ordered yet:
       nothing does. Two instances a constraint could both be are refused, in one module or in
       two that do not import each other (no `OverlappingInstances`: the instance never depends
       on which is found first). `examples/flexible-instances.hgo`, with `Units`.
-- [ ] **`StandaloneDeriving`.** Cheap (the derived instance of a type whose constructors are in
-      scope), little needed so far.
+- [x] **`StandaloneDeriving`.** `deriving instance ctx => C t` makes what a deriving clause
+      would, with the context and the type written: for one type only (`Show (Pair Int)`), or
+      a type of another module, which reaches it through `ifDatas`, the data types whose
+      constructors a module exports, as declared. One whose constructors are not in scope is
+      refused (`rejected/deriving-abstract.hgo`). `examples/standalone-deriving.hgo`.
 - [x] **`show` of a `Double` is Haskell's:** Go's shortest digits, laid out as `showFloat` does
       (fixed from 0.1 up to 10^7, `1.0e7` and `1.0e-3` outside it), `Infinity` and `NaN`, and
       `-0.0` in parentheses where a negative number has them. Found on the way: arithmetic on
@@ -967,18 +970,30 @@ decided or ordered yet:
       in front: the program's files by their full path, the Prelude and the library under
       `<hago>/`, and what has no place under `<hago>/generated`, so nothing is counted as the
       code before it and `gofmt` cannot shift the lines. `rt_failed` reports the innermost
-      frame in a file of the program: `in the definition at shop.hgo:12`, which `check.sh`
+      frame in a file of the program: `at shop.hgo:12`, which `check.sh`
       checks for every program in `failing/`. The Go is a third bigger (json: 147 KB to
       205 KB), `go build` 6% slower (0.26 s to 0.28 s), the binary 1.3% bigger.
-- [ ] **A failure's line inside its definition,** not only the definition: it needs positions
-      in the core, where a wrapper node would hide the shapes the optimisations look for (a
-      self tail call, a bind in IO), or positions on statements and alternatives.
-- [ ] **`exitWith` in a function Go calls back does not reach the Hago code around the call.**
-      Found by Hög: a callback handed to Go ends the program on its own (`defer rt_failed()`
-      in `goFunc`), so an `exitWith` in Ebitengine's `Update` exits there, and the cleanups
-      around `Hog.run` on the main thread do not run. A `sequential` callback runs on the
-      caller's goroutine, so its exit could go on as a panic to the Hago code that called Go,
-      if the Go in between lets it through.
+- [x] **A failure's line inside its definition.** Each statement of a `do` block has a mark
+      in front of it (`lineMark`: a `let` of `()` whose name has the line and file), which
+      code generation makes the line directive of the statement's Go instead of code, and
+      the `do` of another monad drops when it becomes `>>=`; the Go is otherwise the same,
+      every example's checked. An `error` applied to its message is `errorAt`, given where
+      it is written, and fails with that place, to the column (`rt_failure`). Pure code still
+      has its definition's line: marks in the alternatives of a `case` would change the rows
+      that two optimisations ask to have no bindings. `-- at:` in `failing/` checks the
+      line. Fixed on the way: a module's cache key had no path, so two files with the same
+      source shared what was kept, and its places.
+- [ ] **The line of a failure in pure code,** inside its definition: positions on the
+      alternatives and guards that the optimisations do not mind, or in the core.
+- [x] **A failure or an `exitWith` in a function Go calls back reaches the Hago code around
+      the call,** when that is below on the same goroutine, one Hago started (main's or a
+      thread's, which `rt_calledBack` tells from the goroutine's first frame, only when
+      something fails): the panic goes on through the Go in between, carrying where it
+      happened (`rt_failure`), so a `try` around the call stops it and the cleanups run. On a
+      goroutine Go started, the program ends, as before. Found by Hög, which now runs
+      Ebitengine in its single thread mode, on Hago's main goroutine, so an `exitWith` in a
+      callback runs the cleanups around `Hog.run`. `examples/callback-failures.hgo`,
+      `failing/callback-failure.hgo`.
 - [ ] **Ideas for libraries, from the user:** lenses (simple ones, or van Laarhoven's at rank 1,
       to see how well they inline) and FRP (events over goroutines and channels, or Yampa's
       arrows at a fixed step, as Hög's update is).

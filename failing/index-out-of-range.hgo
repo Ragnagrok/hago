@@ -1,4 +1,5 @@
 -- expects: error: index out of range: 5, in a vector of length 5
+-- at: 8
 import qualified Data.Vector.Mutable as MV
 
 main :: IO ()
