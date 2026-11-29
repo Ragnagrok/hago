@@ -1,7 +1,7 @@
 [255,255,15,10,1000000,3735928559]
 [1000.5,6.02e23,1.0e-3,2.5e10]
 [0,1,14,127,32,1,27,65,65,65]
-(31,"\x0eH is two characters, \x01 one; Ӓ5")
+(31,"\SO\&H is two characters, \SOH one; Ӓ5")
 one, two
 (("",1),["","a"],True)
 Roses are red,

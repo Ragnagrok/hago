@@ -38,7 +38,7 @@ symChar :: Char -> Bool
 symChar c = c `elem` "!#$%&*+./<=>?@\\^|-~:"
 
 lexer :: String -> Either String [Token]
-lexer src = fieldDots . bangs src <$> go 1 1 src
+lexer src = lambdaCase . fieldDots . bangs src <$> go 1 1 src
   where
     go :: Int -> Int -> String -> Either String [Token]
     go _ _ [] = Right []
@@ -187,7 +187,8 @@ extensions =
   , "EmptyCase", "EmptyDataDeriving", "NumericUnderscores", "BinaryLiterals", "MultilineStrings"
   , "MultiParamTypeClasses", "FunctionalDependencies", "InstanceSigs", "TypeSynonymInstances"
   , "DeriveFunctor", "DeriveFoldable", "DeriveTraversable", "NamedFieldPuns"
-  , "OverloadedRecordDot", "DuplicateRecordFields", "NoFieldSelectors" ]
+  , "OverloadedRecordDot", "DuplicateRecordFields", "NoFieldSelectors", "LambdaCase"
+  , "TupleSections", "MultiWayIf", "BlockArguments", "ImportQualifiedPost" ]
 
 -- | The text of a multiline string, as GHC's MultilineStrings makes it: gaps
 -- collapsed, the indentation common to its lines after the first removed,
@@ -314,7 +315,15 @@ layout :: [Token] -> [Token]
 layout ts = resolve (markers ts) [] 0
 
 openers :: [String]
-openers = ["let", "where", "do", "of"]
+openers = ["let", "where", "do", "of", "\\case"]
+
+-- | \case is one token, which opens a block of alternatives as of does
+-- (LambdaCase).
+lambdaCase :: [Token] -> [Token]
+lambdaCase = \case
+  t : u : rest | TKey "\\" <- tokVal t, TKey "case" <- tokVal u -> t {tokVal = TKey "\\case"} : lambdaCase rest
+  t : rest -> t : lambdaCase rest
+  [] -> []
 
 markers :: [Token] -> [Token]
 markers [] = []

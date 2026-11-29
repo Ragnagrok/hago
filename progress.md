@@ -943,11 +943,16 @@ decided or ordered yet:
       `showString`, `showChar` and `showParen`; its own `readSigned`, used by `Read`, is
       `readNumber` now. Fixed on the way: since the last commit, `""` right after a bracket or
       a comma was read as the start of a `"""` string.
-- [ ] **Found on the way, not done:** `show` of a `Char` or a `String` escapes as Go does
-      (`'\x01'`), not as Haskell (`'\SOH'`); `deriving Show` asks for `Show` of every
-      parameter, a phantom one too (`newtype Tagged t`); `LambdaCase`, `TupleSections`,
-      `MultiWayIf`, `BlockArguments` and `import M qualified as N` are GHC2021/2024 syntax that
-      Hago does not have yet.
+- [x] **GHC2021's syntax, and what was found on the way.** `\case` (one token that opens a
+      block, as `of` does), tuple sections, a multiway `if` (a `case ()` with its guards, so
+      they must cover every case: `rejected/multiway-if-partial.hgo`), block arguments (a `do`,
+      lambda, `case`, `if` or `let` as the last argument), and `import M qualified as N`, all
+      in `examples/syntax-ghc2021.hgo` and allowed in a `LANGUAGE` pragma. `show` of a `Char`
+      or a `String` writes Haskell's escapes (`'\SOH'`, `"\SO\&H"`) and `read` reads them
+      (`rt_readLiteral`, which replaced Go's `strconv.Unquote`), except that a character that
+      can be printed stays as it is, ñ and λ too, where GHC writes its code: a difference
+      that fixes a real problem. `deriving` constrains only the parameters a field has, so a
+      phantom one needs no instance.
 - [ ] **Ideas for libraries, from the user:** lenses (simple ones, or van Laarhoven's at rank 1,
       to see how well they inline) and FRP (events over goroutines and channels, or Yampa's
       arrows at a fixed step, as Hög's update is).

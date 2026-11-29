@@ -125,6 +125,8 @@ generate runtime prog =
       , "rt_atomic \"sync/atomic\""
       , "rt_iter \"iter\""
       , "rt_slices \"slices\""
+      , "rt_unicode \"unicode\""
+      , "rt_utf8 \"unicode/utf8\""
       , "rt_unsafe \"unsafe\"" ]
     -- every imported package is used, even by a program that calls none of
     -- its functions; a generic function cannot be named without its types
@@ -1274,8 +1276,8 @@ genPrim ctx x targs as = case (x, as) of
     [TCon "Int" []] -> "rt_strconv.Itoa(" ++ a ++ ")"
     [TCon "Double" []] -> "rt_showDouble(" ++ a ++ ")"
     [TCon "Float" []] -> "rt_showFloat(" ++ a ++ ")"
-    [TCon "Char" []] -> "rt_strconv.QuoteRune(" ++ a ++ ")"
-    [TCon "String" []] -> "rt_strconv.Quote(" ++ a ++ ")"
+    [TCon "Char" []] -> "rt_showChar(" ++ a ++ ")"
+    [TCon "String" []] -> "rt_showString(" ++ a ++ ")"
     _ -> "rt_fmt.Sprint(" ++ a ++ ")"
   ("primIntToDouble", [a]) -> pure ("float64(" ++ a ++ ")")
   ("primTruncate", [a]) -> pure ("int(" ++ a ++ ")")

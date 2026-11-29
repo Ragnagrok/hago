@@ -1,0 +1,42 @@
+{-# LANGUAGE LambdaCase, TupleSections, MultiWayIf, BlockArguments, ImportQualifiedPost #-}
+-- The syntax GHC2021 and GHC2024 added, that Hago has too: \case, tuple
+-- sections, a multiway if, a do or a lambda as the last argument, and
+-- qualified after the module's name; and characters shown as Haskell
+-- shows them.
+import Control.Monad (forM_, when)
+import Data.Map qualified as M
+
+-- \case: a function that is a case of its argument
+describe :: Int -> String
+describe = \case
+  0 -> "zero"
+  n | n < 0 -> "negative"
+    | otherwise -> "positive"
+
+-- a multiway if: guards that must cover every case, as any guards must
+sign :: Int -> String
+sign n = if | n > 0 -> "+"
+            | n < 0 -> "-"
+            | otherwise -> "0"
+
+-- a phantom parameter: deriving asks nothing of it
+data Meters
+newtype Length u = Length Double
+  deriving (Eq, Ord, Show)
+
+main :: IO ()
+main = do
+  print (map describe [0, -3, 5], map sign [2, -2, 0])
+  -- tuple sections
+  print (map (,True) [1, 2 :: Int], map ("key",) ['a', 'b'], map (1,,3) ['x'])
+  print (M.toList (M.fromList (map (,()) ['b', 'a'])))
+  -- block arguments
+  forM_ [1, 2 :: Int] \i ->
+    print i
+  when True do
+    putStrLn "a do as an argument"
+  print (Length 2 :: Length Meters)
+  -- Haskell's escapes; a character that can be printed stays as it is
+  print ['\SOH', '\DEL', '\t', '\'', 'ñ', 'λ']
+  print "\SO\&H, \SOH, \1234\&5, ñandú"
+  print (read (show "tab\tand \SOH") :: Maybe String)

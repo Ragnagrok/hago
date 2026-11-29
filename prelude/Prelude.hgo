@@ -1161,7 +1161,7 @@ readNumber number d s = case lexToken s of
 
 foreign import go "strconv.Atoi" goAtoi :: String -> Either String Int
 foreign import go "strconv.ParseFloat" goParseFloat :: String -> Int -> Either String Double
-foreign import go "strconv.Unquote" goUnquote :: String -> Either String String
+foreign import go "rt_readLiteral" goUnquote :: String -> Either String String
 
 fromRight :: Either e a -> Maybe a
 fromRight (Right x) = Just x

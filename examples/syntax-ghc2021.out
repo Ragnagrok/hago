@@ -1,0 +1,10 @@
+(["zero","negative","positive"],["+","-","0"])
+([(1,True),(2,True)],[("key",'a'),("key",'b')],[(1,'x',3)])
+[('a',()),('b',())]
+1
+2
+a do as an argument
+Length 2.0
+['\SOH','\DEL','\t','\'','ñ','λ']
+"\SO\&H, \SOH, Ӓ5, ñandú"
+Just "tab\tand \SOH"

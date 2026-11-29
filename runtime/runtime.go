@@ -22,6 +22,8 @@ import (
 	rt_atomic "sync/atomic"
 	rt_syscall "syscall"
 	rt_time "time"
+	rt_unicode "unicode"
+	rt_utf8 "unicode/utf8"
 	rt_unsafe "unsafe"
 )
 
@@ -196,6 +198,154 @@ func rt_appendFile(path string, s string) error {
 	defer f.Close()
 	_, err = f.WriteString(s)
 	return err
+}
+
+// Characters and strings as Haskell writes them: '\n', '\SOH', "\SO\&H".
+// A character that can be printed stays as it is, ñ and λ too, where GHC
+// writes a code ("\241"); one that cannot is its code, and \& keeps it
+// apart from a digit after it.
+var rt_asciiNames = [...]string{"NUL", "SOH", "STX", "ETX", "EOT", "ENQ", "ACK", "a", "b", "t", "n", "v", "f", "r", "SO", "SI",
+	"DLE", "DC1", "DC2", "DC3", "DC4", "NAK", "SYN", "ETB", "CAN", "EM", "SUB", "ESC", "FS", "GS", "RS", "US"}
+
+func rt_showLit(sb *rt_strings.Builder, r rune, quote rune, next rune) {
+	switch {
+	case r == quote || r == '\\':
+		sb.WriteByte('\\')
+		sb.WriteRune(r)
+	case r < ' ':
+		sb.WriteByte('\\')
+		sb.WriteString(rt_asciiNames[r])
+		if r == '\x0e' && next == 'H' {
+			sb.WriteString("\\&")
+		}
+	case r == 0x7f:
+		sb.WriteString("\\DEL")
+	case rt_unicode.IsPrint(r) || r == ' ':
+		sb.WriteRune(r)
+	default:
+		sb.WriteByte('\\')
+		sb.WriteString(rt_strconv.Itoa(int(r)))
+		if next >= '0' && next <= '9' {
+			sb.WriteString("\\&")
+		}
+	}
+}
+
+func rt_showChar(r rune) string {
+	var sb rt_strings.Builder
+	sb.WriteByte('\'')
+	rt_showLit(&sb, r, '\'', -1)
+	sb.WriteByte('\'')
+	return sb.String()
+}
+
+func rt_showString(s string) string {
+	var sb rt_strings.Builder
+	sb.WriteByte('"')
+	for i, r := range s {
+		next := rune(-1)
+		if i+rt_utf8.RuneLen(r) < len(s) {
+			next, _ = rt_utf8.DecodeRuneInString(s[i+rt_utf8.RuneLen(r):])
+		}
+		rt_showLit(&sb, r, '"', next)
+	}
+	sb.WriteByte('"')
+	return sb.String()
+}
+
+// A character or string literal as Haskell writes one, quotes included:
+// every escape of the Report (\n, \^A, \SOH, \65, \o101, \x41, \&) and
+// gaps in strings. What Read gives back.
+func rt_readLiteral(t string) (string, error) {
+	if len(t) < 2 || t[0] != t[len(t)-1] || (t[0] != '"' && t[0] != '\'') {
+		return "", rt_errors.New("not a literal")
+	}
+	quote, s := t[0], t[1:len(t)-1]
+	var sb rt_strings.Builder
+	for len(s) > 0 {
+		c, n := rt_utf8.DecodeRuneInString(s)
+		s = s[n:]
+		if c != '\\' {
+			if c == rune(quote) || c == '\n' {
+				return "", rt_errors.New("bad literal")
+			}
+			sb.WriteRune(c)
+			continue
+		}
+		if s == "" {
+			return "", rt_errors.New("bad escape")
+		}
+		e := s[0]
+		switch {
+		case e == '&' && quote == '"':
+			s = s[1:]
+		case e == ' ' || e == '\t' || e == '\n' || e == '\r':
+			// a gap: whitespace up to the next backslash
+			end := rt_strings.IndexByte(s, '\\')
+			if quote != '"' || end < 0 || rt_strings.TrimSpace(s[:end]) != "" {
+				return "", rt_errors.New("bad gap")
+			}
+			s = s[end+1:]
+		case e == '^' && len(s) > 1 && s[1] >= '@' && s[1] <= '_':
+			sb.WriteRune(rune(s[1] - 64))
+			s = s[2:]
+		case rt_strings.IndexByte("abfnrtv\\\"'", e) >= 0:
+			sb.WriteByte("\a\b\f\n\r\t\v\\\"'"[rt_strings.IndexByte("abfnrtv\\\"'", e)])
+			s = s[1:]
+		case e >= '0' && e <= '9', e == 'o', e == 'x':
+			base, digits := 10, s
+			if e == 'o' {
+				base, digits = 8, s[1:]
+			} else if e == 'x' {
+				base, digits = 16, s[1:]
+			}
+			end := 0
+			for end < len(digits) && rt_digitValue(digits[end]) < base {
+				end++
+			}
+			v, err := rt_strconv.ParseInt(digits[:end], base, 32)
+			if end == 0 || err != nil || v > 0x10FFFF {
+				return "", rt_errors.New("bad escape")
+			}
+			sb.WriteRune(rune(v))
+			s = digits[end:]
+		default:
+			// a name, the longest that fits: \SOH before \SO
+			best, code := "", rune(0)
+			for i, n := range rt_asciiNames {
+				if len(n) > 1 && len(n) > len(best) && rt_strings.HasPrefix(s, n) {
+					best, code = n, rune(i)
+				}
+			}
+			for _, n := range []struct {
+				name string
+				code rune
+			}{{"BEL", 7}, {"BS", 8}, {"HT", 9}, {"LF", 10}, {"VT", 11}, {"FF", 12}, {"CR", 13}, {"SP", ' '}, {"DEL", 0x7f}} {
+				if len(n.name) > len(best) && rt_strings.HasPrefix(s, n.name) {
+					best, code = n.name, n.code
+				}
+			}
+			if best == "" {
+				return "", rt_errors.New("bad escape")
+			}
+			sb.WriteRune(code)
+			s = s[len(best):]
+		}
+	}
+	return sb.String(), nil
+}
+
+// The value of a digit in any base up to 16, and 99 for what is not one.
+func rt_digitValue(c byte) int {
+	switch {
+	case c >= '0' && c <= '9':
+		return int(c - '0')
+	case c >= 'a' && c <= 'f':
+		return int(c-'a') + 10
+	case c >= 'A' && c <= 'F':
+		return int(c-'A') + 10
+	}
+	return 99
 }
 
 // The kind of an error of a file, as its place among the constructors of

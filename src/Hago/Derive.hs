@@ -66,7 +66,9 @@ instanceFor precedenceOf d cls = either (Left . ((showLoc (ddLoc d) ++ ": cannot
       "Traversable" -> overLast "traverse" (\_ _ -> Right (Clause [PWild, PVar "v"] (plain (EApp (EVar "pure") none))))
       _ -> Left "only Eq, Ord, Show, Read, Enum, Bounded, Functor, Foldable and Traversable can be derived"
     none = ECase (EVar "v") []
-    plainInstance methods = Right (DInstance Nothing [(cls, [STVar p]) | p <- ps] cls [STCon n (map STVar ps)] methods)
+    -- the class for each parameter a field has: a phantom one, as the u of
+    -- newtype Length u = Length Double, needs nothing
+    plainInstance methods = Right (DInstance Nothing [(cls, [STVar p]) | p <- ps, any (mentions p . snd) (concatMap conFields cons)] cls [STCon n (map STVar ps)] methods)
     -- Functor and friends map over the last parameter: Tree, Either e
     overLast method mk = case reverse ps of
       [] -> Left "it has no type parameter"

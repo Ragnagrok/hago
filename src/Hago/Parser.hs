@@ -161,8 +161,10 @@ importDecl :: Parser Import
 importDecl = do
   l <- here
   key "import"
-  q <- option False (True <$ tokEq (TVarId "qualified"))
+  q0 <- option False (True <$ tokEq (TVarId "qualified"))
   m <- conId
+  -- import Data.Map qualified as M (ImportQualifiedPost)
+  q <- if q0 then pure True else option False (True <$ tokEq (TVarId "qualified"))
   as <- optionMaybe (tokEq (TVarId "as") >> conId)
   hiding <- option False (True <$ tokEq (TVarId "hiding"))
   list <- optionMaybe (parens (item `sepEndBy` special ","))
@@ -348,16 +350,18 @@ funLhs = try parenthesised <|> try infixLhs <|> prefixLhs
 
 rhs :: Parser () -> Parser Rhs
 rhs sep = do
-  alts <- guarded <|> (pure . (,) Nothing <$> (sep *> expr))
+  alts <- guardedAlts sep <|> (pure . (,) Nothing <$> (sep *> expr))
   wh <- option [] (key "where" >> localDecls)
   pure (Rhs alts wh)
-  where
-    guarded = many1 $ do
-      key "|"
-      qs <- qualifier `sepBy1` special ","
-      sep
-      e <- expr
-      pure (guardOf qs e)
+
+-- | | g = e | h = f, with sep for =.
+guardedAlts :: Parser () -> Parser [(Maybe Expr, Expr)]
+guardedAlts sep = many1 $ do
+  key "|"
+  qs <- qualifier `sepBy1` special ","
+  sep
+  e <- expr
+  pure (guardOf qs e)
 
 -- | A guard of qualifiers, as Haskell 2010's: conditions, patterns that the
 -- value of an expression must match (binding its variables for what
@@ -511,13 +515,20 @@ negated :: Name
 negated = "-negated"
 
 expr10 :: Parser Expr
-expr10 = locE $ choice
-  [ lambda
+expr10 = locE (blockExpr <|> fexpr)
+
+-- | The expressions that start with a keyword and reach as far right as
+-- they can, which may also be the last argument of an application
+-- (BlockArguments): when c do ..., forM_ xs \x -> ...
+blockExpr :: Parser Expr
+blockExpr = choice
+  [ lambdaCase
+  , lambda
   , letIn
+  , try multiWayIf
   , ifThen
   , caseOf
   , EDo . patBinds <$> (key "do" *> block stmt)
-  , fexpr
   ]
   where
     lambda = do
@@ -525,6 +536,16 @@ expr10 = locE $ choice
       ps <- many1 aPat
       key "->"
       ELam ps <$> expr
+    -- \case, a function of one argument that is a case of it (LambdaCase)
+    lambdaCase = do
+      key "\\case"
+      ELam [PVar "lcase'"] . ECase (EVar "lcase'") <$> block (Alt <$> pat <*> rhs (key "->"))
+    -- if | c -> e | d -> f (MultiWayIf): a case of () with those guards, which
+    -- must cover every case as any guards must
+    multiWayIf = do
+      key "if"
+      alts <- guardedAlts (key "->")
+      pure (ECase (ECon "()") [Alt PWild (Rhs alts [])])
     letIn = do
       key "let"
       ds <- localDecls
@@ -571,7 +592,11 @@ patBinds = \case
   [] -> []
 
 fexpr :: Parser Expr
-fexpr = foldl1 EApp <$> many1 aExpr
+fexpr = do
+  fs <- many1 aExpr
+  -- a do, a lambda, a case, an if or a let as the last argument
+  final <- optionMaybe (locE blockExpr)
+  pure (foldl1 EApp (fs ++ maybe [] pure final))
 
 -- | An atom followed by field accesses (@p.pos.x@) and record braces
 -- (@C { x = 1 }@ builds, @p { x = 1 }@ updates), which bind tighter than
@@ -704,7 +729,11 @@ comprehension e qs0 = go (0 :: Int) Nothing qs0
 parenExpr :: Parser Expr
 parenExpr = choice
   [ ECon "()" <$ special ")"
-  , do n <- many1 (special ","); special ")"; ECon <$> tupleOf (length n + 1)
+  -- (,), (,x), (,x,): a tuple section whose first element is missing
+  , do special ","
+       rest <- optionMaybe expr `sepBy1` special ","
+       special ")"
+       tupleSection (Nothing : rest)
   , selector
   , try (opValue <* special ")")
   , try rightSection
@@ -715,13 +744,21 @@ parenExpr = choice
              special ")"
              pure (EApp (opExpr op) e)
         , special ")" >> pure e
-        , do es <- many1 (special "," *> expr)
+        , do es <- many1 (special "," *> optionMaybe expr)
              special ")"
-             k <- tupleOf (length es + 1)
-             pure (foldl EApp (ECon k) (e : es))
+             tupleSection (Just e : es)
         ]
   ]
   where
+    -- a tuple, or a function of the elements left out (TupleSections):
+    -- (x,) is \a -> (x, a)
+    tupleSection items = do
+      k <- tupleOf (length items)
+      let names = ["tsec'" ++ show i | (i, Nothing) <- zip [0 :: Int ..] items]
+          args = [maybe (EVar ("tsec'" ++ show i)) id it | (i, it) <- zip [0 :: Int ..] items]
+      pure $ if null names then foldl EApp (ECon k) args
+        else if length names == length items then ECon k
+        else ELam (map PVar names) (foldl EApp (ECon k) args)
     opValue = opExpr <$> (varSym <|> conSym)
     -- (.name) and (.pos.x): the function that reads that field
     selector = do

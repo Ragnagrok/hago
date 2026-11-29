@@ -1068,10 +1068,18 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
   binary (`0b1010`) and with underscores (`1_000_000`); every escape (`'\SOH'`, `'\^A'`,
   `'\o101'`, `\&`), gaps in strings, and strings over several lines in `"""`, as GHC 9.12's
   `MultilineStrings`. Types with no constructors (`data Void`), a `case` with no alternatives
-  over one, and `deriving` for them. Bang patterns, which change nothing. A `{-# LANGUAGE #-}`
-  pragma may name the extensions Hago has anyway (`BangPatterns`, `EmptyCase`,
-  `NumericUnderscores`, `MultilineStrings`, `MultiParamTypeClasses`, `OverloadedRecordDot`,
-  `StrictData` and others); any other is refused.
+  over one, and `deriving` for them. Bang patterns, which change nothing. GHC2021's `\case`,
+  tuple sections (`(,True)`, `(x,)`), a multiway `if | c -> e | ...` (whose guards must cover
+  every case, as any guards must), a `do`, a lambda, a `case`, an `if` or a `let` as the last
+  argument (`when c do ...`, `forM_ xs \x -> ...`), and `import M qualified as N`. A
+  `{-# LANGUAGE #-}` pragma may name the extensions Hago has anyway (`BangPatterns`,
+  `LambdaCase`, `TupleSections`, `MultiWayIf`, `BlockArguments`, `EmptyCase`,
+  `NumericUnderscores`, `MultilineStrings`, `OverloadedRecordDot`, `StrictData` and others);
+  any other is refused.
+- `show` of a `Char` or a `String` writes Haskell's escapes (`'\SOH'`, `"\SO\&H"`), and `read`
+  reads them, but a character that can be printed stays as it is: `show "ñandú"` is
+  `"ñandú"`, where GHC gives `"\241and\250"`. `deriving` asks nothing of a parameter no field
+  has, as the `u` of `newtype Length u = Length Double`.
 - Operators with `infixl`/`infixr`/`infix` declarations, sections, backquotes, tuples of up to
   fifteen elements (as Haskell 98 asks; past that, a record), list literals, and ranges (`[a ..]`, `[a, b ..]`, `[a .. c]`, `[a, b .. c]`) over any `Enum`.
 - Let-polymorphism, with dependency analysis of unsigned bindings, for local functions too: a

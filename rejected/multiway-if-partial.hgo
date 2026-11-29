@@ -1,0 +1,9 @@
+-- expects: the guards do not cover every case
+-- A multiway if must cover every case, as guards must: there is no
+-- otherwise here, so 0 has no answer.
+sign :: Int -> String
+sign n = if | n > 0 -> "+"
+            | n < 0 -> "-"
+
+main :: IO ()
+main = putStrLn (sign 1)

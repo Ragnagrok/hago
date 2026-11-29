@@ -60,5 +60,5 @@ hago> 1 +
 1 | 1 +
   |   ^
 unexpected operator +
-expecting field access, the start of a block, identifier, constructor, literal, "[", "(", "::", "where", a new line or the end of a block
+expecting field access, the start of a block, identifier, constructor, literal, "[", "(", "\\case", "\\", "let", "if", "case", "do", "::", "where", a new line or the end of a block
 hago> :quit
