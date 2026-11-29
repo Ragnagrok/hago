@@ -1,11 +1,12 @@
 -- Ending the program with a status: 0 for success, anything else for a
--- failure, which the shell sees in $?.
+-- failure, which the shell sees in $?. The cleanups of Control.Exception's
+-- bracket and finally around the call run first, and try does not stop it.
 module System.Exit (ExitCode (..), exitWith, exitSuccess, exitFailure) where
 
 data ExitCode = ExitSuccess | ExitFailure Int
   deriving (Eq, Show)
 
-foreign import go "os.Exit" goExit :: Int -> IO ()
+foreign import go "rt_exitWith" goExit :: Int -> IO ()
 
 exitWith :: ExitCode -> IO ()
 exitWith ExitSuccess = goExit 0

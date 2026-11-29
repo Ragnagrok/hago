@@ -67,6 +67,16 @@ for f in failing/*.hgo; do
   fi
 done
 
+# exitWith ends the program with its status, from the main thread or another
+for p in exit-cleanup:3 thread-exit:4; do
+  status=0; "$out/failing-${p%%:*}/prog" >/dev/null 2>&1 || status=$?
+  if [ "$status" == "${p##*:}" ]; then
+    echo "ok   failing/${p%%:*}.hgo exits with ${p##*:}"
+  else
+    echo "FAIL failing/${p%%:*}.hgo exited with $status, not ${p##*:}"; failures=1
+  fi
+done
+
 # separate compilation: what the cache keeps gives the same program
 for expected_out in examples/*.out; do
   name=$(basename "$expected_out" .out)

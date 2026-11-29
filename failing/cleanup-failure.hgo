@@ -1,0 +1,7 @@
+-- expects: error: the first (and then, while cleaning up: the second)
+-- A cleanup that fails while a failure passes: the first failure, which
+-- caused the second, and the second after it.
+import Control.Exception
+
+main :: IO ()
+main = (error "the first" :: IO ()) `finally` (error "the second" :: IO ())

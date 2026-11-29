@@ -1,0 +1,12 @@
+-- expects: cleaned up on the thread
+-- exitWith on another thread runs that thread's cleanups and ends the
+-- program with its status (4, which check.sh checks).
+import Control.Concurrent
+import Control.Exception
+import System.Exit
+
+main :: IO ()
+main = do
+  forkIO (exitWith (ExitFailure 4) `finally` putStrLn "cleaned up on the thread")
+  threadDelay 10000000
+  putStrLn "not reached"

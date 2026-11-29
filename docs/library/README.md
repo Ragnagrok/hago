@@ -12,6 +12,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Control.Concurrent](Control.Concurrent.md) | Threads, and MVars to pass values between them. |
 | [Control.Concurrent.Async](Control.Concurrent.Async.md) | Running actions at the same time and waiting for their results, without handling threads: async starts one, wait gives its result. |
 | [Control.Concurrent.Channel](Control.Concurrent.Channel.md) | Go's channels. |
+| [Control.Exception](Control.Exception.md) | Failures and cleanup. |
 | [Control.Monad](Control.Monad.md) | Functions on monads beyond the Prelude's (which has when, unless, join, guard, forever, mapM_, forM_ and sequence, and which this module also exports, so that importing it works as it does in Haskell). |
 | [Control.Monad.Except](Control.Monad.Except.md) | Errors over any monad, and the MonadError class, as in mtl. |
 | [Control.Monad.Reader](Control.Monad.Reader.md) | An environment over any monad, and the MonadReader class, as in mtl. |

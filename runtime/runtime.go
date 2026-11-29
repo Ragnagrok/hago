@@ -109,13 +109,24 @@ func rt_tuneGC() {
 }
 
 // A program that fails (error, a division by zero) says why on standard
-// error and exits with status 1, without Go's trace of the goroutines.
+// error and exits with status 1, without Go's trace of the goroutines. One
+// that calls exitWith exits with its status, once the cleanups of finally
+// and bracket have run.
 func rt_failed() {
 	if r := recover(); r != nil {
+		if e, ok := r.(rt_exit); ok {
+			rt_os.Exit(e.status)
+		}
 		rt_fmt.Fprintln(rt_os.Stderr, "error:", r)
 		rt_os.Exit(1)
 	}
 }
+
+// exitWith is a panic that only rt_failed stops, so that what finally and
+// bracket clean up is cleaned up on the way out, and that try lets through.
+type rt_exit struct{ status int }
+
+func rt_exitWith(status int) { panic(rt_exit{status}) }
 
 // IO is trampolined: running an action yields either its result or the
 // next action to run, and rt_run loops over them. A do block that ends in

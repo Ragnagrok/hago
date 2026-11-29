@@ -1,0 +1,4 @@
+-- expects: error: main's type is IO b
+-- Nothing fixes the b of main's type, so it is (), and there is a main to
+-- run.
+main = mapM_ print ([] :: [Int]) >> error "main's type is IO b"

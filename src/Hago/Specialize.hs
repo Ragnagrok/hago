@@ -306,8 +306,16 @@ specialize prog = do
       -- main, and append, which code generation calls for ++ on lists
       roots = [r | r <- ["main", "append"], Just e <- [M.lookup r ents], not (isTemplate e)]
 
+      -- main's type may have a variable nothing fixes (main = ... >> error
+      -- "..." is IO b), which makes it a template: its copy at (), as
+      -- everywhere else, is the main that runs
+      mainAtUnit = case M.lookup "main" ents of
+        Just e | isTemplate e ->
+          modify (\s -> s {ssUsed = S.insert "main" (ssUsed s), ssQueue = ssQueue s ++ [Job e "main" (M.fromList [(v, tUnit) | v <- eTParams e]) M.empty [] []]})
+        _ -> pure ()
+
   final <- execStateT
-    (mapM_ needPlain roots >> drain)
+    (mapM_ needPlain roots >> mainAtUnit >> drain)
     (SS M.empty (M.keysSet ents) [] [] 0 S.empty [])
   pure prog
     { progBinds = reverse (ssOut final)

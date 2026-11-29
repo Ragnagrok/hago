@@ -155,7 +155,9 @@ still lives with:
   sense with an order, so they are functions on `(Ord a, Num a)`. `Num` does not require `Eq`
   or `Show`. `Integral` requires `Ord`, and `Floating` has `sqrt`, `pi` and the rest.
 - **No partial functions in the Prelude.** `head`, `tail`, `!!`, `maximum` and `minimum` return
-  `Maybe`, and so does `read`: `read "4x" :: Maybe Int` is `Nothing`, not a crash.
+  `Maybe`, and so does `read`: `read "4x" :: Maybe Int` is `Nothing`, not a crash. Dividing
+  by zero still fails, and `divMaybe` and its kind are for a divisor from outside (see
+  [Failures and cleanup](#failures-and-cleanup) for where the line is).
 - **Pattern matches cover every value,** or the program is rejected: the clauses of a function,
   a `case`, a lambda's patterns, `let Just x = ...` and `Just x <- ...` in `do`. The error shows
   a value nothing matches (`nothing matches Nothing`, `nothing matches 0`). Guards count when one
@@ -262,7 +264,8 @@ every name each one exports, with its type and what it does:
 | `Network.HTTP` | `get` and `post` with Go's `net/http`, giving a `Response` with its `status` and `body` |
 | `System.Environment` | `getArgs`, `getProgName` |
 | `System.IO` | `stdin`, `stdout`, `stderr`, `hPutStrLn`, `hPrint`, `isEOF`, and the rest of Haskell's names for the three standard handles |
-| `System.Exit` | `exitWith`, `exitSuccess`, `exitFailure` |
+| `System.Exit` | `exitWith`, `exitSuccess`, `exitFailure`, which run the cleanups first |
+| `Control.Exception` | `try`, `evaluate`, `bracket`, `bracket_`, `finally`, `onException`: see [Failures and cleanup](#failures-and-cleanup) |
 | `System.Random` | `StdGen` (SplitMix64), `mkStdGen`, `randomR`, `random`, `randomRs`, `randoms`, `split`; in IO `newStdGen`, `randomRIO`, seeded by the clock or by `HAGO_RANDOM_SEED` |
 | `Control.Concurrent` | `forkIO`, `threadDelay`, `yield`, `getNumCapabilities`; `MVar` with `takeMVar`, `putMVar`, `readMVar`, the `try` versions, `modifyMVar_`, `modifyMVar`, `withMVar` |
 | `Control.Concurrent.Channel` | Go's channels: `newChannel` (with the size of its buffer), `send`, `receive` (`Nothing` once closed), `close`, `receiveAll`, and `select` over `onReceive`, `onSend` and `after` |
@@ -567,6 +570,61 @@ Comprehensions and ranges
 (`[x | x <- xs]`, `[1 ..]`) are always lists: making them `Iter`s when the type asks for one
 would make their type a choice that most uses (`length`, `sum`, `mapM_`) leave open.
 
+## Failures and cleanup
+
+Hago does as Go, Rust and Gleam do: an error that is expected is a value, a failure is a bug,
+and cleanups always run.
+
+- **An error that is expected is a value** of a type: `Maybe`, `Either`, `ExceptT` with a type
+  of your own. A file that is not there, input that does not parse and a key that is not in a
+  map are expected.
+- **A failure is a bug:** `error`, a division by zero, an index out of range in a mutable
+  vector, a value defined in terms of itself, a send on a closed channel. It ends the program
+  with `error:` and the reason, and status 1. A failure has no type, as a panic in Go has none
+  that matters: a bug is not handled by its kind, it is reported.
+- **Where the line is.** When whether something holds depends on the data, the function gives
+  a `Maybe`: a list may be empty, so `head` gives one, and whoever calls it has something to do
+  when there is nothing. When it is a precondition the program itself guarantees, breaking it
+  is a failure, with a total version for when the value comes from outside: an index into a
+  vector comes from the loop around it (`readMaybe` is for one that does not), a divisor is
+  rarely computed to be 0 (`divMaybe`, `modMaybe`, `quotMaybe`, `remMaybe` are for one that may
+  be), and only the thread that sends on a channel closes it, so receiving from a closed one
+  gives `Nothing` but sending to one is a failure. A `Maybe` on every division or every read of
+  a loop would only be matched to stop, and `div` could not be a method of `Integral`. Rust
+  draws the same line.
+
+`Control.Exception` has the cleanups, and `try` for the edges of a program:
+
+```haskell
+import Control.Exception
+
+main = do
+  r <- try (bracket (openLog "run.log") closeLog (\l -> serve l))
+  case r of
+    Left msg -> putStrLn ("stopped: " ++ msg)
+    Right () -> pure ()
+```
+
+- **`bracket`, `bracket_`, `finally` and `onException`** run their cleanup whether the action
+  ends, fails or exits, innermost first, as Go's `defer` does; `onException` only when it fails
+  or exits, as Zig's `errdefer`, to undo what is half done. A cleanup that fails while a failure
+  passes reports both: `error: the first (and then, while cleaning up: the second)`.
+- **`try` stops a failure** and gives its message, as Go's `recover`: for a server, around each
+  request, and for a game, around each frame. A loop whose every round is inside one `try`
+  grows the stack, as a recursion that is not a tail call does, so the `try` goes around each
+  round. `evaluate` computes a pure value when the action runs, inside the `try`.
+- **The actions are `Lazy`,** so in `try (print (div 1 0))` the division happens inside the
+  `try`, not before it is called, as the strict argument of any other function would.
+- **`exitWith` runs the cleanups** on the way out and then exits with its status, from any
+  thread. `try` does not stop it, so a `try` around everything cannot swallow the program's end,
+  as a catch of every exception does in Haskell.
+- **A value whose computation failed is computed again** if it is needed again, and fails again;
+  it is not left as a value defined in terms of itself. The cost of this, a `defer` in each
+  thunk's computation, was 1% in a program that forces millions of them, within the noise.
+- **There are no types of exceptions, no `throwIO` and no exceptions from other threads.** Go
+  cannot stop a goroutine from outside, so there is no `killThread`, `timeout` or `mask`. A
+  failure is raised with `error`, and an error with a type is a value.
+
 ## Concurrency
 
 A Hago thread is a goroutine: starting one is cheap, and thousands can run at once.
@@ -592,8 +650,12 @@ main = do
 - **Values are immutable, so threads share them freely.** The only state they share and change
   is in MVars and channels. A lazy list can be shared too: its cells are computed once, by
   whichever thread forces them first. The examples run under Go's race detector in `check.sh`.
-- **A failure in any thread ends the program,** with `error:` and the reason, as in the main one.
-  Hago has no exceptions to catch, so there is nothing to hand to the thread that waits.
+- **A failure in a thread ends the program,** with `error:` and the reason, as in the main one,
+  after that thread's cleanups (see [Failures and cleanup](#failures-and-cleanup)), but not the
+  other threads': Go does the same. A failure in an action of `Control.Concurrent.Async` is
+  instead the failure of the thread that waits for it (`wait`, `concurrently`, `race`,
+  `mapConcurrently`), with the same message, and a failure in `parMap`'s function is the one of
+  the thread that calls it, so that their cleanups run and `try` can stop it.
 - **Go cannot stop a goroutine from outside,** so there is no `killThread`, and `race` does not
   cancel the action that loses: it runs to the end, and its result is dropped. A thread that
   should stop early has to be told, through an MVar or a channel.
@@ -960,6 +1022,8 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
   extra parameters.
 - `foreign import go`, and `foreign import go type`.
 - Threads, MVars, Go's channels and `select`, `async`, and `parMap`.
+- Cleanups that run when an action fails or the program exits (`bracket`, `finally`), and
+  `try` to stop a failure.
 - Vectors (Go slices) and iterators (Go's `iter.Seq`).
 - Mutable references, vectors and hash tables, in IO and in ST, with a pure `runST`.
 

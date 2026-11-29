@@ -1,0 +1,25 @@
+Left "runtime error: integer divide by zero"
+Left "a bug"
+Left "index out of range: 3, in a vector of length 3"
+Right 3
+(Just 3,Nothing)
+acquire outer
+acquire inner
+work
+release inner
+release outer
+Right 42
+acquire outer
+acquire inner
+release inner
+release outer
+Left "broken"
+fine
+Right ()
+undone
+Left "half done"
+Left "first (and then, while cleaning up: second)"
+Left "runtime error: integer divide by zero"
+Left "runtime error: integer divide by zero"
+acquire last
+release last

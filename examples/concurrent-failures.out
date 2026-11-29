@@ -1,0 +1,9 @@
+Left "runtime error: integer divide by zero"
+Left "fast failure"
+Left "bad 3"
+Right [2,4,6]
+started
+cleaned up
+Left "at wait"
+Left "at 500"
+1001000

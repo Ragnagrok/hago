@@ -1,6 +1,11 @@
 -- Running actions at the same time and waiting for their results, without
 -- handling threads: async starts one, wait gives its result.
 --
+-- If the action fails, the thread that waits for it fails, with the same
+-- message, instead of the program ending from the action's thread: so the
+-- cleanups of the one that waits run (see Control.Exception), and its try
+-- can stop the failure.
+--
 -- Unlike Haskell's async, a thread cannot be stopped from outside (see
 -- Control.Concurrent), so race does not cancel the action that loses: it
 -- runs to the end, and its result is dropped.
@@ -11,23 +16,33 @@ module Control.Concurrent.Async
   ) where
 
 import Control.Concurrent
+import Control.Exception
 
--- An action running on its own thread, and the box its result goes to.
-newtype Async a = Async (MVar a)
+-- An action running on its own thread, and the box its result goes to, or
+-- the message of its failure.
+newtype Async a = Async (MVar (Either String a))
 
-async :: IO a -> IO (Async a)
+-- The action is made on its thread, so a failure making it is the action's.
+async :: Lazy (IO a) -> IO (Async a)
 async action = do
   box <- newEmptyMVar
-  forkIO (action >>= putMVar box)
+  forkIO (try action >>= putMVar box)
   pure (Async box)
 
--- Waits for the result.
+-- Waits for the result; fails if the action failed.
 wait :: Async a -> IO a
-wait (Async box) = readMVar box
+wait (Async box) = readMVar box >>= rethrow
 
--- The result, if the action has finished.
+-- The result, if the action has finished; fails if it failed.
 poll :: Async a -> IO (Maybe a)
-poll (Async box) = tryReadMVar box
+poll (Async box) = tryReadMVar box >>= \r -> case r of
+  Nothing -> pure Nothing
+  Just done -> fmap Just (rethrow done)
+
+-- The failure of another thread, as this one's.
+rethrow :: Either String a -> IO a
+rethrow (Left msg) = error msg
+rethrow (Right x) = pure x
 
 -- Both actions at the same time; both results.
 concurrently :: IO a -> IO b -> IO (a, b)
@@ -37,13 +52,14 @@ concurrently a b = do
   x <- wait first
   pure (x, y)
 
--- Both actions at the same time; the result of the first to finish.
+-- Both actions at the same time; the result of the first to finish, or its
+-- failure.
 race :: IO a -> IO b -> IO (Either a b)
 race a b = do
   box <- newEmptyMVar
-  forkIO (a >>= \x -> tryPutMVar box (Left x) >> pure ())
-  forkIO (b >>= \y -> tryPutMVar box (Right y) >> pure ())
-  takeMVar box
+  forkIO (try a >>= \x -> tryPutMVar box (fmap Left x) >> pure ())
+  forkIO (try b >>= \y -> tryPutMVar box (fmap Right y) >> pure ())
+  takeMVar box >>= rethrow
 
 -- The action on every element, all at the same time; the results in order.
 mapConcurrently :: (a -> IO b) -> [a] -> IO [b]

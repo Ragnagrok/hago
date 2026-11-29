@@ -1,0 +1,55 @@
+-- Failures and cleanup (Control.Exception). An expected error is a value;
+-- a failure is a bug, which ends the program after the cleanups have run,
+-- unless try stops it at an edge of the program.
+import Control.Exception
+import qualified Data.Vector.Mutable as MV
+import System.Exit
+
+-- A resource that says when it is acquired and released.
+withResource :: String -> (String -> IO a) -> IO a
+withResource name use = bracket
+  (putStrLn ("acquire " ++ name) >> pure name)
+  (\r -> putStrLn ("release " ++ r))
+  use
+
+main :: IO ()
+main = do
+  -- try stops a failure and gives its message
+  r1 <- try (evaluate (div 1 (0 :: Int)))
+  print r1
+  r2 <- try (print (error "a bug" :: Int))
+  print r2
+  r3 <- try (MV.replicate 3 'x' >>= \v -> MV.read v 3)
+  print r3
+  r4 <- try (evaluate (length [1, 2, 3]))
+  print r4
+  -- the total versions, for a divisor that comes from outside
+  print (divMaybe 7 2, divMaybe 7 (0 :: Int))
+
+  -- cleanups run whether the action ends or fails, innermost first
+  r5 <- try (withResource "outer" (\_ -> withResource "inner" (\_ -> putStrLn "work" >> pure 42)))
+  print r5
+  r6 <- try (withResource "outer" (\_ -> withResource "inner" (\_ -> error "broken" :: IO Int)))
+  print r6
+
+  -- onException only when the action fails
+  r7 <- try (putStrLn "fine" `onException` putStrLn "not printed")
+  print r7
+  r8 <- try ((error "half done" :: IO ()) `onException` putStrLn "undone")
+  print r8
+
+  -- a cleanup that fails too: the first failure, then the second
+  r9 <- try ((error "first" :: IO ()) `finally` error "second")
+  print r9
+
+  -- a value that failed is computed again, and fails again, when it is
+  -- needed again
+  let xs = [1, 2, div 3 (length (drop 5 [1, 2]))]
+  r10 <- try (evaluate (sum xs))
+  print r10
+  r11 <- try (evaluate (sum xs))
+  print r11
+
+  -- exitWith runs the cleanups on the way out; try does not stop it
+  r12 <- try (withResource "last" (\_ -> exitSuccess))
+  putStrLn ("not printed " ++ show (r12 :: Either String ()))

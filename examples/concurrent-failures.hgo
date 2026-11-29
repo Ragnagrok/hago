@@ -1,0 +1,26 @@
+-- A failure in an action of Control.Concurrent.Async is the failure of the
+-- thread that waits for it, with the same message, and parMap's of the one
+-- that calls it: so their cleanups run, and try can stop it.
+import Control.Concurrent
+import Control.Concurrent.Async
+import Control.Exception
+import Control.Parallel
+
+main :: IO ()
+main = do
+  r1 <- try (concurrently (pure 1) (evaluate (div 1 (0 :: Int))))
+  print r1
+  r2 <- try (race (threadDelay 200000 >> pure "slow") (error "fast failure" :: IO Int))
+  print r2
+  r3 <- try (mapConcurrently (\x -> if x == 3 then error ("bad " ++ show x) else pure (x * 2)) [1, 2, 3, 4])
+  print r3
+  r4 <- try (mapConcurrently (\x -> pure (x * 2)) [1, 2, 3])
+  print r4
+  -- the failure comes at wait, not when the action starts
+  a <- async (error "at wait" :: IO Int)
+  putStrLn "started"
+  r5 <- try (wait a `finally` putStrLn "cleaned up")
+  print r5
+  r6 <- try (evaluate (sum (parMap (\x -> if x == 500 then error "at 500" else x) [1 .. 1000])))
+  print r6
+  print (sum (parMap (* 2) [1 .. 1000]))

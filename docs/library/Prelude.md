@@ -275,6 +275,42 @@ quotRem :: Integral a => a -> a -> (a, a)
 The quotient and the remainder together: div and mod, and quot and rem.
 
 ```haskell
+divMaybe :: Integral a => a -> a -> Maybe a
+```
+
+div, mod, quot and rem, and Nothing when the divisor is 0, for a divisor
+that comes from outside. A division by zero ends the program, as an index
+out of range does: a divisor the program computes is not 0, or the
+program is wrong.
+
+```haskell
+modMaybe :: Integral a => a -> a -> Maybe a
+```
+
+div, mod, quot and rem, and Nothing when the divisor is 0, for a divisor
+that comes from outside. A division by zero ends the program, as an index
+out of range does: a divisor the program computes is not 0, or the
+program is wrong.
+
+```haskell
+quotMaybe :: Integral a => a -> a -> Maybe a
+```
+
+div, mod, quot and rem, and Nothing when the divisor is 0, for a divisor
+that comes from outside. A division by zero ends the program, as an index
+out of range does: a divisor the program computes is not 0, or the
+program is wrong.
+
+```haskell
+remMaybe :: Integral a => a -> a -> Maybe a
+```
+
+div, mod, quot and rem, and Nothing when the divisor is 0, for a divisor
+that comes from outside. A division by zero ends the program, as an index
+out of range does: a divisor the program computes is not 0, or the
+program is wrong.
+
+```haskell
 even :: Integral a => a -> Bool
 odd :: Integral a => a -> Bool
 subtract :: Num a => a -> a -> a

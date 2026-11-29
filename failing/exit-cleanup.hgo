@@ -1,0 +1,8 @@
+-- expects: released
+-- exitWith runs the cleanups on the way out, and the program exits with its
+-- status (3, which check.sh checks).
+import Control.Exception
+import System.Exit
+
+main :: IO ()
+main = bracket (pure ()) (\_ -> putStrLn "released") (\_ -> exitWith (ExitFailure 3) >> putStrLn "not reached")

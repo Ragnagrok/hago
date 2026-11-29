@@ -882,6 +882,26 @@ decided or ordered yet:
       only writes the Go. `search-path/` and `check.sh` check all of it, without the network.
       Hög can now give `-i lib` instead of copying its modules; its glue (Go files of package
       `main`) still has to sit next to `main.go`.
+- [x] **Failures and cleanup,** as Go, Rust and Gleam do them: an expected error is a value, a
+      failure is a bug (`error`, a division by zero, an index out of range), and cleanups always
+      run. `Control.Exception` has `bracket`, `bracket_`, `finally`, `onException` (cleanups that
+      run when the action fails or exits, innermost first, with `defer`), `try` (Go's
+      `recover`, giving the message) and `evaluate`, their actions `Lazy` so that a failure making
+      them is inside. `exitWith` is a panic that runs the cleanups, that `try` lets through, and
+      that ends the program with its status from any thread. A thunk whose computation failed is
+      computed again when forced again (1% on a program forcing millions, within the noise).
+      `Async` carries an action's failure to the thread that waits for it, and `parMap` a
+      worker's to its caller. The Prelude has `divMaybe`, `modMaybe`, `quotMaybe` and
+      `remMaybe`, and the README says where the line between `Maybe` and a failure is. No types
+      of exceptions, `throwIO` or exceptions from other threads, on purpose. Fixed on the way: a
+      `main` whose type nothing fixes (`main = ... >> error "..."`, `IO b`) compiled to Go
+      without a `main_`; it is now taken at `()`.
+- [ ] **Errors of IO with a type.** `readFile` and the rest give `Either String`, so telling a
+      file that is not there from one that cannot be read means reading the message. An
+      `IOError` with a kind (`NotFound`, `PermissionDenied`, `AlreadyExists`, ...), the path and
+      the message, as Rust's `io::ErrorKind` and Gleam's `FileError`, and foreign functions that
+      return `(T, error)` declared as `Either IOError T`, classified with `errors.Is`. It changes
+      the types of the file functions.
 - [ ] **Ideas for libraries, from the user:** lenses (simple ones, or van Laarhoven's at rank 1,
       to see how well they inline) and FRP (events over goroutines and channels, or Yampa's
       arrows at a fixed step, as Hög's update is).
@@ -936,6 +956,9 @@ L); `examples/syntax-*.hgo` hold the tricky cases. Where it differs:
 - **Record fields as functions.** `p.name` and `(.name)` instead; see the README.
 - **`Enum Double`.** Floating-point ranges cannot be exact; map over a range of `Int`.
 - **Partial Prelude functions** (`head`, `tail`, `fromJust`, ...) and Haskell's old class hierarchy.
+- **Exceptions with types, and from other threads.** A failure is a bug and has a message; an
+  error with a type is a value. Go cannot stop a goroutine from outside, so there is no
+  `killThread`, `timeout` or `mask`.
 
 ## Done
 

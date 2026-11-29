@@ -36,10 +36,19 @@ func (t *rt_thunk[T]) compute() T {
 		panic("a value is defined in terms of itself")
 	}
 	t.state = 1
+	// a failure that try catches leaves the thunk as it was, to be computed
+	// again (and fail again) if it is forced again
+	defer t.unwind()
 	t.v = t.f()
 	t.f = nil
 	t.state = 2
 	return t.v
+}
+
+func (t *rt_thunk[T]) unwind() {
+	if t.state == 1 {
+		t.state = 0
+	}
 }
 
 func rt_lazy[T any](f func() T) *rt_thunk[T] { return &rt_thunk[T]{f: f} }

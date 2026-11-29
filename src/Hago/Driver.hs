@@ -50,6 +50,7 @@ libraryModules = M.fromList
   , ("Control.Concurrent", $(embedFile "lib/Control/Concurrent.hgo"))
   , ("Control.Concurrent.Channel", $(embedFile "lib/Control/Concurrent/Channel.hgo"))
   , ("Control.Concurrent.Async", $(embedFile "lib/Control/Concurrent/Async.hgo"))
+  , ("Control.Exception", $(embedFile "lib/Control/Exception.hgo"))
   , ("Control.Parallel", $(embedFile "lib/Control/Parallel.hgo"))
   , ("Data.Vector", $(embedFile "lib/Data/Vector.hgo"))
   , ("Data.Iter", $(embedFile "lib/Data/Iter.hgo"))
@@ -108,7 +109,8 @@ runtime = Runtime
       , $(embedFile "runtime/lib_process.go")
       , $(embedFile "runtime/lib_http.go")
       , $(embedFile "runtime/lib_mutable.go")
-      , $(embedFile "runtime/lib_bits.go") ]
+      , $(embedFile "runtime/lib_bits.go")
+      , $(embedFile "runtime/lib_exception.go") ]
   }
   where
     part src = RuntimePart (afterMarker src) (definedIn src) (importsOf src)

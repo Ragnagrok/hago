@@ -273,6 +273,16 @@ divMod, quotRem :: Integral a => a -> a -> (a, a)
 divMod x y = (x `div` y, x `mod` y)
 quotRem x y = (x `quot` y, x `rem` y)
 
+-- div, mod, quot and rem, and Nothing when the divisor is 0, for a divisor
+-- that comes from outside. A division by zero ends the program, as an index
+-- out of range does: a divisor the program computes is not 0, or the
+-- program is wrong.
+divMaybe, modMaybe, quotMaybe, remMaybe :: Integral a => a -> a -> Maybe a
+divMaybe x y = if y == 0 then Nothing else Just (x `div` y)
+modMaybe x y = if y == 0 then Nothing else Just (x `mod` y)
+quotMaybe x y = if y == 0 then Nothing else Just (x `quot` y)
+remMaybe x y = if y == 0 then Nothing else Just (x `rem` y)
+
 even, odd :: Integral a => a -> Bool
 even n = n `mod` 2 == 0
 odd n = not (even n)

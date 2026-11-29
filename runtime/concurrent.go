@@ -282,7 +282,9 @@ func rt_select[A any](cases List[rt_Case[A]]) IO[A] {
 }
 
 // Control.Parallel: f applied to every element, on as many goroutines as
-// there are processors. f is pure, so the result is the same as map's.
+// there are processors. f is pure, so the result is the same as map's. A
+// failure of f is parMap's, on the goroutine that called it, as map's
+// would be: the first one, after which the workers take no more elements.
 func rt_parMap[A, B any](f func(A) B, xs List[A]) List[B] {
 	var in []A
 	for l := xs; l != nil; l = l.F1.force() {
@@ -291,14 +293,18 @@ func rt_parMap[A, B any](f func(A) B, xs List[A]) List[B] {
 	out := make([]B, len(in))
 	workers := min(rt_runtime.GOMAXPROCS(0), len(in))
 	var next rt_atomic.Int64
+	var failure rt_atomic.Pointer[any]
 	var wg rt_sync.WaitGroup
 	wg.Add(workers)
 	for range workers {
 		go func() {
-			// a failure ends the program before wg.Wait can return
 			defer wg.Done()
-			defer rt_failed()
-			for {
+			defer func() {
+				if r := recover(); r != nil {
+					failure.CompareAndSwap(nil, &r)
+				}
+			}()
+			for failure.Load() == nil {
 				i := int(next.Add(1) - 1)
 				if i >= len(in) {
 					return
@@ -308,6 +314,9 @@ func rt_parMap[A, B any](f func(A) B, xs List[A]) List[B] {
 		}()
 	}
 	wg.Wait()
+	if r := failure.Load(); r != nil {
+		panic(*r)
+	}
 	var l List[B]
 	for i := len(out) - 1; i >= 0; i-- {
 		l = &Cons[B]{out[i], rt_ready(l)}
