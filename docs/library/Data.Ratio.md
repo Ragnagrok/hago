@@ -13,6 +13,7 @@ instance Eq Rational
 instance Fractional Rational
 instance Num Rational
 instance Ord Rational
+instance Real Rational
 instance Show Rational
 ```
 

@@ -314,6 +314,7 @@ goTy ctx = render . zonk (progSubst (cxProg ctx))
       TMeta _ -> "struct{}"
       TCon "Int" [] -> "int"
       TCon "Double" [] -> "float64"
+      TCon "Float" [] -> "float32"
       TCon "Integer" [] -> "*rt_big.Int"
       TCon "Bool" [] -> "bool"
       TCon "Char" [] -> "rune"
@@ -488,7 +489,7 @@ dataReprs prog = M.unions [byValueReprs, pointers, onePointers]
            in (if length ks > 1 then 1 else 0) + sum [if lz then 1 else wordsOf (n : seen) t | (lz, t) <- fieldsOf n]
     wordsOf seen = \case
       TCon c ts
-        | c `elem` ["Int", "Double", "Char", "Bool", "Integer", "()", "Lazy", "IO"] -> 1
+        | c `elem` ["Int", "Double", "Float", "Char", "Bool", "Integer", "()", "Lazy", "IO"] -> 1
         | tupleArity c /= Nothing -> sum (map (wordsOf seen) ts)
         | M.member c pointers, not (S.member c smallSums) -> 1
         | S.member c selfContaining -> if M.member c pointers then 1 else 2
@@ -1143,7 +1144,9 @@ genExpr ctx e = case e of
   CDo _ _ r stmts -> genDo ctx r stmts
   CFrac x t _ -> pure $ case zonk (progSubst (cxProg ctx)) t of
     TCon "Double" [] -> show x
-    _ -> error "codegen: a decimal literal at a type other than Double"
+    -- typed, as an untyped Go constant on its own would be a float64
+    TCon "Float" [] -> "float32(" ++ show x ++ ")"
+    _ -> error "codegen: a decimal literal at a type other than Double or Float"
   CMatch _ _ t -> iife t
   CLet _ _ t -> iife t
   CIf _ _ _ t -> iife t
@@ -1270,6 +1273,7 @@ genPrim ctx x targs as = case (x, as) of
   ("primShow", [a]) -> pure $ case targs of
     [TCon "Int" []] -> "rt_strconv.Itoa(" ++ a ++ ")"
     [TCon "Double" []] -> "rt_showDouble(" ++ a ++ ")"
+    [TCon "Float" []] -> "rt_showFloat(" ++ a ++ ")"
     [TCon "Char" []] -> "rt_strconv.QuoteRune(" ++ a ++ ")"
     [TCon "String" []] -> "rt_strconv.Quote(" ++ a ++ ")"
     _ -> "rt_fmt.Sprint(" ++ a ++ ")"
@@ -1322,7 +1326,8 @@ numLit :: Ctx -> Integer -> Type -> String
 numLit ctx n t = case zonk (progSubst (cxProg ctx)) t of
   TCon "Int" [] -> show n
   TCon "Double" [] -> show n ++ ".0"
-  _ -> error "codegen: a number literal at a type other than Int or Double"
+  TCon "Float" [] -> "float32(" ++ show n ++ ")"
+  _ -> error "codegen: a number literal at a type other than Int, Double or Float"
 
 -- | Whether a Go function from outside the runtime may make the program run
 -- on several goroutines: any that is given a Hago function or action, which

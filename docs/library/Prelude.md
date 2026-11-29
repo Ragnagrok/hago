@@ -10,6 +10,9 @@ The class hierarchy is Haskell's with its known mistakes fixed:
     traverse_ only asks for Applicative, and mapM is traverse.
   * Num is a ring: abs and signum need an order, so they are functions
     on (Ord a, Num a). Decimal literals are overloaded through Fractional.
+  * Fractional has fromDouble and Real has toDouble where Haskell has
+    fromRational and toRational: a decimal literal is a Double, and
+    realToFrac goes through one.
   * No partial functions: head, tail, !!, maximum and minimum return Maybe.
   * No Foldable instance for tuples, so length (1, 2) is a type error.
   * foldl is strict, because the language is.
@@ -257,6 +260,26 @@ class Fractional a => Floating a where
 ```
 
 ```haskell
+class (Num a, Ord a) => Real a where
+  toDouble :: a -> Double
+```
+
+The numbers that have a place on the line: what realToFrac converts.
+
+```haskell
+class (Real a, Fractional a) => RealFrac a
+```
+
+The fractions that truncate, round, floor and ceiling make whole.
+
+```haskell
+realToFrac :: (Real a, Fractional b) => a -> b
+```
+
+One kind of number as another, through a Double: a Float as a Double, an
+Int as a Float.
+
+```haskell
 abs :: (Ord a, Num a) => a -> a
 signum :: (Ord a, Num a) => a -> a
 fromIntegral :: (Integral a, Num b) => a -> b
@@ -329,11 +352,35 @@ goFloor :: Double -> Double
 goCeil :: Double -> Double
 goRound :: Double -> Double
 goPi :: Double
-truncate :: Double -> Int
-floor :: Double -> Int
-ceiling :: Double -> Int
-round :: Double -> Int
 ```
+
+```haskell
+truncate :: (RealFrac a, Integral b) => a -> b
+```
+
+Whole numbers: towards zero, down, up, and to the nearest, an even one
+when it is halfway (round 2.5 is 2), as Haskell's.
+
+```haskell
+floor :: (RealFrac a, Integral b) => a -> b
+```
+
+Whole numbers: towards zero, down, up, and to the nearest, an even one
+when it is halfway (round 2.5 is 2), as Haskell's.
+
+```haskell
+ceiling :: (RealFrac a, Integral b) => a -> b
+```
+
+Whole numbers: towards zero, down, up, and to the nearest, an even one
+when it is halfway (round 2.5 is 2), as Haskell's.
+
+```haskell
+round :: (RealFrac a, Integral b) => a -> b
+```
+
+Whole numbers: towards zero, down, up, and to the nearest, an even one
+when it is halfway (round 2.5 is 2), as Haskell's.
 
 ```haskell
 integerFromInt :: Int -> Integer
@@ -356,6 +403,19 @@ integerCompare :: Integer -> Integer -> Int
 integerShow :: Integer -> String
 integerToInt :: Integer -> Int
 integerToDouble :: Integer -> Double
+```
+
+```haskell
+goFloat64 :: Float -> Double
+```
+
+Float is Go's float32: half the memory of a Double and less precision,
+what graphics libraries such as Ebitengine take. Its functions are
+Double's, rounded back.
+
+```haskell
+goFloat32 :: Double -> Float
+goIntToFloat :: Int -> Float
 ```
 
 ## Functor, Applicative, Monad
@@ -780,13 +840,16 @@ instance (Eq t1, Eq t2) => Eq (t1, t2)
 instance Eq Bool
 instance Eq Char
 instance Eq Double
+instance Eq Float
 instance Eq Int
 instance Eq Integer
 instance Eq String
 instance Eq a => Eq [a]
 instance Floating Double
+instance Floating Float
 instance Foldable []
 instance Fractional Double
+instance Fractional Float
 instance Functor ((,) w)
 instance Functor ((->) r)
 instance Functor IO
@@ -805,6 +868,7 @@ instance (Monoid a, Monoid b) => Monoid (a, b)
 instance Monoid String
 instance Monoid [a]
 instance Num Double
+instance Num Float
 instance Num Int
 instance Num Integer
 instance Ord ()
@@ -812,6 +876,7 @@ instance (Ord t1, Ord t2) => Ord (t1, t2)
 instance Ord Bool
 instance Ord Char
 instance Ord Double
+instance Ord Float
 instance Ord Int
 instance Ord Integer
 instance Ord String
@@ -821,10 +886,17 @@ instance (Read t1, Read t2) => Read (t1, t2)
 instance Read Bool
 instance Read Char
 instance Read Double
+instance Read Float
 instance Read Int
 instance Read Integer
 instance Read String
 instance Read a => Read [a]
+instance Real Double
+instance Real Float
+instance Real Int
+instance Real Integer
+instance RealFrac Double
+instance RealFrac Float
 instance Semigroup ()
 instance (Semigroup a, Semigroup b) => Semigroup (a, b)
 instance Semigroup String
@@ -834,6 +906,7 @@ instance (Show t1, Show t2) => Show (t1, t2)
 instance Show Bool
 instance Show Char
 instance Show Double
+instance Show Float
 instance Show Int
 instance Show Integer
 instance Show String

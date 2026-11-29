@@ -193,9 +193,14 @@ still lives with:
 - **No `Foldable` instance for tuples,** so `length (1, 2)` is a type error, not `1`.
 - **`Enum` is total.** `toEnum`, `succ` and `pred` return `Maybe`, so `succ maxBound` is
   `Nothing` instead of a crash, and `[x ..]` on a bounded type stops at its last value.
-- **No `Enum Double`.** `[0.1, 0.2 .. 1.0]` goes past `1.0` in Haskell, because a range of
-  floating-point numbers cannot be exact. Hago refuses it and suggests mapping over a range of
-  `Int`.
+- **No `Enum Double`** (nor `Enum Float`). `[0.1, 0.2 .. 1.0]` goes past `1.0` in Haskell,
+  because a range of floating-point numbers cannot be exact. Hago refuses it and suggests
+  mapping over a range of `Int`.
+- **`Real` has `toDouble` where Haskell has `toRational`,** as `Fractional` has `fromDouble`
+  where Haskell has `fromRational`: a decimal literal is a `Double`, and `realToFrac` (a `Float`
+  as a `Double`, an `Int` as a `Float`) goes through one, without making a fraction of big
+  numbers. `RealFrac` is what `truncate`, `round`, `floor` and `ceiling` take, with Haskell's
+  types (`(RealFrac a, Integral b) => a -> b`).
 - **`foldl` is strict,** because the language is, so there is no `foldl'`.
 - **`String` is not `[Char]`.**
 
@@ -1050,7 +1055,8 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
   pattern bindings (`let (q, r) = ...`), `e :: t` annotations, literals with exponents.
 - `class` with superclasses, default methods and constrained methods, `instance` with contexts,
   classes over types and over type constructors, classes with several parameters and a
-  functional dependency. `Int`, `Integer` (any size, Go's `*big.Int`), `Double`, `Char`, `String`, `Bool`.
+  functional dependency. `Int`, `Integer` (any size, Go's `*big.Int`), `Double`, `Float` (Go's
+  `float32`, what graphics libraries take), `Char`, `String`, `Bool`.
 - Haskell 2010's literals, with GHC2021's: numbers in hexadecimal (`0xFF`), octal (`0o17`),
   binary (`0b1010`) and with underscores (`1_000_000`); every escape (`'\SOH'`, `'\^A'`,
   `'\o101'`, `\&`), gaps in strings, and strings over several lines in `"""`, as GHC 9.12's

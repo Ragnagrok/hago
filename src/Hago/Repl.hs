@@ -451,7 +451,7 @@ paramKinds ck name = case lookup name builtin of
     base = unqual name
     matches n = unqual n == base
     builtin =
-      [ ("Int", []), ("Integer", []), ("Double", []), ("Bool", []), ("Char", []), ("String", [])
+      [ ("Int", []), ("Integer", []), ("Double", []), ("Float", []), ("Bool", []), ("Char", []), ("String", [])
       , ("()", []), ("[]", [0]), ("IO", [0]), ("Lazy", [0]), ("(->)", [0, 0]) ]
         ++ [("(" ++ replicate (n - 1) ',' ++ ")", replicate n 0) | n <- [2 .. 15]]
 
@@ -744,7 +744,7 @@ derivable everything virtual ty = noFunctions ty && any own cons && all ordinary
       _ -> False
     ordinary c = case M.lookup c (ckData everything) of
       Just d -> null (diForeign d) && not (null (diCons d))
-      Nothing -> c `elem` ["Int", "Integer", "Double", "Bool", "Char", "String", "()", "[]"] || isJust (tupleArity c)
+      Nothing -> c `elem` ["Int", "Integer", "Double", "Float", "Bool", "Char", "String", "()", "[]"] || isJust (tupleArity c)
     noFunctions = \case
       TFun _ _ -> False
       TCon c ts -> c /= "IO" && all noFunctions ts
@@ -851,7 +851,7 @@ info s typed = do
       '(' : more@(_ : _) | last more == ')', isOperatorName (init more) -> init more
       _ -> typed
     isTupleName n = isJust (tupleArity n)
-    builtinTypes = ["Int", "Integer", "Double", "Char", "String", "Bool", "()", "IO"]
+    builtinTypes = ["Int", "Integer", "Double", "Float", "Char", "String", "Bool", "()", "IO"]
     -- what the prompt and the loaded file define first, then the Prelude's, then the rest
     ordered :: Virtual -> (a -> Name) -> [a] -> [a]
     ordered virtual key = sortOn (rank . fst . splitQual . key)

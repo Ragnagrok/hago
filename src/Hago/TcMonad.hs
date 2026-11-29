@@ -260,8 +260,8 @@ solveGen env gen0 = do
             solved h (DInst (ihId ih) [s M.! v | v <- ihVars ih] subs)
             pure []
           TVar _ -> throw ("no instance for (" ++ showPred p ++ "): add it to the type signature")
-          TCon "Double" [] | c == "Enum" ->
-            throw "no instance for Enum Double: a range of floating-point numbers is not exact; map over a range of Int instead, as in map (\\i -> fromIntegral i / 10) [0 .. 10]"
+          TCon f [] | c == "Enum", f `elem` ["Double", "Float"] ->
+            throw ("no instance for Enum " ++ f ++ ": a range of floating-point numbers is not exact; map over a range of Int instead, as in map (\\i -> fromIntegral i / 10) [0 .. 10]")
           _ | c == "Data.HashTable.Key" ->
                 throw ("no instance for " ++ showPred p ++ ": the keys of a hash table are the types Go compares \
                        \by value (Int, Char, String, Bool, () and tuples of them); use a Data.Map for other keys")
@@ -324,8 +324,8 @@ solveGen env gen0 = do
 -- equality, order or showing.
 defaultFor :: [Name] -> Maybe Type
 defaultFor cs
-  | any (`elem` ["Fractional", "Floating"]) cs = Just tDouble
-  | any (`elem` ["Num", "Integral"]) cs = Just tInt
+  | any (`elem` ["Fractional", "Floating", "RealFrac"]) cs = Just tDouble
+  | any (`elem` ["Num", "Integral", "Real"]) cs = Just tInt
   | all (`elem` ["Eq", "Ord", "Show"]) cs = Just tUnit
   | otherwise = Nothing
 

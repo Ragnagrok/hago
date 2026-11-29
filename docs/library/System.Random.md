@@ -68,6 +68,7 @@ randomRIO :: Random a => (a, a) -> IO a
 instance Random Bool
 instance Random Char
 instance Random Double
+instance Random Float
 instance Random Int
 instance Random Integer
 ```

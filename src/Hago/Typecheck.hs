@@ -38,10 +38,10 @@ primSchemes = M.fromList $
        , ("primMod", mono (tInt ~> tInt ~> tInt))
        , ("primQuot", mono (tInt ~> tInt ~> tInt))
        , ("primRem", mono (tInt ~> tInt ~> tInt))
-       , ("primFDiv", mono (tDouble ~> tDouble ~> tDouble))
+       , ("primFDiv", Forall ["a"] [] (a ~> a ~> a))
        , ("primShow", Forall ["a"] [] (a ~> tString))
        , ("primIntToDouble", mono (tInt ~> tDouble))
-       , ("primTruncate", mono (tDouble ~> tInt))
+       , ("primTruncate", Forall ["a"] [] (a ~> tInt))
        , ("putStrLn", mono (tString ~> tIO tUnit))
        , ("putStr", mono (tString ~> tIO tUnit))
        , ("getLine", mono (tIO tString))
@@ -74,7 +74,7 @@ infixr 5 ~>
 
 builtinTypes :: M.Map Name Int
 builtinTypes = M.fromList
-  [ ("Int", 0), ("Integer", 0), ("Double", 0), ("Bool", 0), ("Char", 0), ("String", 0), ("()", 0)
+  [ ("Int", 0), ("Integer", 0), ("Double", 0), ("Float", 0), ("Bool", 0), ("Char", 0), ("String", 0), ("()", 0)
   , ("[]", 1), ("IO", 1), ("Lazy", 1), ("->", 2) ]
     `M.union` M.fromList [(tupleCon n, n) | n <- [2 .. maxTuple]]
 
@@ -730,8 +730,8 @@ doStmts env m = \case
 -- dictionaries belong to that function), or when it binds its own name
 -- again inside.
 -- | Refuses a signature without a definition next to it.
-unsigned :: M.Map Name (Loc, a, b) -> [Name] -> TC ()
-unsigned sigs names = case [(n, l) | (n, (l, _, _)) <- M.toList sigs, n `notElem` names] of
+lonelySignatures :: M.Map Name (Loc, a, b) -> [Name] -> TC ()
+lonelySignatures sigs names = case [(n, l) | (n, (l, _, _)) <- M.toList sigs, n `notElem` names] of
   (n, l) : _ -> withLoc l $ throw ("the signature of " ++ unqual n ++ " has no definition next to it")
   [] -> pure ()
 
@@ -741,7 +741,7 @@ localBinds env0 ds = do
       binds = [(n, cs) | DBind n cs <- ds]
       names = map fst binds
       sccs = stronglyConnComp [(b, n, filter (`elem` names) (clausesRefs cs)) | b@(n, cs) <- binds]
-  unsigned sigs names
+  lonelySignatures sigs names
   foldM (group sigs) (env0, []) sccs
   where
     group sigs (env, acc) scc = do
@@ -1066,7 +1066,7 @@ tcModule interactive modName' before ds = do
   case [n | (n, k) <- M.toList (M.fromListWith (+) [(n, 1 :: Int) | n <- names ++ map fst methodSchemes]), k > 1] of
     (n : _) -> throw ("in " ++ n ++ ": defined more than once")
     [] -> pure ()
-  unsigned sigs names
+  lonelySignatures sigs names
   sigSchemes <- forM (M.toList sigs) $ \(n, (l, ctx, st)) -> withLoc l $ withCtx n $ do
     -- a variable only in the context is fixed by a dependency, as s in
     -- MonadState s m => m ()

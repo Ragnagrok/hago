@@ -53,6 +53,10 @@ instance Random Double where
   randomR (lo, hi) g = let (x, g') = next g in (lo + unitDouble x * (hi - lo), g')
   random g = randomR (0, 1) g
 
+instance Random Float where
+  randomR (lo, hi) g = let (x, g') = next g in (lo + realToFrac (unitDouble x) * (hi - lo), g')
+  random g = randomR (0, 1) g
+
 instance Random Bool where
   randomR (lo, hi) g = let (x, g') = randomR (fromEnum lo, fromEnum hi) g in (x == 1, g')
   random g = randomR (False, True) g

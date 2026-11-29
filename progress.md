@@ -915,6 +915,15 @@ decided or ordered yet:
       `{-# LANGUAGE #-}` pragmas checked against the extensions Hago has, any other refused.
       `hago fmt` keeps the new literals as they are. Fixed on the way: a signature with no
       definition next to it crashed code generation ("unknown variable"); it is an error.
+- [x] **`Float`, `Real` and `RealFrac`.** `Float` is Go's `float32`, with Haskell's instances
+      (`show (0.1 :: Float)` is `0.1`, the shortest digits of the float32), literals made
+      `float32` in the Go, and `Random`. `Real` has `toDouble` where Haskell has `toRational`
+      (as `Fractional` has `fromDouble`), so `realToFrac` goes through a `Double`; `RealFrac`
+      is what `truncate`, `round`, `floor` and `ceiling` take, now with Haskell's types
+      (`(RealFrac a, Integral b) => a -> b`), which still compile to `int(math.RoundToEven(x))`
+      at `Double` and `Int`. The conversions are runtime functions Go inlines, as `rt_val` is,
+      because a Go conversion of a literal is a constant (`int(float64(float32(2.7)))` does not
+      compile). `examples/floats.hgo` prints what GHC does.
 - [ ] **Found on the way, not done:** `show` of a `Char` or a `String` escapes as Go does
       (`'\x01'`), not as Haskell (`'\SOH'`); `deriving Show` asks for `Show` of every
       parameter, a phantom one too (`newtype Tagged t`); `LambdaCase`, `TupleSections`,

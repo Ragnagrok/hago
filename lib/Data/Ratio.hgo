@@ -26,6 +26,9 @@ foreign import go "rt_ratQuo" quo :: Rational -> Rational -> Rational
 foreign import go "rt_ratNeg" neg :: Rational -> Rational
 foreign import go "rt_ratCompare" compareRat :: Rational -> Rational -> Int
 
+instance Real Rational where
+  toDouble x = fromRational x
+
 instance Eq Rational where
   x == y = compareRat x y == 0
 

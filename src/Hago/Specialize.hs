@@ -133,16 +133,16 @@ specialize prog = do
                   | otherwise -> pure (CVar x (Inst ts' ds') t')
         CCon k ts t -> pure (CCon k (map (ty rc) ts) (ty rc t))
         CLit l -> pure (CLit l)
-        -- literals at Int and Double are Go literals; elsewhere, a call
+        -- literals at Int, Double and Float are Go literals; elsewhere, a call
         CNum n t d -> case ty rc t of
-          t'@(TCon c []) | c `elem` ["Int", "Double"] -> pure (CNum n t' (dict rc d))
+          t'@(TCon c []) | c `elem` ["Int", "Double", "Float"] -> pure (CNum n t' (dict rc d))
           -- an Integer too big for an Int is read from its digits
           t'@(TCon "Integer" [])
             | n > toInteger (maxBound :: Int) || n < toInteger (minBound :: Int) ->
                 pure (CApp (CVar "integerFromString" (Inst [] []) (TFun tString t')) [CLit (LStr (show n))])
           _ -> rw rc (CApp (CVar "fromInteger" (Inst [t] [d]) (TFun tInt t)) [CLit (LInt n)])
         CFrac x t d -> case ty rc t of
-          t'@(TCon "Double" []) -> pure (CFrac x t' (dict rc d))
+          t'@(TCon c []) | c `elem` ["Double", "Float"] -> pure (CFrac x t' (dict rc d))
           _ -> rw rc (CApp (CVar "fromDouble" (Inst [t] [d]) (TFun tDouble t)) [CLit (LDouble x)])
         CApp f as -> CApp <$> rw rc f <*> mapM (rw rc) as
         CLam ps r b -> CLam [(p, ty rc pt) | (p, pt) <- ps] (ty rc r) <$> rw (locals rc (map fst ps)) b
@@ -170,7 +170,7 @@ specialize prog = do
         CPWild -> pure CPWild
         CPLit l -> pure (CPLit l)
         CPNum n t a b -> case ty rc t of
-          t'@(TCon c []) | c `elem` ["Int", "Double"] -> pure (CPNum n t' (dict rc a) (dict rc b))
+          t'@(TCon c []) | c `elem` ["Int", "Double", "Float"] -> pure (CPNum n t' (dict rc a) (dict rc b))
           _ -> CPEq <$> rw rc (CVar "==" (Inst [t] [a]) (TFun t (TFun t tBool))) <*> rw rc (CNum n t b)
         CPEq f v -> CPEq <$> rw rc f <*> rw rc v
         CPCon k ts ps -> CPCon k (map (ty rc) ts) <$> mapM (rwPat rc) ps

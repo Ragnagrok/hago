@@ -8,6 +8,9 @@
 --     traverse_ only asks for Applicative, and mapM is traverse.
 --   * Num is a ring: abs and signum need an order, so they are functions
 --     on (Ord a, Num a). Decimal literals are overloaded through Fractional.
+--   * Fractional has fromDouble and Real has toDouble where Haskell has
+--     fromRational and toRational: a decimal literal is a Double, and
+--     realToFrac goes through one.
 --   * No partial functions: head, tail, !!, maximum and minimum return Maybe.
 --   * No Foldable instance for tuples, so length (1, 2) is a type error.
 --   * foldl is strict, because the language is.
@@ -259,6 +262,18 @@ class Fractional a => Floating a where
   sqrt, exp, log, sin, cos :: a -> a
   (**) :: a -> a -> a
 
+-- The numbers that have a place on the line: what realToFrac converts.
+class (Num a, Ord a) => Real a where
+  toDouble :: a -> Double
+
+-- The fractions that truncate, round, floor and ceiling make whole.
+class (Real a, Fractional a) => RealFrac a
+
+-- One kind of number as another, through a Double: a Float as a Double, an
+-- Int as a Float.
+realToFrac :: (Real a, Fractional b) => a -> b
+realToFrac x = fromDouble (toDouble x)
+
 abs :: (Ord a, Num a) => a -> a
 abs x = if x < 0 then negate x else x
 
@@ -313,11 +328,13 @@ foreign import go "math.Ceil" goCeil :: Double -> Double
 foreign import go "math.RoundToEven" goRound :: Double -> Double
 foreign import go "math.Pi" goPi :: Double
 
-truncate, floor, ceiling, round :: Double -> Int
-truncate x = primTruncate x
-floor x = primTruncate (goFloor x)
-ceiling x = primTruncate (goCeil x)
-round x = primTruncate (goRound x)
+-- Whole numbers: towards zero, down, up, and to the nearest, an even one
+-- when it is halfway (round 2.5 is 2), as Haskell's.
+truncate, floor, ceiling, round :: (RealFrac a, Integral b) => a -> b
+truncate x = fromIntegral (primTruncate (toDouble x))
+floor x = fromIntegral (primTruncate (goFloor (toDouble x)))
+ceiling x = fromIntegral (primTruncate (goCeil (toDouble x)))
+round x = fromIntegral (primTruncate (goRound (toDouble x)))
 
 instance Eq Int where
   x == y = primEq x y
@@ -430,6 +447,65 @@ instance Floating Double where
   sin x = goSin x
   cos x = goCos x
   x ** y = goPow x y
+
+instance Real Int where
+  toDouble x = primIntToDouble x
+
+instance Real Integer where
+  toDouble x = integerToDouble x
+
+instance Real Double where
+  toDouble x = x
+
+instance RealFrac Double
+
+-- Float is Go's float32: half the memory of a Double and less precision,
+-- what graphics libraries such as Ebitengine take. Its functions are
+-- Double's, rounded back.
+foreign import go "rt_floatToDouble" goFloat64 :: Float -> Double
+foreign import go "rt_doubleToFloat" goFloat32 :: Double -> Float
+foreign import go "rt_intToFloat" goIntToFloat :: Int -> Float
+
+instance Eq Float where
+  x == y = primEq x y
+  x /= y = primNeq x y
+
+instance Ord Float where
+  x < y = primLt x y
+  x <= y = primLe x y
+  x > y = primGt x y
+  x >= y = primGe x y
+  compare x y = if primLt x y then LT else if primEq x y then EQ else GT
+
+-- The shortest digits that make the same Float: 0.1, as Haskell shows it.
+instance Show Float where
+  show x = primShow x
+  showsPrec d x = if d > 6 && (x < 0 || x == 0 && 1 / x < 0) then "(" ++ primShow x ++ ")" else primShow x
+
+instance Num Float where
+  x + y = primAdd x y
+  x - y = primSub x y
+  x * y = primMul x y
+  negate x = primNeg x
+  fromInteger n = goIntToFloat n
+
+instance Fractional Float where
+  x / y = primFDiv x y
+  fromDouble x = goFloat32 x
+
+instance Floating Float where
+  pi = goFloat32 goPi
+  sqrt x = goFloat32 (goSqrt (goFloat64 x))
+  exp x = goFloat32 (goExp (goFloat64 x))
+  log x = goFloat32 (goLog (goFloat64 x))
+  sin x = goFloat32 (goSin (goFloat64 x))
+  cos x = goFloat32 (goCos (goFloat64 x))
+  x ** y = goFloat32 (goPow (goFloat64 x) (goFloat64 y))
+
+instance Real Float where
+  toDouble x = goFloat64 x
+
+instance RealFrac Float
 
 -- Other built-in types ---------------------------------------------------------
 
@@ -1059,6 +1135,9 @@ instance Read Integer where
 
 instance Read Double where
   readsPrec = readParens (readSigned (\t -> fromRight (goParseFloat t 64)))
+
+instance Read Float where
+  readsPrec = readParens (readSigned (\t -> fmap goFloat32 (fromRight (goParseFloat t 32))))
 
 instance Read Char where
   readsPrec = readParens (\_ s -> do

@@ -384,12 +384,25 @@ func rt_unpack(s string) List[rune] {
 // computed at its type, as on any other value (see CodeGen's constPrims).
 func rt_val[T any](x T) T { return x }
 
+// Float's conversions: functions, not Go's conversions, so that one of a
+// literal is not a Go constant either (int(float64(float32(2.7))) does not
+// compile); Go inlines them.
+func rt_floatToDouble(x float32) float64 { return float64(x) }
+func rt_doubleToFloat(x float64) float32 { return float32(x) }
+func rt_intToFloat(x int) float32        { return float32(x) }
+
 // Doubles print as Haskell's show does: the shortest digits that read back as
 // the same number, in fixed notation from 0.1 up to 10^7 and as d.ddde<n>
 // outside it, with at least one digit after the point.
-func rt_showDouble(x float64) string {
+func rt_showDouble(x float64) string { return rt_showFloating(x, 64) }
+
+// A Float shows the shortest digits that make the same float32, as
+// Haskell's does: 0.1, not 0.10000000149011612.
+func rt_showFloat(x float32) string { return rt_showFloating(float64(x), 32) }
+
+func rt_showFloating(x float64, bits int) string {
 	// "d.ddde±n", the shortest digits; x = 0.ddd × 10^(n+1)
-	g := rt_strconv.FormatFloat(x, 'e', -1, 64)
+	g := rt_strconv.FormatFloat(x, 'e', -1, bits)
 	switch g {
 	case "NaN":
 		return "NaN"

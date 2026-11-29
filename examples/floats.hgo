@@ -1,0 +1,15 @@
+-- Float, Go's float32: half the memory of a Double and less precision, what
+-- graphics libraries take. Real and RealFrac are Haskell's, with a Double
+-- where Haskell has a Rational; the output is GHC's.
+import Data.Ratio
+
+main :: IO ()
+main = do
+  let x = 0.1 :: Float
+      y = 0.2 :: Float
+  print (x, y, x + y, x * 3, 1 / 3 :: Float, sqrt 2 :: Float, pi :: Float)
+  print (realToFrac x :: Double, realToFrac (0.1 :: Double) :: Float)
+  print (truncate (2.7 :: Float) :: Int, round (2.5 :: Double), round (3.5 :: Float), floor (-0.5 :: Double), ceiling (1.1 :: Float) :: Integer)
+  print (read "1.5e3" :: Maybe Float, [1.0, 2.5 :: Float], Just (-1.5 :: Float), 1e10 :: Float, 16777217 :: Float)
+  print (realToFrac (3 :: Int) :: Float, realToFrac (1 % 3) :: Double, compare (1 :: Float) 2, max (1.5 :: Float) 0.5)
+  print (case (2 :: Float) of { 2 -> "two"; _ -> "other" }, sum [0.1, 0.2, 0.3 :: Float])
