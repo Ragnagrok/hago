@@ -1,0 +1,5 @@
+-- expects: the signature of f has no definition next to it
+f :: Int -> Int
+
+main :: IO ()
+main = print (f 1)

@@ -57,6 +57,30 @@ result. What a guard, a condition or a scrutinee uses is computed before it, and
 later guard uses, after the guards before it fail (unless an earlier guard needs some of the
 same bindings, which would then be computed twice).
 
+## Design principles
+
+Hago is for people who know Haskell and for people who are starting with functional
+programming, and it takes Go's ecosystem for its practicality. Each difference from Haskell has
+a cost: code is ported by hand or by a model, what people know comes from Haskell's books and
+answers, and a surprise is a surprise. So every choice goes through the same three questions:
+
+1. **Does the difference fix a real problem?** A kind of bug, the speed, how well it fits Go,
+   or what a beginner has to learn. If not, Hago does what Haskell does: `0xFF`, `'\SOH'`, a
+   type with no constructors and a gap in a string are there because nothing better exists.
+2. **Does the compiler say so?** A difference is refused when the program is compiled, with a
+   message that says what to do ("a String is not a list: unpack turns it into a [Char]"),
+   never a program that compiles and does something else. That is why `head` returns a `Maybe`
+   (a crash becomes a type error), why a match must cover every value, and why a
+   `{-# LANGUAGE #-}` pragma that names an extension Hago does not have is refused rather than
+   ignored.
+3. **Is porting still mechanical?** A change in one place, which the compiler leads you to.
+
+Where today's Haskell has improved on the Report, Hago follows today's Haskell (GHC2021 and
+GHC2024): `1_000_000`, `0b1010`, strings over several lines in `"""`, a `case` with no
+alternatives, and `f !x = ...`, which GHC reads as a bang pattern and the Report as a
+definition of `!`. Hago is strict, so a bang pattern changes nothing, and it is accepted so
+that code written for GHC compiles.
+
 ## Type classes
 
 ```haskell
@@ -1027,6 +1051,14 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
 - `class` with superclasses, default methods and constrained methods, `instance` with contexts,
   classes over types and over type constructors, classes with several parameters and a
   functional dependency. `Int`, `Integer` (any size, Go's `*big.Int`), `Double`, `Char`, `String`, `Bool`.
+- Haskell 2010's literals, with GHC2021's: numbers in hexadecimal (`0xFF`), octal (`0o17`),
+  binary (`0b1010`) and with underscores (`1_000_000`); every escape (`'\SOH'`, `'\^A'`,
+  `'\o101'`, `\&`), gaps in strings, and strings over several lines in `"""`, as GHC 9.12's
+  `MultilineStrings`. Types with no constructors (`data Void`), a `case` with no alternatives
+  over one, and `deriving` for them. Bang patterns, which change nothing. A `{-# LANGUAGE #-}`
+  pragma may name the extensions Hago has anyway (`BangPatterns`, `EmptyCase`,
+  `NumericUnderscores`, `MultilineStrings`, `MultiParamTypeClasses`, `OverloadedRecordDot`,
+  `StrictData` and others); any other is refused.
 - Operators with `infixl`/`infixr`/`infix` declarations, sections, backquotes, tuples of up to
   fifteen elements (as Haskell 98 asks; past that, a record), list literals, and ranges (`[a ..]`, `[a, b ..]`, `[a .. c]`, `[a, b .. c]`) over any `Enum`.
 - Let-polymorphism, with dependency analysis of unsigned bindings, for local functions too: a

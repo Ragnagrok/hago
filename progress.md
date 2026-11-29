@@ -904,6 +904,22 @@ decided or ordered yet:
       told by `errors.Is` in the runtime and the value made by code generation, so any binding
       of `os` has it. `examples/files.hgo` checks every kind but `PermissionDenied`, which
       depends on who runs it.
+- [x] **Design principles, and Haskell's small syntax.** The README says when Hago differs from
+      Haskell (a real problem fixed, refused at compile time with a message that leads, porting
+      still mechanical) and that it follows GHC2021 where today's Haskell improved on the
+      Report. With them: `0xFF`, `0o17`, `0b1010`, `1_000_000`; every escape of the Report
+      (`'\SOH'`, `'\^A'`, `'\o101'`, `\&`), gaps in strings, and `"""` strings as GHC 9.12's
+      `MultilineStrings` (`examples/syntax-literals.hgo`, checked against GHC); bang patterns,
+      a `!` after a space and touching what follows it, as in GHC 9, which change nothing;
+      `data Void`, `case v of {}` over a type without constructors, and `deriving` for one;
+      `{-# LANGUAGE #-}` pragmas checked against the extensions Hago has, any other refused.
+      `hago fmt` keeps the new literals as they are. Fixed on the way: a signature with no
+      definition next to it crashed code generation ("unknown variable"); it is an error.
+- [ ] **Found on the way, not done:** `show` of a `Char` or a `String` escapes as Go does
+      (`'\x01'`), not as Haskell (`'\SOH'`); `deriving Show` asks for `Show` of every
+      parameter, a phantom one too (`newtype Tagged t`); `LambdaCase`, `TupleSections`,
+      `MultiWayIf`, `BlockArguments` and `import M qualified as N` are GHC2021/2024 syntax that
+      Hago does not have yet.
 - [ ] **Ideas for libraries, from the user:** lenses (simple ones, or van Laarhoven's at rank 1,
       to see how well they inline) and FRP (events over goroutines and channels, or Yampa's
       arrows at a fixed step, as Hög's update is).
@@ -945,6 +961,9 @@ L); `examples/syntax-*.hgo` hold the tricky cases. Where it differs:
   is written `f . g`.
 - **A string literal is a `String`, never a `[Char]`,** so it is not a list pattern.
 - **No `n+k` patterns, no `(x <+> y) = e` pattern binding of an operator,** as in Haskell 2010.
+- **A `!` after a space and touching what follows is a bang pattern,** as in GHC 9 (proposal
+  229), not the definition of an operator `!` the Report reads in `f !x = e`; `a ! b` and `a!b`
+  are the operator, and so is `v !i` in an expression.
 - **A minus after an operator of precedence 6 or more is negation:** `a - - b` is `a - (-b)` and
   `a * - b` is `a * (-b)`, which the Report refuses; everything the Report accepts means the same.
 

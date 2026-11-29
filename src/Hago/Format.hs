@@ -18,10 +18,11 @@
 -- comments are the same, and that formatting it again changes nothing.
 module Hago.Format (format, comments) where
 
-import Data.Char (isAlpha, isAlphaNum, isDigit, isHexDigit, isSpace)
+import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
 import Data.Data (Data, gmapT)
 import Data.List (dropWhileEnd)
 import Data.Typeable (cast)
+import Hago.Lexer (lexChar)
 import Hago.Parser (parseModule)
 import Hago.Syntax
 
@@ -55,6 +56,7 @@ classify = code
       '-' : '-' : rest
         | not (startsOp (dropWhile (== '-') rest)) ->
             let (c, more) = break (== '\n') rest in tag LineComment ("--" ++ c) ++ code more
+      '"' : '"' : '"' : rest -> multiline "\"\"\"" rest
       '"' : rest -> string "\"" rest
       '\'' : rest | Just n <- charLiteral rest -> tag Literal ('\'' : take n rest) ++ code (drop n rest)
       c : _
@@ -62,12 +64,20 @@ classify = code
         | isDigit c -> let (w, more) = span isAlphaNum s in tag Code w ++ code more
         | symChar c -> let (o, more) = span symChar s in tag Code o ++ code more
       c : rest -> (c, Code) : code rest
-    -- a string ends at its closing quote, or at the end of the line, where the lexer fails
+    -- a string ends at its closing quote, or at the end of the line, where the lexer fails;
+    -- a gap (a backslash, whitespace and another) may go over lines
     string acc s = case s of
+      '\\' : rest@(c : _) | isSpace c, (ws, '\\' : more) <- span isSpace rest -> string ('\\' : reverse ws ++ '\\' : acc) more
       '\\' : c : rest | c /= '\n' -> string (c : '\\' : acc) rest
       '"' : rest -> tag Literal (reverse ('"' : acc)) ++ code rest
       '\n' : _ -> tag Literal (reverse acc) ++ code s
       c : rest -> string (c : acc) rest
+      [] -> tag Literal (reverse acc)
+    -- """ to """, over lines (MultilineStrings)
+    multiline acc s = case s of
+      '"' : '"' : '"' : rest -> tag Literal (reverse ('"' : '"' : '"' : acc)) ++ code rest
+      '\\' : c : rest -> multiline (c : '\\' : acc) rest
+      c : rest -> multiline (c : acc) rest
       [] -> tag Literal (reverse acc)
     block d acc s = case s of
       _ | d == 0 -> tag BlockComment (reverse acc) ++ code s
@@ -84,12 +94,8 @@ classify = code
 -- | How many characters after an opening quote make a character literal with
 -- its closing quote, as the lexer's lexChar reads one.
 charLiteral :: String -> Maybe Int
-charLiteral s = case s of
-  '\\' : 'x' : rest | (h@(_ : _), '\'' : _) <- span isHexDigit rest -> Just (length h + 3)
-  '\\' : c : rest
-    | isDigit c, (d, '\'' : _) <- span isDigit (c : rest) -> Just (length d + 2)
-    | c `elem` "ntrabfv\\'\"", '\'' : _ <- rest -> Just 3
-  c : '\'' : _ | c /= '\n' && c /= '\\' -> Just 2
+charLiteral s = case lexChar s of
+  Just (Just _, n, '\'' : _) -> Just (n + 1)
   _ -> Nothing
 
 symChar :: Char -> Bool
@@ -97,15 +103,17 @@ symChar c = c `elem` ("!#$%&*+./<=>?@\\^|-~:" :: String)
 
 -- | The formatting itself.
 layoutOnly :: String -> String
-layoutOnly src = finish (squeeze (zip startsInComment (map (dropWhileEnd isSpace . expand 1) (splitLines parts))))
+layoutOnly src = finish (squeeze (zip startsInComment (map (expand 1 . dropWhileEnd trailing) (splitLines parts))))
   where
     parts = classify (crlf src)
     crlf = \case
       '\r' : '\n' : rest -> '\n' : crlf rest
       c : rest -> c : crlf rest
       [] -> []
-    -- a line that starts inside a block comment is part of it, blank or not
-    startsInComment = False : [p == BlockComment | ('\n', p) <- parts]
+    -- a line that starts inside a block comment or a string (one in """, or
+    -- a gap) is part of it, blank or not, and its spaces are the string's
+    startsInComment = False : [p `elem` [BlockComment, Literal] | ('\n', p) <- parts]
+    trailing (c, p) = isSpace c && p /= Literal
     -- columns as the lexer counts them: a tab in code moves to the next multiple
     -- of 8, and every other character, a tab in a literal or comment too, takes one
     expand :: Int -> [(Char, Part)] -> String

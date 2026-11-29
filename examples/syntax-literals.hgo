@@ -1,0 +1,76 @@
+{-# LANGUAGE BangPatterns, NumericUnderscores, BinaryLiterals #-}
+{-# LANGUAGE EmptyCase, MultilineStrings #-}
+-- The literals and the small syntax of Haskell 2010 and GHC2021 that Hago
+-- has: numbers in other bases and with underscores, every escape, gaps and
+-- multiline strings, bang patterns (which change nothing in a strict
+-- language), and types with no constructors.
+
+-- numbers
+sizes :: [Int]
+sizes = [0xFF, 0Xff, 0o17, 0b1010, 1_000_000, 0x_dead_beef]
+
+doubles :: [Double]
+doubles = [1_000.5, 6.02e23, 1e-3, 2.5e1_0]
+
+-- escapes: the Report's names, ^ and codes, and \& between two of them
+controls :: [Char]
+controls = ['\NUL', '\SOH', '\SO', '\DEL', '\SP', '\^A', '\^[', '\65', '\o101', '\x41']
+
+separated :: String
+separated = "\SO\&H is two characters, \SOH one; \1234\&5"
+
+-- a gap: a backslash, whitespace (lines too) and a backslash are nothing
+gapped :: String
+gapped = "one, \
+         \two"
+
+-- a multiline string: the common indentation goes, and so do the first
+-- and last newlines; escapes are still escapes
+poem :: String
+poem = """
+  Roses are red,
+    "violets" are blue;
+  a tab\there.
+  """
+
+-- bang patterns: accepted, so that code written for GHC compiles
+add :: Int -> Int -> Int
+add !x !y = x + y
+
+-- and ! with spaces, or none, is still an operator
+(!) :: [a] -> Int -> Maybe a
+xs ! i = case drop i xs of
+  x : _ -> Just x
+  [] -> Nothing
+
+-- a type with no values, and a case with no alternatives over it
+data Void
+  deriving (Eq, Show)
+
+absurd :: Void -> a
+absurd v = case v of {}
+
+-- a phantom tag: a type that only exists to tell others apart
+data Meters
+data Feet
+newtype Length u = Length Double
+
+metres :: Double -> Length Meters
+metres = Length
+
+total :: [Length u] -> Length u
+total ls = Length (sum [d | Length d <- ls])
+
+main :: IO ()
+main = do
+  print sizes
+  print doubles
+  print (map fromEnum controls)
+  print (length (unpack separated), separated)
+  putStrLn gapped
+  putStrLn poem
+  let !s = add 1 2
+  !t <- pure (s * 2)
+  print (s, t, [10, 20, 30] ! 1, [10, 20]!5, map (\ !n -> n + 1) [1, 2])
+  case total [metres 1.5, metres 2.0] of
+    Length d -> print d

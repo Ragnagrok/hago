@@ -124,9 +124,10 @@ block p = do
 var :: Parser Name
 var = varId <|> try (parens varSym)
 
--- | An operator in infix position: a symbol or a name in backquotes.
+-- | An operator in infix position: a symbol or a name in backquotes. A !
+-- that would be a bang pattern is the operator in an expression: v !i.
 operator :: Parser Name
-operator = varSym <|> conSym <|> (special "`" *> (varId <|> conId) <* special "`")
+operator = varSym <|> ("!" <$ key "!") <|> conSym <|> (special "`" *> (varId <|> conId) <* special "`")
 
 -- Module and declarations ---------------------------------------------------
 
@@ -185,8 +186,8 @@ dataDecl = do
   nt <- (False <$ key "data") <|> (True <$ key "newtype")
   name <- conId
   params <- many varId
-  key "="
-  cons <- conDecl `sepBy1` key "|"
+  -- data Void, with no constructors (EmptyDataDecls); a newtype has one
+  cons <- (if nt then id else option []) (key "=" *> conDecl `sepBy1` key "|")
   derivs <- option [] (key "deriving" >> ((pure <$> conId) <|> parens (conId `sepBy` special ",")))
   pure (DData (DataDecl name params cons derivs nt l Nothing))
 
@@ -227,6 +228,11 @@ instanceDecl = do
   body <- option [] (key "where" >> localDecls)
   pure (DInstance (Just l) ctx cls ts body)
 
+-- | The ! of a strict field: Hago's fields are strict, so it changes nothing.
+-- After a space it is a prefix occurrence (see 'Hago.Lexer.bangs').
+strictMark :: Parser ()
+strictMark = tokEq (TVarSym "!") <|> key "!"
+
 conDecl :: Parser ConDecl
 conDecl = try infixCon <|> try recordCon <|> prefixCon
   where
@@ -238,9 +244,9 @@ conDecl = try infixCon <|> try recordCon <|> prefixCon
       r <- infixField
       pure (ConDecl op [l, r] [])
     infixField = ((,) True <$> (key "~" *> aType))
-        <|> ((,) False <$> (optional (tokEq (TVarSym "!")) *> bType))
+        <|> ((,) False <$> (optional strictMark *> bType))
     field = ((,) True <$> (key "~" *> aType))
-        <|> ((,) False <$> (optional (tokEq (TVarSym "!")) *> aType))
+        <|> ((,) False <$> (optional strictMark *> aType))
     -- C { x, y :: Int, next :: ~(Stream a) }
     recordCon = do
       k <- conId
@@ -251,7 +257,7 @@ conDecl = try infixCon <|> try recordCon <|> prefixCon
     fieldGroup = do
       ns <- varId `sepBy1` special ","
       key "::"
-      f <- ((,) True <$> (key "~" *> pType)) <|> ((,) False <$> (optional (tokEq (TVarSym "!")) *> pType))
+      f <- ((,) True <$> (key "~" *> pType)) <|> ((,) False <$> (optional strictMark *> pType))
       pure (ns, f)
 
 foreignDecl :: Parser Decl
@@ -278,7 +284,7 @@ foreignDecl = do
 -- | Declarations allowed in let/where and at the top: signatures, fixity
 -- declarations, function clauses and pattern bindings.
 decl :: Parser [Decl]
-decl = fixity <|> try sig <|> patBinding <|> (pure <$> binding)
+decl = fixity <|> try sig <|> (optional (key "!") *> (patBinding <|> (pure <$> binding)))
   where
     sig = do
       l <- here
@@ -450,7 +456,8 @@ lPat = locP (try (PCon <$> conId <*> many1 aPat) <|> negLit) <|> aPat
 
 aPat :: Parser Pat
 aPat = locP $ choice
-  [ try (PAs <$> varId <* key "@") <*> aPat
+  [ key "!" *> aPat -- a bang pattern: Hago is strict, so it changes nothing
+  , try (PAs <$> varId <* key "@") <*> aPat
   , PVar <$> var
   , PWild <$ key "_"
   , conId >>= \k -> option (PCon k []) (PRec k <$> recordPat)

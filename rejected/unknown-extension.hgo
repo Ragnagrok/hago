@@ -1,0 +1,4 @@
+-- expects: Hago does not have the extension GADTs
+{-# LANGUAGE BangPatterns, GADTs #-}
+main :: IO ()
+main = putStrLn "never"

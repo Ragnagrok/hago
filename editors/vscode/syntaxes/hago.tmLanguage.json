@@ -471,6 +471,9 @@
           "include": "#comments"
         },
         {
+          "include": "#multilineString"
+        },
+        {
           "include": "#string"
         },
         {
@@ -561,7 +564,7 @@
           "name": "constant.other.hago"
         },
         {
-          "match": "\\b\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?\\b",
+          "match": "\\b(?:0[xX]_*[0-9A-Fa-f](?:_*[0-9A-Fa-f])*|0[oO]_*[0-7](?:_*[0-7])*|0[bB]_*[01](?:_*[01])*|\\d(?:_*\\d)*(?:\\.\\d(?:_*\\d)*)?(?:[eE][+-]?\\d(?:_*\\d)*)?)\\b",
           "name": "constant.numeric.hago"
         },
         {
@@ -589,18 +592,33 @@
     "string": {
       "name": "string.quoted.double.hago",
       "begin": "\"",
-      "end": "\"|$",
+      "end": "\"|(?<!\\\\)$",
       "patterns": [
         {
-          "match": "\\\\(?:[abfnrtv\\\\\\\"']|x[0-9A-Fa-f]+|[0-9]+)",
+          "match": "\\\\(?:[abfnrtv\\\\\\\"'&]|x[0-9A-Fa-f]+|o[0-7]+|[0-9]+|\\^[@A-Z\\[\\\\\\]^_]|NUL|SOH|SO|STX|ETX|EOT|ENQ|ACK|BEL|BS|HT|LF|VT|FF|CR|SI|DLE|DC1|DC2|DC3|DC4|NAK|SYN|ETB|CAN|EM|SUB|ESC|FS|GS|RS|US|SP|DEL)",
           "name": "constant.character.escape.hago"
+        },
+        {
+          "match": "\\\\\\s*$|^\\s*\\\\",
+          "name": "constant.character.escape.gap.hago"
         }
       ]
     },
     "char": {
-      "match": "(?<![\\w'])'(?:[^'\\\\]|\\\\(?:[abfnrtv\\\\\\\"']|x[0-9A-Fa-f]+|[0-9]+))'",
+      "match": "(?<![\\w'])'(?:[^'\\\\]|\\\\(?:[abfnrtv\\\\\\\"'&]|x[0-9A-Fa-f]+|o[0-7]+|[0-9]+|\\^[@A-Z\\[\\\\\\]^_]|NUL|SOH|SO|STX|ETX|EOT|ENQ|ACK|BEL|BS|HT|LF|VT|FF|CR|SI|DLE|DC1|DC2|DC3|DC4|NAK|SYN|ETB|CAN|EM|SUB|ESC|FS|GS|RS|US|SP|DEL))'",
       "name": "string.quoted.single.hago",
       "captures": {}
+    },
+    "multilineString": {
+      "name": "string.quoted.triple.hago",
+      "begin": "\"\"\"",
+      "end": "\"\"\"",
+      "patterns": [
+        {
+          "match": "\\\\(?:[abfnrtv\\\\\\\"'&]|x[0-9A-Fa-f]+|o[0-7]+|[0-9]+|\\^[@A-Z\\[\\\\\\]^_]|NUL|SOH|SO|STX|ETX|EOT|ENQ|ACK|BEL|BS|HT|LF|VT|FF|CR|SI|DLE|DC1|DC2|DC3|DC4|NAK|SYN|ETB|CAN|EM|SUB|ESC|FS|GS|RS|US|SP|DEL)",
+          "name": "constant.character.escape.hago"
+        }
+      ]
     }
   }
 }

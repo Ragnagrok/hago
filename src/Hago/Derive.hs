@@ -20,6 +20,7 @@ expandDeriving ds = (ds ++) . concat <$> mapM derive [d | DData d <- ds]
 
 instanceFor :: (Name -> Int) -> DataDecl -> Name -> Either String Decl
 instanceFor precedenceOf d cls = either (Left . ((showLoc (ddLoc d) ++ ": cannot derive " ++ unqual cls ++ " for " ++ unqual n ++ ": ") ++)) Right $
+  if null cons && cls /= "Bounded" then emptyInstance else
   case cls of
     "Eq" -> plainInstance [DBind "==" (eqClauses cons)]
     "Ord" -> plainInstance [DBind "compare" (ordClauses cons)]
@@ -50,12 +51,27 @@ instanceFor precedenceOf d cls = either (Left . ((showLoc (ddLoc d) ++ ": cannot
     n = ddName d
     ps = ddParams d
     cons = ddCons d
+    -- a type with no constructors has no values (EmptyDataDeriving), so a
+    -- method that is given one never runs, and its body is a case of none
+    emptyInstance = case cls of
+      "Eq" -> plainInstance [DBind "==" [Clause [PWild, PWild] (plain (ECon "True"))]]
+      "Ord" -> plainInstance [DBind "compare" [Clause [PWild, PWild] (plain (ECon "EQ"))]]
+      "Show" -> plainInstance [DBind "showsPrec" [Clause [PWild, PVar "v"] (plain none)]]
+      "Read" -> plainInstance [DBind "readsPrec" [Clause [PWild, PWild] (plain (ECon "Nothing"))]]
+      "Enum" -> plainInstance
+        [ DBind "fromEnum" [Clause [PVar "v"] (plain none)]
+        , DBind "toEnum" [Clause [PWild] (plain (ECon "Nothing"))] ]
+      "Functor" -> overLast "fmap" (\_ _ -> Right (Clause [PWild, PVar "v"] (plain none)))
+      "Foldable" -> overLast "foldr" (\_ _ -> Right (Clause [PWild, PVar "z", PWild] (plain (EVar "z"))))
+      "Traversable" -> overLast "traverse" (\_ _ -> Right (Clause [PWild, PVar "v"] (plain (EApp (EVar "pure") none))))
+      _ -> Left "only Eq, Ord, Show, Read, Enum, Bounded, Functor, Foldable and Traversable can be derived"
+    none = ECase (EVar "v") []
     plainInstance methods = Right (DInstance Nothing [(cls, [STVar p]) | p <- ps] cls [STCon n (map STVar ps)] methods)
     -- Functor and friends map over the last parameter: Tree, Either e
     overLast method mk = case reverse ps of
       [] -> Left "it has no type parameter"
       a : rest -> do
-        clauses <- mapM (mk a) cons
+        clauses <- if null cons then pure <$> mk a (ConDecl n [] []) else mapM (mk a) cons
         let heads = nub [h | c <- cons, (_, t) <- conFields c, h <- functorHeads a t]
         pure (DInstance Nothing [(cls, [STVar h]) | h <- heads] cls [STCon n (map STVar (reverse rest))] [DBind method clauses])
 

@@ -51,7 +51,9 @@ with Hago's own forms:
 - a field read with a dot, `p.name`, `p.home.x` and the section `(.name)`, is
   `variable.other.member.hago`, while `f . g`, with spaces, is the composition operator;
 - qualified names (`Map.insert`), record fields in declarations, `deriving` lists, signatures
-  and type annotations.
+  and type annotations;
+- numbers in every base and with underscores (`0xFF`, `0b1010`, `1_000_000`), every escape
+  (`'\SOH'`, `'\^A'`, `\&`), gaps in strings, and strings over several lines in `"""`.
 
 Other tools that read TextMate grammars can use the same file. Those built on vscode-textmate,
 such as Shiki, and GitHub's Linguist read the JSON as it is. TextMate, Sublime Text and syntect

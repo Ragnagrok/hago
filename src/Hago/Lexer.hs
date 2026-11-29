@@ -1,9 +1,10 @@
 {-# LANGUAGE LambdaCase #-}
 
 -- | Tokens and the layout rule (Haskell 2010 report, section 10.3).
-module Hago.Lexer (Tok (..), Token (..), lexer, layout) where
+module Hago.Lexer (Tok (..), Token (..), lexer, layout, lexChar) where
 
 import Data.Char
+import Data.List (intercalate, isPrefixOf, sortOn)
 
 data Tok
   = TVarId String
@@ -37,7 +38,7 @@ symChar :: Char -> Bool
 symChar c = c `elem` "!#$%&*+./<=>?@\\^|-~:"
 
 lexer :: String -> Either String [Token]
-lexer src = fieldDots <$> go 1 1 src
+lexer src = fieldDots . bangs src <$> go 1 1 src
   where
     go :: Int -> Int -> String -> Either String [Token]
     go _ _ [] = Right []
@@ -46,6 +47,11 @@ lexer src = fieldDots <$> go 1 1 src
     go l c (ch : cs) | isSpace ch = go l (c + 1) cs
     go l c ('-' : '-' : cs)
       | not (startsOp (dropWhile (== '-') cs)) = go l c (dropWhile (/= '\n') cs)
+    go l c ('{' : '-' : '#' : cs) = case languagePragma cs of
+      Just exts | bad : _ <- filter (`notElem` extensions) exts ->
+        Left (show l ++ ":" ++ show c ++ ": Hago does not have the extension " ++ bad
+          ++ "; the README's \"What is there and what isn't\" says what it has")
+      _ -> blockComment l (c + 3) (1 :: Int) cs
     go l c ('{' : '-' : cs) = blockComment l (c + 2) (1 :: Int) cs
     go l c s@(ch : cs)
       | isAlpha ch || ch == '_' =
@@ -54,32 +60,36 @@ lexer src = fieldDots <$> go 1 1 src
                 | isUpper ch = TConId w
                 | otherwise = TVarId w
            in if isUpper ch then qualified w rest else emit t (length w) rest
-      | isDigit ch =
-          let (d, rest) = span isDigit s
-              -- e10, e+10, e-10
+      -- 0xFF, 0o17 and 0b101, with underscores between the digits as in
+      -- 1_000_000 (NumericUnderscores, BinaryLiterals)
+      | ch == '0', x : r <- cs, Just (base, isD) <- lookup x radixes, Just (ds, rest) <- digits isD (dropWhile (== '_') r) =
+          emit (TInt (foldl (\acc d -> acc * base + toInteger (digitToInt d)) 0 ds)) (length s - length rest) rest
+      | isDigit ch, Just (d, rest) <- digits isDigit s =
+          let -- e10, e+10, e-10
               expo r = case r of
                 e : r1 | e `elem` "eE" ->
                   let (sign, r2) = case r1 of
                         x : r' | x `elem` "+-" -> ([x], r')
                         _ -> ("", r1)
-                      (ds, r3) = span isDigit r2
-                   in if null ds then Nothing else Just ("e" ++ filter (/= '+') sign ++ ds, r3)
+                   in case digits isDigit r2 of
+                        Just (ds, r3) -> Just ("e" ++ filter (/= '+') sign ++ ds, r3)
+                        Nothing -> Nothing
                 _ -> Nothing
-              float text n r = emit (TFloat (read text)) n r
+              float text r = emit (TFloat (read text)) (length s - length r) r
            in case rest of
-                '.' : r@(x : _) | isDigit x ->
-                  let (frac, rest') = span isDigit r
-                      mant = d ++ "." ++ frac
+                '.' : r | Just (frac, rest') <- digits isDigit r ->
+                  let mant = d ++ "." ++ frac
                    in case expo rest' of
-                        Just (ex, rest'') -> float (mant ++ ex) (length s - length rest'') rest''
-                        Nothing -> float mant (length mant) rest'
+                        Just (ex, rest'') -> float (mant ++ ex) rest''
+                        Nothing -> float mant rest'
                 _ -> case expo rest of
-                  Just (ex, rest'') -> float (d ++ ".0" ++ ex) (length s - length rest'') rest''
-                  Nothing -> emit (TInt (read d)) (length d) rest
+                  Just (ex, rest'') -> float (d ++ ".0" ++ ex) rest''
+                  Nothing -> emit (TInt (read d)) (length s - length rest) rest
       | ch == '\'' = case lexChar cs of
-          Just (v, n, '\'' : rest) -> emit (TChar v) (n + 2) rest
+          Just (Just v, n, '\'' : rest) -> emit (TChar v) (n + 2) rest
           _ -> Left (pos ++ ": bad character literal")
-      | ch == '"' = lexString "" 1 cs
+      | '"' : '"' : r <- cs = multiline l (c + 3) "" r
+      | ch == '"' = lexString l (c + 1) "" cs
       | ch `elem` "()[],;`{}" = emit (TSpecial [ch]) 1 cs
       | symChar ch =
           let (o, rest) = span symChar s
@@ -106,10 +116,24 @@ lexer src = fieldDots <$> go 1 1 src
                     t = if x == ':' then TConSym (prefix ++ "." ++ o) else TVarSym (prefix ++ "." ++ o)
                  in emit t (length prefix + 1 + length o) rest'
           _ -> emit (TConId prefix) (length prefix) rest
-        lexString acc n ('"' : rest) = emit (TStr (reverse acc)) (n + 1) rest
-        lexString acc n rest = case lexChar rest of
-          Just (v, k, rest') -> lexString (v : acc) (n + k) rest'
+        -- the line and column reached, as a gap may span lines
+        lexString l' c' acc ('"' : rest) = (Token l c (TStr (reverse acc)) :) <$> go l' (c' + 1) rest
+        lexString l' c' acc ('\\' : r@(x : _)) | isSpace x = case gap l' (c' + 1) r of
+          Just (l'', c'', rest) -> lexString l'' c'' acc rest
+          Nothing -> Left (pos ++ ": a gap in a string must end with a backslash")
+        lexString l' c' acc rest = case lexChar rest of
+          Just (v, k, rest') -> lexString l' (c' + k) (maybe acc (: acc) v) rest'
           Nothing -> Left (pos ++ ": unterminated string")
+        -- """, as in GHC's MultilineStrings: the text up to the next """,
+        -- see 'multilineText'
+        multiline l' c' acc r = case r of
+          '"' : '"' : '"' : rest -> case unescape (multilineText (reverse acc)) of
+            Just v -> (Token l c (TStr v) :) <$> go l' (c' + 3) rest
+            Nothing -> Left (pos ++ ": bad escape in a string")
+          '\\' : x : rest -> multiline (if x == '\n' then l' + 1 else l') (if x == '\n' then 1 else c' + 2) (x : '\\' : acc) rest
+          '\n' : rest -> multiline (l' + 1) 1 ('\n' : acc) rest
+          x : rest -> multiline l' (c' + 1) (x : acc) rest
+          [] -> Left (pos ++ ": unterminated string")
     startsOp (x : _) = symChar x
     startsOp [] = False
     blockComment l c 0 cs = go l c cs
@@ -119,6 +143,113 @@ lexer src = fieldDots <$> go 1 1 src
     blockComment l c d (_ : cs) = blockComment l (c + 1) d cs
     blockComment _ _ _ [] = Right []
     isIdChar x = isAlphaNum x || x == '_' || x == '\''
+    radixes = [(k, v) | (ks, v) <- [("xX", (16, isHexDigit)), ("oO", (8, isOctDigit)), ("bB", (2, (`elem` "01")))], k <- ks]
+    -- the line and column after a gap's whitespace and its closing backslash
+    gap l c r = case r of
+      '\\' : rest -> Just (l, c + 1, rest)
+      '\n' : rest -> gap (l + 1) 1 rest
+      x : rest | isSpace x -> gap l (c + 1) rest
+      _ -> Nothing
+
+-- | Digits that p accepts, the first one first, with underscores between
+-- them (1_000_000), and what follows them.
+digits :: (Char -> Bool) -> String -> Maybe (String, String)
+digits p = \case
+  x : r | p x -> Just (more [x] r)
+  _ -> Nothing
+  where
+    more acc r = case r of
+      x : r' | p x -> more (x : acc) r'
+      '_' : _ | (_, x : r') <- span (== '_') r, p x -> more (x : acc) r'
+      _ -> (reverse acc, r)
+
+-- | The extensions of a {-# LANGUAGE ... #-} pragma (after its "{-#"), or
+-- Nothing for another pragma.
+languagePragma :: String -> Maybe [String]
+languagePragma cs =
+  let body = takeBody cs
+   in case words (map (\x -> if x == ',' then ' ' else x) body) of
+        w : exts | map toUpper w == "LANGUAGE" -> Just exts
+        _ -> Nothing
+  where
+    takeBody = \case
+      '#' : '-' : '}' : _ -> ""
+      x : r -> x : takeBody r
+      [] -> ""
+
+-- | The extensions a LANGUAGE pragma may name: what Hago does anyway, so
+-- that a program written for GHC keeps its pragmas. Any other is refused,
+-- rather than ignored, so that a program never compiles to something its
+-- pragma says it is not.
+extensions :: [String]
+extensions =
+  [ "Haskell98", "Haskell2010", "BangPatterns", "Strict", "StrictData", "EmptyDataDecls"
+  , "EmptyCase", "EmptyDataDeriving", "NumericUnderscores", "BinaryLiterals", "MultilineStrings"
+  , "MultiParamTypeClasses", "FunctionalDependencies", "InstanceSigs", "TypeSynonymInstances"
+  , "DeriveFunctor", "DeriveFoldable", "DeriveTraversable", "NamedFieldPuns"
+  , "OverloadedRecordDot", "DuplicateRecordFields", "NoFieldSelectors" ]
+
+-- | The text of a multiline string, as GHC's MultilineStrings makes it: gaps
+-- collapsed, the indentation common to its lines after the first removed,
+-- lines of only spaces emptied, and a newline right after the opening
+-- quotes and one right before the closing ones dropped. Escapes are still
+-- in it, so that a \n is not a line.
+multilineText :: String -> String
+multilineText raw = dropEnd (dropStart (intercalate "\n" (first : map strip rest)))
+  where
+    first : rest = splitLines (collapse raw)
+    collapse = \case
+      '\\' : '\\' : r -> '\\' : '\\' : collapse r
+      '\\' : r@(x : _) | isSpace x, '\\' : r' <- dropWhile isSpace r -> collapse r'
+      x : r -> x : collapse r
+      [] -> []
+    splitLines t = case break (== '\n') t of
+      (a, _ : b) -> expand a : splitLines b
+      (a, []) -> [expand a]
+    expand l = let (ind, body) = span (`elem` " \t") l in concatMap (\x -> if x == '\t' then "        " else [x]) ind ++ body
+    blank = all isSpace
+    common = case [length (takeWhile (== ' ') l) | l <- rest, not (blank l)] of
+      [] -> 0
+      ns -> minimum ns
+    strip l = if blank l then "" else drop common l
+    dropStart ('\n' : t) = t
+    dropStart t = t
+    dropEnd t = if not (null t) && last t == '\n' then init t else t
+
+-- | A string's escapes, interpreted.
+unescape :: String -> Maybe String
+unescape = \case
+  [] -> Just []
+  '\n' : r -> ('\n' :) <$> unescape r
+  t -> case lexChar t of
+    Just (v, _, rest) -> (maybe id (:) v) <$> unescape rest
+    Nothing -> Nothing
+
+-- | A ! is a bang pattern when it is a prefix occurrence, as in GHC 9: after
+-- a space, the start of a line or an opening bracket, and touching what
+-- follows it, as in f !x = ... and let !y = ...; a ! b and a!b are the
+-- operator. Hago is strict, so a bang pattern changes nothing, and it is
+-- only accepted so that code written for GHC compiles.
+bangs :: String -> [Token] -> [Token]
+bangs src = map mark
+  where
+    ls = map expandTabs (lines src)
+    mark t
+      | TVarSym "!" <- tokVal t
+      , l <- tokLine t, l <= length ls
+      , let line = ls !! (l - 1)
+            before = if tokCol t > 1 then Just (line !! (tokCol t - 2)) else Nothing
+            after = drop (tokCol t) line
+      , maybe True (\b -> isSpace b || b `elem` "([,;{") before
+      , a : _ <- after, not (isSpace a), a `notElem` ")]},;" =
+          t {tokVal = TKey "!"}
+      | otherwise = t
+    -- columns as the lexer counts them: a tab goes to the next multiple of 8, plus 1
+    expandTabs = go' 1
+      where
+        go' _ [] = []
+        go' c ('\t' : r) = let c' = ((c - 1) `div` 8 + 1) * 8 + 1 in replicate (c' - c) ' ' ++ go' c' r
+        go' c (x : r) = x : go' (c + 1) r
 
 -- | A dot is a field access when it touches both the name after it and what
 -- comes before: @p.name@, @(f x).name@, @p.pos.x@ and the section @(.name)@.
@@ -146,23 +277,33 @@ fieldDots = go Nothing
       _ -> Nothing
 
 -- | One (possibly escaped) character: value, characters consumed, rest.
-lexChar :: String -> Maybe (Char, Int, String)
+-- The escapes are the Report's (section 2.6): \n and its kind, \^A, the
+-- names of the ASCII control characters (\SOH, \DEL), and a code in
+-- decimal, octal (\o) or hexadecimal (\x). \& is no character at all, to
+-- separate "\SO\&H" from "\SOH" or "\1234\&5" from "\12345".
+lexChar :: String -> Maybe (Maybe Char, Int, String)
 lexChar ('\\' : e : rest) = case e of
-  'n' -> Just ('\n', 2, rest)
-  't' -> Just ('\t', 2, rest)
-  'r' -> Just ('\r', 2, rest)
-  'a' -> Just ('\a', 2, rest)
-  'b' -> Just ('\b', 2, rest)
-  'f' -> Just ('\f', 2, rest)
-  'v' -> Just ('\v', 2, rest)
-  'x' | (h@(_ : _), r) <- span isHexDigit rest -> Just (chr (read ("0x" ++ h)), length h + 2, r)
-  '\\' -> Just ('\\', 2, rest)
-  '\'' -> Just ('\'', 2, rest)
-  '"' -> Just ('"', 2, rest)
-  _ | isDigit e -> let (d, r) = span isDigit (e : rest) in Just (chr (read d), length d + 1, r)
+  '&' -> Just (Nothing, 2, rest)
+  '^' | x : r <- rest, x >= '@' && x <= '_' -> Just (Just (chr (ord x - 64)), 3, r)
+  'x' | (h@(_ : _), r) <- span isHexDigit rest -> code 16 h 2 r
+  'o' | (h@(_ : _), r) <- span isOctDigit rest -> code 8 h 2 r
+  _ | isDigit e -> let (d, r) = span isDigit (e : rest) in code 10 d 1 r
+  _ | Just v <- lookup e simple -> Just (Just v, 2, rest)
+  _ | (n, v) : _ <- [(n, v) | (n, v) <- ascii, n `isPrefixOf` (e : rest)] ->
+        Just (Just v, 1 + length n, drop (length n - 1) rest)
   _ -> Nothing
+  where
+    simple = [('n', '\n'), ('t', '\t'), ('r', '\r'), ('a', '\a'), ('b', '\b'), ('f', '\f'), ('v', '\v'), ('\\', '\\'), ('\'', '\''), ('"', '"')]
+    -- the code, if it is a character; the escape is its digits and what
+    -- comes before them (the backslash, and the x or o)
+    code base ds before r =
+      let n = foldl (\acc d -> acc * base + toInteger (digitToInt d)) 0 ds
+       in if n > 0x10FFFF then Nothing else Just (Just (chr (fromInteger n)), length ds + before, r)
+    -- longest first: SOH before SO
+    ascii = sortOn (negate . length . fst) (zip names ['\NUL' .. '\US'] ++ [("SP", ' '), ("DEL", '\DEL')])
+    names = words "NUL SOH STX ETX EOT ENQ ACK BEL BS HT LF VT FF CR SO SI DLE DC1 DC2 DC3 DC4 NAK SYN ETB CAN EM SUB ESC FS GS RS US"
 lexChar ('\n' : _) = Nothing
-lexChar (x : rest) = Just (x, 1, rest)
+lexChar (x : rest) = Just (Just x, 1, rest)
 lexChar [] = Nothing
 
 -- | Inserts the @{n}@ and @<n>@ markers, then resolves them into explicit

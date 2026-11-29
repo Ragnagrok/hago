@@ -1,0 +1,10 @@
+[255,255,15,10,1000000,3735928559]
+[1000.5,6.02e23,1.0e-3,2.5e10]
+[0,1,14,127,32,1,27,65,65,65]
+(31,"\x0eH is two characters, \x01 one; Ӓ5")
+one, two
+Roses are red,
+  "violets" are blue;
+a tab	here.
+(3,6,Just 20,Nothing,[2,3])
+3.5

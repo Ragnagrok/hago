@@ -1,0 +1,4 @@
+-- expects: this case does not cover every value: nothing matches _
+-- A case with no alternatives is only for a type with no constructors.
+main :: IO ()
+main = print (case (1 :: Int) of {})

@@ -531,7 +531,11 @@ check env e expected = do
           desugared = case s of
             EVar n -> "_pb" `isPrefixOf` n || n == "_pat"
             _ -> False
-      (if desugared then atLoc (firstLoc alts) else id) $
+      sub <- gets stSub
+      let noValues = case zonk sub ts of
+            TCon c _ | Just r <- M.lookup c (envRecords env) -> null (recCons r)
+            _ -> False
+      unless (null alts && noValues) $ (if desugared then atLoc (firstLoc alts) else id) $
         if desugared
           then coveredOr env what "match it with case instead, to say what happens with the others" rows 1
           else covered env what rows 1
@@ -725,12 +729,19 @@ doStmts env m = \case
 -- has constraints on the types of the function around it (their
 -- dictionaries belong to that function), or when it binds its own name
 -- again inside.
+-- | Refuses a signature without a definition next to it.
+unsigned :: M.Map Name (Loc, a, b) -> [Name] -> TC ()
+unsigned sigs names = case [(n, l) | (n, (l, _, _)) <- M.toList sigs, n `notElem` names] of
+  (n, l) : _ -> withLoc l $ throw ("the signature of " ++ unqual n ++ " has no definition next to it")
+  [] -> pure ()
+
 localBinds :: Env -> [Decl] -> TC (Env, [CBind])
 localBinds env0 ds = do
   let sigs = M.fromList [(n, (l, ctx, t)) | DSig l ns ctx t <- ds, n <- ns]
       binds = [(n, cs) | DBind n cs <- ds]
       names = map fst binds
       sccs = stronglyConnComp [(b, n, filter (`elem` names) (clausesRefs cs)) | b@(n, cs) <- binds]
+  unsigned sigs names
   foldM (group sigs) (env0, []) sccs
   where
     group sigs (env, acc) scc = do
@@ -962,7 +973,9 @@ tcModule interactive modName' before ds = do
     fields <- forM (M.toList uses) $ \(l, us) -> case nub [f | (_, _, f) <- us] of
       [(lz, t)] -> pure (l, (lz, t, [(k, j) | (k, j, _) <- us]))
       _ -> throw ("the field " ++ l ++ " has different types in different constructors")
-    let record = [(n, Record ps [k | (k, _, _) <- cs] (M.fromList fields)) | not (null fields)]
+    -- a type with no constructors is a record of none, so that a case with
+    -- no alternatives (case v of {}) is known to cover it
+    let record = [(n, Record ps [k | (k, _, _) <- cs] (M.fromList fields)) | not (null fields) || (null cs && ddForeign d == Nothing)]
     pure ([(k, ci) | (k, ci, _) <- cs], record)
   let userCons = concatMap fst checked
       ownRecords = M.fromList (concatMap snd checked)
@@ -1053,6 +1066,7 @@ tcModule interactive modName' before ds = do
   case [n | (n, k) <- M.toList (M.fromListWith (+) [(n, 1 :: Int) | n <- names ++ map fst methodSchemes]), k > 1] of
     (n : _) -> throw ("in " ++ n ++ ": defined more than once")
     [] -> pure ()
+  unsigned sigs names
   sigSchemes <- forM (M.toList sigs) $ \(n, (l, ctx, st)) -> withLoc l $ withCtx n $ do
     -- a variable only in the context is fixed by a dependency, as s in
     -- MonadState s m => m ()
