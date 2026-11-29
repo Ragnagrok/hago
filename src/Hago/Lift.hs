@@ -142,7 +142,7 @@ binds tb bs0 scope0 = foldM one (bs0, scope0) groups
                 e -> e
           forM_ members $ \(CBind n t ar x) -> case call x of
             CLam ps r b -> do
-              let tb' = TopBind (liftedOf M.! n) (tbParams tb) [] (foldr (TFun . snd) t typed) (length typed + ar) (CLam (typed ++ ps) r b) False
+              let tb' = TopBind (liftedOf M.! n) (tbParams tb) [] (foldr (TFun . snd) t typed) (length typed + ar) (CLam (typed ++ ps) r b) False (tbLoc tb)
               b' <- expr tb' (tbBody tb')
               modify (\s -> s {sNew = tb' {tbBody = b'} : sNew s, sGlobals = S.insert (tbName tb') (sGlobals s)})
             _ -> error "lift: not a function"
@@ -223,7 +223,7 @@ floatStatics prog = prog {progBinds = reverse new ++ binds'}
             Just n -> pure (CVar n (Inst [] []) t)
             Nothing -> do
               let n = "static'" ++ show (M.size seen)
-              put (M.insert key n seen, TopBind n [] [] t 0 e True : acc)
+              put (M.insert key n seen, TopBind n [] [] t 0 e True Nothing : acc)
               pure (CVar n (Inst [] []) t)
       | otherwise = descend e
     descend = \case

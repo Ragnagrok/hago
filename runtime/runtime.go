@@ -123,7 +123,34 @@ func rt_failed() {
 			rt_os.Exit(e.status)
 		}
 		rt_fmt.Fprintln(rt_os.Stderr, "error:", r)
+		if at := rt_failedAt(); at != "" {
+			rt_fmt.Fprintln(rt_os.Stderr, "  in the definition at", at)
+		}
 		rt_os.Exit(1)
+	}
+}
+
+// Where in the program's own source the failure happened: the innermost
+// frame of the panic that is in a .hgo file, which the line directives of
+// the Go make the definition it is in (the Prelude and the library are
+// under <hago>/, and do not count), relative to the working directory.
+func rt_failedAt() string {
+	pcs := make([]uintptr, 128)
+	frames := rt_runtime.CallersFrames(pcs[:rt_runtime.Callers(3, pcs)])
+	for {
+		f, more := frames.Next()
+		if rt_strings.HasSuffix(f.File, ".hgo") && !rt_strings.HasPrefix(f.File, "<hago>") {
+			file := f.File
+			if cwd, err := rt_os.Getwd(); err == nil {
+				if rel, err := rt_filepath.Rel(cwd, file); err == nil && !rt_strings.HasPrefix(rel, "..") {
+					file = rel
+				}
+			}
+			return file + ":" + rt_strconv.Itoa(f.Line)
+		}
+		if !more {
+			return ""
+		}
 	}
 }
 

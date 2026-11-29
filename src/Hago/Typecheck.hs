@@ -809,7 +809,8 @@ localBinds env0 ds = do
                 -- a value with a signature, given the variables it uses
                 other | not (null passed) -> CLam passed t other
                 other -> other
-          modify (\st -> st {stLifted = (TopBind ln vs [(dictName p, p) | p <- preds] ft (length passed + ar) body' False, vs) : stLifted st})
+          here' <- gets stLoc
+          modify (\st -> st {stLifted = (TopBind ln vs [(dictName p, p) | p <- preds] ft (length passed + ar) body' False here', vs) : stLifted st})
         -- outside, the variables are passed through names nothing can shadow
         aliases <- forM passed $ \(x, xt) -> do
           a <- uniq "cap"
@@ -1133,7 +1134,7 @@ tcModule interactive modName' before ds = do
       d <- newHole (IsIn s (map (substT headMap) sts))
       _ <- solve envG M.empty
       pure (s, d)
-    pure (InstInfo (ihId ih) c (ihVars ih) (ihCtx ih) heads methods supers)
+    pure (InstInfo (ihId ih) c (ihVars ih) (ihCtx ih) heads methods supers l)
   -- main must be an IO action
   let mainLoc = case [l | DBind "main" (Clause _ (Rhs ((_, ELoc l _) : _) _) : _) <- ds] of
         (l : _) -> Just l
@@ -1146,6 +1147,11 @@ tcModule interactive modName' before ds = do
       modify (\s -> s {stWanted = []})
   let allBinds = groupBinds ++ signedBinds ++ defaultBinds
       byName = M.fromList [(tbName b, b) | b <- allBinds]
+      -- where each binding is written, for the //line of the Go: the first
+      -- place inside its clauses
+      locs = M.fromList ([(n, l) | DBind n cs <- ds, Just l <- [firstLoc cs]]
+        ++ [(defaultName c m, l) | DClass _ c _ _ body <- ds, DBind m cs <- body, Just l <- [firstLoc cs]])
+      located b = b {tbLoc = M.lookup (tbName b) locs}
       order = flattenSCCs (stronglyConnComp
         [(n, n, filter (`M.member` byName) (clausesRefs cs)) | (n, cs) <- binds])
       defaults = [tbName b | b <- defaultBinds]
@@ -1192,7 +1198,7 @@ tcModule interactive modName' before ds = do
         , progForeign = M.fromList [(n, f) | (n, (_, f)) <- foreigns]
         , progClasses = classes
         , progInsts = insts
-        , progBinds = map (byName M.!) (order ++ defaults)
+        , progBinds = map (located . (byName M.!)) (order ++ defaults)
         , progSubst = stSub st
         , progSolved = stSolved st
         }
@@ -1254,7 +1260,7 @@ withLifted sub lifted prog = everywhere passExtras prog {progBinds = progBinds p
 
 topBind :: Name -> [Name] -> [Pred] -> Type -> Int -> CExpr -> TopBind
 topBind n vs preds t ar body =
-  TopBind n vs [(dictName p, p) | p <- preds] t ar body (ar == 0 && null vs && null preds)
+  TopBind n vs [(dictName p, p) | p <- preds] t ar body (ar == 0 && null vs && null preds) Nothing
 
 defaultName :: Name -> Name -> Name
 defaultName c m = "_dm_" ++ c ++ "_" ++ m

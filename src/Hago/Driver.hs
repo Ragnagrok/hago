@@ -3,7 +3,7 @@
 -- | From a source file to Go source: loading modules, renaming, type
 -- synonyms, deriving, type checking, specialisation, newtype erasure, code
 -- generation.
-module Hago.Driver (Virtual, compileFile, checkFile, checkProgram, checkProgramExports, generateProgram, quoteSource, quoteIn, libraryInterfaces, searchPath) where
+module Hago.Driver (Virtual, compileFile, checkFile, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, searchPath) where
 
 import Control.Applicative ((<|>))
 import Control.Monad (filterM, foldM)
@@ -11,7 +11,7 @@ import Data.Char (isAlphaNum, isDigit)
 import Data.List (intercalate, isPrefixOf, stripPrefix)
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Hago.CodeGen (Runtime (..), RuntimePart (..), generate)
+import Hago.CodeGen (Lines (..), Runtime (..), RuntimePart (..), generate, noLines)
 import Hago.Derive (expandDeriving)
 import Hago.Embed (embedFile)
 import Hago.Expand (expandSynonyms, synonymsOf)
@@ -25,7 +25,7 @@ import Hago.Sink (sinkLocals)
 import Hago.Specialize (specialize)
 import Hago.Syntax
 import Hago.Typecheck (Checked (..), programOf, typecheckModule)
-import System.Directory (doesFileExist)
+import System.Directory (doesFileExist, getCurrentDirectory)
 import System.Environment (lookupEnv)
 import System.FilePath (joinPath, splitDirectories, splitSearchPath, takeDirectory, takeFileName, (<.>), (</>))
 
@@ -194,7 +194,21 @@ searchPath given = do
 compileFile :: [FilePath] -> FilePath -> IO (Either String String)
 compileFile dirs file = do
   checked <- checkProgram dirs M.empty file
-  either (fmap Left . quoteSource) (pure . Right) (checked >>= generateProgram file)
+  cwd <- getCurrentDirectory
+  either (fmap Left . quoteSource) (pure . Right) (checked >>= generateProgram (sourceLines cwd) file)
+
+-- | The files the Go's line directives name: a file of the program by its
+-- full path, and the Prelude and the library, which are compiled into
+-- hago, under <hago>/, which rt_failed does not count as the program's.
+sourceLines :: FilePath -> Lines
+sourceLines cwd = Lines
+  { lineFile = \p -> Just $ if p == "Prelude.hgo" then "<hago>/prelude/Prelude.hgo"
+      else if p `S.member` library then "<hago>/" ++ p
+      else cwd </> p
+  , lineGenerated = Just "<hago>/generated"
+  }
+  where
+    library = S.fromList ["lib" </> moduleFile n | n <- M.keys libraryModules]
 
 -- | Every module of the program, type checked, dependencies first, with the
 -- Prelude. Errors are not quoted yet.
@@ -283,12 +297,12 @@ duplicateInstances file checked =
     (c, k) : _ -> Left (file ++ ": two modules define the instance " ++ c ++ " " ++ k)
     [] -> pure ()
 
-generateProgram :: FilePath -> [(Name, Checked)] -> Either String String
-generateProgram file modules = do
+generateProgram :: Lines -> FilePath -> [(Name, Checked)] -> Either String String
+generateProgram lns file modules = do
   let checked = map snd modules
   duplicateInstances file checked
   prog <- either (Left . ((file ++ ": ") ++)) Right (specialize (sinkLocals (programOf (mconcat checked))))
-  pure (generate runtime (floatStatics (liftLocals (inlineSmall (eraseNewtypes prog)))))
+  pure (generate runtime lns (floatStatics (liftLocals (inlineSmall (eraseNewtypes prog)))))
 
 -- | Compiles each module, dependencies first, reusing what the cache keeps
 -- for a module whose source and imports have not changed. Each module is

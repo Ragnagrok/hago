@@ -953,6 +953,24 @@ decided or ordered yet:
       can be printed stays as it is, ñ and λ too, where GHC writes its code: a difference
       that fixes a real problem. `deriving` constrains only the parameters a field has, so a
       phantom one needs no instance.
+- [x] **Line directives in the Go, and where a failure happened.** Every top-level definition
+      keeps where it is written (`tbLoc`, through specialisation, lifting and inlining, and an
+      instance's place for its methods), and every line of its Go has a `/*line file:L:1*/`
+      in front: the program's files by their full path, the Prelude and the library under
+      `<hago>/`, and what has no place under `<hago>/generated`, so nothing is counted as the
+      code before it and `gofmt` cannot shift the lines. `rt_failed` reports the innermost
+      frame in a file of the program: `in the definition at shop.hgo:12`, which `check.sh`
+      checks for every program in `failing/`. The Go is a third bigger (json: 147 KB to
+      205 KB), `go build` 6% slower (0.26 s to 0.28 s), the binary 1.3% bigger.
+- [ ] **A failure's line inside its definition,** not only the definition: it needs positions
+      in the core, where a wrapper node would hide the shapes the optimisations look for (a
+      self tail call, a bind in IO), or positions on statements and alternatives.
+- [ ] **`exitWith` in a function Go calls back does not reach the Hago code around the call.**
+      Found by Hög: a callback handed to Go ends the program on its own (`defer rt_failed()`
+      in `goFunc`), so an `exitWith` in Ebitengine's `Update` exits there, and the cleanups
+      around `Hog.run` on the main thread do not run. A `sequential` callback runs on the
+      caller's goroutine, so its exit could go on as a panic to the Hago code that called Go,
+      if the Go in between lets it through.
 - [ ] **Ideas for libraries, from the user:** lenses (simple ones, or van Laarhoven's at rank 1,
       to see how well they inline) and FRP (events over goroutines and channels, or Yampa's
       arrows at a fixed step, as Hög's update is).

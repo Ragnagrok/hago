@@ -49,7 +49,8 @@ for f in examples/concurrent-*.hgo examples/parallel.hgo examples/http-server.hg
   fi
 done
 
-# programs that compile, and then fail as their "-- expects:" line says
+# programs that compile, and then fail as their "-- expects:" line says,
+# and say in which of their definitions (see rt_failedAt)
 for f in failing/*.hgo; do
   expected=$(sed -n 's/^-- expects: //p' "$f")
   name=failing-$(basename "$f" .hgo)
@@ -60,7 +61,7 @@ for f in failing/*.hgo; do
   (cd "$out/$name" && go build -o prog main.go)
   if output=$("$out/$name/prog" 2>&1); then
     echo "FAIL $f didn't fail"; failures=1
-  elif [ "$(head -1 <<<"$output")" == "$expected" ] && [ "$(wc -l <<<"$output")" -eq 1 ]; then
+  elif [ "$(head -1 <<<"$output")" == "$expected" ] && { [ "$(wc -l <<<"$output")" -eq 1 ] || { [ "$(wc -l <<<"$output")" -eq 2 ] && [[ "$(tail -1 <<<"$output")" == "  in the definition at $f:"* ]]; }; }; then
     echo "ok   $f fails: $expected"
   else
     echo "FAIL $f failed with:"; echo "$output"; failures=1

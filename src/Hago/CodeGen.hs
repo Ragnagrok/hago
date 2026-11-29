@@ -5,7 +5,7 @@
 {-# LANGUAGE TypeApplications #-}
 
 -- | Typed core to Go. Output is unformatted; the driver runs gofmt on it.
-module Hago.CodeGen (generate, Runtime (..), RuntimePart (..)) where
+module Hago.CodeGen (generate, Lines (..), noLines, Runtime (..), RuntimePart (..)) where
 
 import Control.Monad
 import Control.Monad.State
@@ -81,11 +81,38 @@ data RuntimePart = RuntimePart
   , rpImports :: [String] -- ^ its import lines, as @rt_http "net/http"@
   }
 
+-- | The files the Go's line directives name, so that Go's positions (a
+-- trace, a profile, and the place rt_failed reports) are in the .hgo files.
+data Lines = Lines
+  { lineFile :: FilePath -> Maybe FilePath
+    -- ^ for a source path, the file to name: the full path of a file of the
+    -- program, or the library's under <hago>/
+  , lineGenerated :: Maybe FilePath
+    -- ^ for what has no place in the source (a derived instance, a value
+    -- floated out), so that it is not counted as the code before it
+  }
+
+-- | No directives (the REPL).
+noLines :: Lines
+noLines = Lines (const Nothing) Nothing
+
 -- | The Go program.
-generate :: Runtime -> Program -> String
-generate runtime prog =
-  unlines (header ++ [rtCore runtime concurrent] ++ map rpSource parts ++ tupleDecls ++ dataDecls ++ hkDecls ++ foreignUses ++ tops ++ loopFns ++ initBlock ++ mainFn)
+generate :: Runtime -> Lines -> Program -> String
+generate runtime lns prog =
+  unlines (header ++ [rtCore runtime concurrent] ++ map rpSource parts ++ tupleDecls ++ dataDecls ++ hkDecls ++ foreignUses
+    ++ zipWith (\b t -> located (tbLoc b) t) topBinds tops ++ loopFns ++ initBlock ++ mainFn)
   where
+    -- every line of a definition's Go is at the definition in the source:
+    -- a line directive in front of each, the first with the file. Go
+    -- inlines across them, and keeps each position.
+    located loc s = intercalate "\n" (locatedLines loc (lines s))
+    locatedLines loc ls = case (loc, lineGenerated lns) of
+      _ | null ls -> ls
+      (Just (f, l, _), _) | Just p <- lineFile lns f -> directives p l ls
+      (_, Just p) -> directives p (1 :: Int) ls
+      _ -> ls
+    directives p l ls =
+      zipWith (\i x -> (if i == (0 :: Int) then "/*line " ++ p ++ ":" else "/*line :") ++ show l ++ ":1*/" ++ x) [0 ..] (concatMap lines ls)
     usedForeign = S.fromList (concatMap (coreRefs . tbBody) (progBinds prog))
     used = [f | (n, f) <- M.toList (progForeign prog), S.member n usedForeign]
     concurrent = any (\f -> fSymbol f `elem` rtConcurrentSymbols runtime || startsGoroutines f) used
@@ -173,17 +200,17 @@ generate runtime prog =
           let name = "hgloop_" ++ mangle (tbName b0)
               ctx = ctx0 {cxGroup = groupOf (tbName b0), cxTParams = tbParams b0}
           r <- genRunLoop False ctx name [(tbName b, ps, inner) | b <- bs, CLam ps _ inner <- [tbBody b]] (runResult b0)
-          pure (fmap (\(fn, entries) -> ("func " ++ name ++ tparamList (tbParams b0) ++ fn, entries)) r)
+          pure (fmap (\(fn, entries) -> (located (tbLoc b0) ("func " ++ name ++ tparamList (tbParams b0) ++ fn), entries)) r)
       ploops <- forM pureLoops $ \bs -> case bs of
         [] -> pure Nothing
         b0 : _ -> do
           let name = "hgloop_" ++ mangle (tbName b0)
               ctx = ctx0 {cxGroup = groupOf (tbName b0), cxTParams = tbParams b0}
           r <- genRunLoop True ctx name [(tbName b, ps, inner) | b <- bs, CLam ps _ inner <- [tbBody b]] (pureResult b0)
-          pure (fmap (\(fn, es) -> ("func " ++ name ++ tparamList (tbParams b0) ++ fn, es)) r)
+          pure (fmap (\(fn, es) -> (located (tbLoc b0) ("func " ++ name ++ tparamList (tbParams b0) ++ fn), es)) r)
       let entries = M.fromList (concat [es | Just (_, es) <- loops])
           pentries = M.fromList (concat [es | Just (_, es) <- ploops])
-      (ts, is) <- unzip <$> mapM (\b -> genTop ctx0 {cxGroup = groupOf (tbName b)} (S.member (tbName b) deferred) (M.lookup (tbName b) pentries) (M.lookup (tbName b) entries) b) (filter (not . isMainRun) initOrder)
+      (ts, is) <- unzip <$> mapM (\b -> genTop ctx0 {cxGroup = groupOf (tbName b)} (S.member (tbName b) deferred) (M.lookup (tbName b) pentries) (M.lookup (tbName b) entries) b) topBinds
       ms <- case mainBind of
         Just b | isMainRun b -> Just <$> genRun ctx0 {cxGroup = groupOf "main"} RDiscard (tbBody b)
         _ -> pure Nothing
@@ -210,7 +237,8 @@ generate runtime prog =
     -- the functions of each one's group of mutually recursive ones, itself among them
     groupOf n = M.findWithDefault (S.singleton n) n groups
     groups = M.fromList [(tbName b, S.fromList (map tbName bs)) | CyclicSCC bs <- sccs, b <- bs]
-    initBlock = ["func init() {", "defer rt_failed()"] ++ concat inits ++ ["}"]
+    topBinds = filter (not . isMainRun) initOrder
+    initBlock = ["func init() {", "defer rt_failed()"] ++ concat (zipWith (locatedLines . tbLoc) topBinds inits) ++ ["}"]
     -- values are initialised in order, so each comes after everything its
     -- computation reaches, functions included; copies made by specialisation
     -- would otherwise come after their users
@@ -236,7 +264,7 @@ generate runtime prog =
     -- The garbage collector's settings (see rt_startGC).
     mainFn =
       [ "func main() {", "defer rt_failed()", "rt_startGC()"
-      ] ++ fromMaybe ["m := " ++ mangle "main", mangle "main" ++ " = nil", "rt_run(m)"] mainRun ++ ["}"]
+      ] ++ maybe ["m := " ++ mangle "main", mangle "main" ++ " = nil", "rt_run(m)"] (locatedLines (mainBind >>= tbLoc)) mainRun ++ ["}"]
 
 -- Names -------------------------------------------------------------------------
 
@@ -541,7 +569,7 @@ genData prog unboxed (n, DataInfo ps _ ks _ _)
 -- | A top-level binding: its declaration, and its initialisation if it is a
 -- CAF. Its run form may be given, as the entry to a loop (see 'genRunLoop').
 genTop :: Ctx -> Bool -> Maybe String -> Maybe String -> TopBind -> Gen (String, [String])
-genTop ctx0 deferred pentry entry (TopBind n tps dicts t ar body shared) = do
+genTop ctx0 deferred pentry entry (TopBind n tps dicts t ar body shared _) = do
   -- specialisation leaves no dictionary
   unless (null dicts) (error ("codegen: dictionaries left in " ++ n))
   let ctx = ctx0 {cxTParams = tps}

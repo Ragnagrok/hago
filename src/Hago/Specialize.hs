@@ -25,7 +25,7 @@ import qualified Data.Map as M
 import Data.Maybe (fromMaybe)
 import qualified Data.Set as S
 import Hago.Core
-import Hago.Syntax (Lit (..), Name, tupleArity)
+import Hago.Syntax (Lit (..), Loc, Name, tupleArity)
 
 -- | Something compiled to a Go function or variable.
 data Ent = Ent
@@ -36,6 +36,7 @@ data Ent = Ent
   , eArity :: Int
   , eBody :: CExpr
   , eShared :: Bool
+  , eLoc :: Maybe Loc
   }
 
 data Job = Job Ent Name (M.Map Name Type) (M.Map Name Dict) [Name] [(Name, Pred)]
@@ -71,11 +72,11 @@ specialize prog = do
       -- every constraint is resolved at compile time
       isStatic :: Name -> Bool
       isStatic _ = True
-      topEnts = [Ent n ps ds (zonk sub t) ar b sh | TopBind n ps ds t ar b sh <- progBinds prog]
+      topEnts = [Ent n ps ds (zonk sub t) ar b sh l | TopBind n ps ds t ar b sh l <- progBinds prog]
       instEnts =
         [ Ent (instMethodName (instId inst) m) (instVars inst ++ own)
               [(dictName p, p) | p <- instCtx inst ++ mpreds] t (arrows t)
-              (fromMaybe (missing m t) mbody) False
+              (fromMaybe (missing m t) mbody) False (instLoc inst)
         | inst <- progInsts prog
         , let ci = classes M.! instClass inst
         , ((m, Forall vs ps mt), (_, mbody)) <- zip (clsMethods ci) (instMethods inst)
@@ -267,7 +268,7 @@ specialize prog = do
       plain e = do
         let rc = RC M.empty M.empty e S.empty
         b <- rw rc (eBody e)
-        emit (TopBind (eName e) (eTParams e) [(n, IsIn c (map (ty rc) ts)) | (n, IsIn c ts) <- eDicts e] (ty rc (eType e)) (eArity e) b (eShared e))
+        emit (TopBind (eName e) (eTParams e) [(n, IsIn c (map (ty rc) ts)) | (n, IsIn c ts) <- eDicts e] (ty rc (eType e)) (eArity e) b (eShared e) (eLoc e))
 
       runJob (Job e n tmap dmap extraT extraD) = do
         let hk = hkParams e
@@ -275,7 +276,7 @@ specialize prog = do
             tparams = filter (`notElem` hk) (eTParams e) ++ extraT
             dicts = [(dn, IsIn c (map (ty rc) ts)) | (dn, IsIn c ts) <- eDicts e, not (isStatic c)] ++ extraD
         b <- rw rc (eBody e)
-        emit (TopBind n tparams dicts (ty rc (eType e)) (eArity e) b (isValue e && null tparams && null dicts))
+        emit (TopBind n tparams dicts (ty rc (eType e)) (eArity e) b (isValue e && null tparams && null dicts) (eLoc e))
 
       emit b = modify (\s -> s {ssOut = b : ssOut s})
 

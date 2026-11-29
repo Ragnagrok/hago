@@ -475,6 +475,13 @@ func map_[T_a any, T_b any](_arg0 func(T_a) T_b, _arg1 List[T_a]) List[T_b] {
   empty one. Anything else is a Go interface with a struct per constructor. A field of a type that contains itself counts as the pointer
   or interface it is, so a record with a `Map` in it is still kept by value.
 
+- **Every line of the Go says which definition of the source it comes from,** with Go's line
+  directives (`/*line shop.hgo:12:1*/`), so a trace, a profile (`pprof`) and the place a
+  failure is reported in are in the `.hgo` files, the Prelude's and the library's under
+  `<hago>/`. A failure names the innermost definition of the program's own that it went
+  through, not a line inside it: the core the optimisations work on keeps no positions inside
+  definitions. The directives make the Go a third bigger and `go build` 6% slower, and cost
+  nothing when the program runs.
 - **Polymorphism** becomes Go generics.
 - **Calls** to known functions are direct Go calls. Partial application and function values use
   curried closures.
@@ -629,8 +636,16 @@ and cleanups always run.
   map are expected.
 - **A failure is a bug:** `error`, a division by zero, an index out of range in a mutable
   vector, a value defined in terms of itself, a send on a closed channel. It ends the program
-  with `error:` and the reason, and status 1. A failure has no type, as a panic in Go has none
-  that matters: a bug is not handled by its kind, it is reported.
+  with `error:` and the reason, and status 1, and says in which of the program's definitions
+  it happened:
+
+  ```
+  error: no price for pie
+    in the definition at shop.hgo:12
+  ```
+
+  A failure has no type, as a panic in Go has none that matters: a bug is not handled by its
+  kind, it is reported.
 - **Where the line is.** When whether something holds depends on the data, the function gives
   a `Maybe`: a list may be empty, so `head` gives one, and whoever calls it has something to do
   when there is nothing. When it is a precondition the program itself guarantees, breaking it

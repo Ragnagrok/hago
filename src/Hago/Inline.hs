@@ -327,7 +327,7 @@ specialiseOn tb ts j a = do
               body1 = substVars (M.fromList [(x, a) | x <- S.toList as]) (dropScrutinee p selfCalls)
           modify (\s -> s {sNext = n + 1, sSpecs = M.insert key name (sSpecs s)})
           body <- simp 0 (CLam [q | (i, q) <- zip [0 :: Int ..] ps, i /= j] r body1)
-          let tb' = TopBind name [] [] t' (tbArity tb - 1) body False
+          let tb' = TopBind name [] [] t' (tbArity tb - 1) body False (tbLoc tb)
           modify (\s -> s {sNew = tb' : sNew s, sGlobals = S.insert name (sGlobals s)})
           pure (Just (name, t'))
       | otherwise -> pure Nothing

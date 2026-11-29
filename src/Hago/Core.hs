@@ -17,7 +17,7 @@ import Data.Type.Equality ((:~:) (..))
 import Data.Typeable (Typeable, eqT)
 import qualified Data.IntMap as IM
 import qualified Data.Map as M
-import Hago.Syntax (Lit (..), Name, tupleArity)
+import Hago.Syntax (Lit (..), Loc, Name, tupleArity)
 
 data Type
   = TVar Name          -- ^ rigid (quantified) type variable
@@ -270,6 +270,7 @@ data InstInfo = InstInfo
   , instHead :: [Type]                    -- ^ one type per class parameter
   , instMethods :: [(Name, Maybe CExpr)]  -- ^ every method of the class, in order; Nothing if missing
   , instSupers :: [(Name, Dict)]
+  , instLoc :: Maybe Loc                  -- ^ where it is written, for its methods' //line
   }
   deriving (Show, Data)
 
@@ -281,6 +282,7 @@ data TopBind = TopBind
   , tbArity :: Int
   , tbBody :: CExpr
   , tbShared :: Bool             -- ^ a value computed once (a CAF), not a function
+  , tbLoc :: Maybe Loc           -- ^ where it is defined, for the //line of the Go
   }
   deriving (Show, Data)
 
