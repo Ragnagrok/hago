@@ -18,6 +18,7 @@ import Data.Type.Equality ((:~:) (..))
 import Data.Typeable (Typeable, eqT)
 import qualified Data.IntMap as IM
 import qualified Data.Map as M
+import qualified Data.Set as S
 import Hago.Syntax (Lit (..), Loc, Name, tupleArity)
 
 data Type
@@ -386,3 +387,20 @@ coreBinders x =
     ++ [n | CPVar n _ <- everything x]
     ++ [n | CPAs n _ _ <- everything x]
     ++ [n | CSBind n _ _ <- everything x]
+
+-- | Only the definitions main reaches. Specialisation emits only those, but
+-- inlining leaves behind what it copied into every caller (IO's pure in
+-- main = pure ()), and append, which code generation calls for ++ on lists,
+-- is kept for that alone: what nothing calls any more is not written to Go.
+reachableFromMain :: Program -> Program
+reachableFromMain prog = prog {progBinds = filter ((`S.member` live) . tbName) (progBinds prog)}
+  where
+    byName = M.fromList [(tbName b, b) | b <- progBinds prog]
+    refs b = let rs = coreRefs (tbBody b) in if "primAppend" `elem` rs then "append" : rs else rs
+    live = go S.empty ["main"]
+    go seen = \case
+      [] -> seen
+      n : rest
+        | S.member n seen -> go seen rest
+        | Just b <- M.lookup n byName -> go (S.insert n seen) (refs b ++ rest)
+        | otherwise -> go seen rest

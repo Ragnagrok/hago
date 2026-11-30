@@ -401,7 +401,8 @@ touched or whose imports have not changed.
 
 Specialisation and Go generation still see the whole program, as monomorphisation does in Rust:
 a template is copied for the types each program uses it at. They start from `main` and only
-emit what it reaches, so a program that prints a number is 5 KB of Go, not the whole Prelude.
+emit what it reaches, counted again after inlining (a function copied into every caller is not
+written on its own), so a program that prints a number is 5 KB of Go, not the whole Prelude.
 
 The cache lives in `~/.cache/hago`; `HAGO_CACHE=dir` moves it, and `HAGO_CACHE=off` turns it
 off. Compiling an example takes about 0.35 s the first time and 0.15 s to 0.25 s after that,
