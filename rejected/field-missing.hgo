@@ -1,0 +1,12 @@
+-- expects: rejected/field-missing.hgo:12:13: in main: Company has no field age
+-- A function over every type with some fields, given a type that lacks one:
+-- the error says which field, the function's type, and the types that have it.
+data Person = Person { name :: String, age :: Int }
+data Company = Company { name :: String, staff :: [Person] }
+
+describe :: { name :: String, age :: Int } r => r -> String
+describe p = p.name ++ " (" ++ show p.age ++ ")"
+
+main :: IO ()
+main = do
+  putStrLn (describe (Company "Acme" []))

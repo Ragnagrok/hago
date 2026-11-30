@@ -578,6 +578,25 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
       optimisation moves a call (statics are constructors only, and fusion keeps a call
       where it may fail). `todo msg` is `error ("TODO: " ++ msg)` at its own place
       (`examples/trace.hgo`, `failing/todo.hgo`).
+- [x] **Functions over every record with a field** (`{ name :: String } r =>`, decided with
+      the user after comparing GHC's `HasField`, Elm's and PureScript's rows, OCaml's objects,
+      F#'s SRTP, Roc, Gleam and Go). A class per field name, made by the compiler
+      (`fieldClass`: `HasField%name`, its key the record type and the field's type determined
+      by it, methods `get%name` and `set%name`), made in `typecheckModule` for the fields a
+      module declares, reads, updates or names in a context, if no module before made it; an
+      instance for each record type and each field every constructor has (`fieldInstances`,
+      bodies `r.l` and `r { l = v }` at the known type). `p.name` and `p { name = v }` go
+      through the class when the type is a variable, or is not known yet and several visible
+      types have the field; with one, it is that type, as before. Specialisation picks the
+      instance, so each call reads the struct (no dictionary is left). The solver refuses a
+      type whose fields are not visible (`stFields`, from the renamer), and says which type
+      lacks which field, which function needs it (`needs`, a note on the constraints of a
+      function's type) and which types have it; a field whose type is not the one wanted names
+      both. Contexts print fields together (`predTexts`). `hago doc` and `:i` leave the
+      instances out. No alias for GHC's `HasField "name" r a`.
+      (`examples/records-polymorphic.hgo`, `rejected/field-*.hgo`,
+      `rejected/abstract-field-polymorphic.hgo`, `rejected/ambiguous-field.hgo` now the case
+      nothing fixes.)
 - [x] **`|>`, the pipe of Elm, F# and OCaml, in the Prelude** (`infixl 1`, Haskell's `&`).
       The type checker reads `x |> f` as `f x`, as it reads `f $ x`, so a pipeline of list
       functions fuses into the same loop as the nested calls (the Go was diffed), a `Lazy`

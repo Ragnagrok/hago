@@ -10,7 +10,7 @@ module Hago.Typecheck (Checked (..), typecheckModule, programOf, primSchemes, pr
 import Data.Char (isAlphaNum, isUpper)
 import Hago.Suggest (didYouMean)
 import Data.Data (Data, cast, gmapQ)
-import Data.Maybe (catMaybes, listToMaybe)
+import Data.Maybe (catMaybes, isJust, listToMaybe)
 
 import Control.Monad
 import Control.Monad.Except (catchError, throwError)
@@ -243,9 +243,31 @@ inferStrict env x = do
     TCon "Lazy" [i] -> pure (CForce c, i)
     t' -> pure (c, t')
 
+-- | Whether reading or updating fields of a value of this type goes through
+-- the fields' classes: its type is a variable, or is not known yet and
+-- several record types have the fields. When only one has them, it is that
+-- one.
+throughClass :: Type -> [Name] -> Bool
+throughClass t cands = case t of
+  TVar _ -> True
+  TMeta _ -> length cands > 1
+  TApp _ _ -> length cands > 1
+  _ -> False
+
 inferField :: Env -> Expr -> Name -> [Name] -> TC (CExpr, Type)
 inferField env x l cands = do
   (cx, tx) <- inferStrict env x
+  tx' <- zonkT tx
+  if throughClass tx' cands
+    then do
+      (cg, tg) <- inferVarRaw env (fieldGet l)
+      a <- fresh
+      unify tg (TFun tx' a)
+      pure (CApp cg [cx], a)
+    else inferFieldOf env cx tx' l cands
+
+inferFieldOf :: Env -> CExpr -> Type -> Name -> [Name] -> TC (CExpr, Type)
+inferFieldOf env cx tx l cands = do
   (c, args, r) <- recordOf env [l] cands tx
   (lz, t, at) <- totalField c args r l
   v <- uniq "field"
@@ -283,6 +305,23 @@ inferRecordUpd :: Env -> Expr -> [(Name, Expr)] -> [Name] -> TC (CExpr, Type)
 inferRecordUpd env x fs cands = do
   noRepeats "changed" (map fst fs)
   (cx, tx) <- inferStrict env x
+  tx' <- zonkT tx
+  if throughClass tx' cands
+    then do
+      -- each new value is computed before the record is rebuilt
+      news <- forM fs $ \(l, v) -> do
+        (cs, ts) <- inferVarRaw env (fieldSet l)
+        a <- fresh
+        unify ts (TFun tx' (TFun a tx'))
+        cv <- check env v a
+        n <- uniq "new"
+        pure (n, a, cv, cs)
+      let rebuilt = foldl (\acc (n, a, _, cs) -> CApp cs [acc, CVar n (Inst [] []) a]) cx news
+      pure (CLet [CBind n a 0 cv | (n, a, cv, _) <- news] rebuilt tx', tx')
+    else inferRecordUpdOf env cx tx' fs cands
+
+inferRecordUpdOf :: Env -> CExpr -> Type -> [(Name, Expr)] -> [Name] -> TC (CExpr, Type)
+inferRecordUpdOf env cx tx fs cands = do
   (c, args, r) <- recordOf env (map fst fs) cands tx
   places <- forM fs $ \(l, _) -> (\(_, _, at) -> at) <$> totalField c args r l
   infos <- mapM (\k -> (,) k <$> lookupCon env k) (recCons r)
@@ -359,9 +398,13 @@ inferVarRaw env x = case M.lookup x (envVars env) of
   Nothing -> do
     spelt <- gets (fst . stSpellings)
     throw ("not in scope: " ++ x ++ didYouMean x (S.toList (envLocal env) ++ spelt))
-  Just (sc, self) -> do
+  Just (sc@(Forall _ ps _), self) -> do
     when ("Debug.Trace." `L.isPrefixOf` x) (debugUse x)
-    (t, targs, ds) <- instantiate sc
+    -- the fields a function needs: a type without them is reported with
+    -- the function's type
+    let needs = "\n\n" ++ unqual x ++ " needs it:\n\n    " ++ unqual x ++ " :: " ++ prettyScheme (envClasses env) sc
+        fieldsNeeded = not (S.member x (envLocal env)) && '%' `notElem` x && any (\(IsIn c _) -> isJust (fieldOf c)) ps
+    (t, targs, ds) <- (if fieldsNeeded then withArg (Just needs) else id) (instantiate sc)
     case M.lookup x (envCalls env) of
       -- a local function moved to the top, called with the variables it uses
       Just (lifted, passed) ->
@@ -458,7 +501,7 @@ inferApp env expected e = do
     -- is solved later: see withArg)
     argument :: Int -> TC a -> TC a
     argument i act = case unLoc (fst (spine e)) of
-      EVar n | not (S.member n (envLocal env)), Just (sc, _) <- M.lookup n (envVars env) ->
+      EVar n | not (S.member n (envLocal env)), '%' `notElem` n, Just (sc, _) <- M.lookup n (envVars env) ->
         let name = unqual n
             operator = not (null name) && all (`elem` ("!#$%&*+./<=>?@\\^|-~:" :: String)) name
             which
@@ -526,11 +569,7 @@ reportHoles env defining = do
     fits <- fitsFor env defining t' locals'
     -- the types not known yet, named a, b, c... apart from those written
     let named = nameMetas (t' : [lt | (_, Forall _ _ lt) <- locals'])
-        shown (Forall _ ps ty) = context ps ++ pretty (named ty)
-        context ps = case [unqual c ++ " " ++ unwords (map (prettyAtom . named) ts) | IsIn c ts <- ps] of
-          [] -> ""
-          [p] -> p ++ " => "
-          more' -> "(" ++ L.intercalate ", " more' ++ ") => "
+        shown (Forall _ ps ty) = contextText named ps ++ pretty (named ty)
         inScope = case locals' of
           [] -> ""
           _ -> "\n\nIn scope here:\n\n" ++ L.intercalate "\n" ["    " ++ v ++ " :: " ++ shown sc | (v, sc) <- L.sortOn fst locals']
@@ -1136,16 +1175,63 @@ instance Monoid Checked where
 -- | Checks one module against what the modules before it give (its imports
 -- among them). Errors without a location of their own are reported against
 -- the module's file.
-typecheckModule :: FilePath -> Name -> ([Name], [Name]) -> Checked -> [Decl] -> Either String Checked
 --
 -- The holes of every definition are reported together, in the order of
 -- the source, unless there is another error, which is reported alone.
-typecheckModule file m spelt before ds =
-  case runStateT (tcModule (file == "<interactive>") m before ds) (initialSt m spelt) of
+--
+-- The classes of the fields the module declares or uses are made here, if
+-- no module before made them, and so are the instances for its records
+-- (see fieldClass).
+typecheckModule :: FilePath -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> Checked -> [Decl] -> Either String Checked
+typecheckModule file m spelt visible before ds =
+  case runStateT (tcModule (file == "<interactive>") m before' (ds ++ fieldInstances ds)) (initialSt m spelt visible) of
     Left e -> Left (formatErr file e)
     Right (ck, st) -> case L.sortOn (\(TcErr l _ _) -> fmap (\(_, line, col) -> (line, col)) l) (stReports st) of
-      [] -> Right ck {ckDebug = reverse (stDebug st)}
+      [] -> Right ck {ckDebug = reverse (stDebug st), ckClasses = M.union (ckClasses ck) made, ckVars = M.union (ckVars ck) methods}
       holes -> Left (L.intercalate errorSeparator (map (formatErr file) holes))
+  where
+    made = fieldClasses (fieldsIn ds) `M.difference` ckClasses before
+    methods = M.fromList [(n, sc) | ci <- M.elems made, (n, sc) <- clsMethods ci]
+    before' = before {ckClasses = M.union (ckClasses before) made, ckVars = M.union (ckVars before) methods}
+
+-- | The fields a module declares, reads, updates or names in a context:
+-- one pass, which does not look inside names.
+fieldsIn :: [Decl] -> [Name]
+fieldsIn ds = nub ([l | DData d <- ds, ConDecl _ _ ls <- ddCons d, l <- ls] ++ used ds)
+  where
+    used :: Data b => b -> [Name]
+    used x = case (cast x :: Maybe String, cast x :: Maybe Expr, cast x :: Maybe (Name, [SType])) of
+      (Just _, _, _) -> []
+      (_, Just (EField _ l _), _) -> l : concat (gmapQ used x)
+      (_, Just (ERecUpd _ fs _), _) -> map fst fs ++ concat (gmapQ used x)
+      (_, _, Just (c, _)) -> maybe [] pure (fieldOf c)
+      _ -> concat (gmapQ used x)
+
+-- | The class of each field: { l :: a } r, r determining a, with a method
+-- that reads the field and one that replaces it.
+fieldClasses :: [Name] -> M.Map Name ClassInfo
+fieldClasses ls = M.fromList
+  [ (fieldClass l, ClassInfo ["r", "a"] [0, 0] 0 []
+      [(fieldGet l, Forall ["r", "a"] [p] (TFun r a)), (fieldSet l, Forall ["r", "a"] [p] (TFun r (TFun a r)))] [])
+  | l <- ls, let r = TVar "r"; a = TVar "a"; p = IsIn (fieldClass l) [r, a] ]
+
+-- | An instance of a field's class for each record type of the module and
+-- each field every constructor of it has: r.l and r { l = v }.
+fieldInstances :: [Decl] -> [Decl]
+fieldInstances ds =
+  [ DInstance (Just (ddLoc d)) [] (fieldClass l) [STCon (ddName d) (map STVar (ddParams d)), st]
+      [ DBind (fieldGet l) [Clause [PVar "r"] (Rhs [(Nothing, EField (EVar "r") l [ddName d])] [])]
+      , DBind (fieldSet l) [Clause [PVar "r", PVar "v"] (Rhs [(Nothing, ERecUpd (EVar "r") [(l, EVar "v")] [ddName d])] [])] ]
+  | DData d <- ds, ddForeign d == Nothing, not (null (ddCons d))
+  , l <- nub [l' | ConDecl _ _ ls <- ddCons d, l' <- ls]
+  , all (\(ConDecl _ _ ls) -> l `elem` ls) (ddCons d)
+  , (_, st) : _ <- [[f | ConDecl _ fs ls <- ddCons d, (l', f) <- zip ls fs, l' == l]]
+  -- a type variable never stands for Lazy t
+  , not (isLazyS st) ]
+  where
+    isLazyS = \case
+      STCon "Lazy" _ -> True
+      _ -> False
 
 -- | The whole program, from what every module gives.
 programOf :: Checked -> Program

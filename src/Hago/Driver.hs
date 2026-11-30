@@ -172,11 +172,11 @@ tupleInstances = unlines (concatMap instances [2 .. maxTuple])
 -- | Compiles one module, given what its imports give.
 compileModule :: Iface -> (FilePath, Module) -> Either String Iface
 compileModule before (path, m) = do
-  (renamed, rn, spelt) <- renameModule (ifRenamed before) m
+  (renamed, rn, spelt, visibleFields) <- renameModule (ifRenamed before) m
   expanded <- expandSynonyms (ifSynonyms before) renamed
   decls <- expandDeriving (ifDatas before) expanded
   maybe (pure ()) Left (fixityConflict (ifFixities before) decls)
-  checked <- typecheckModule path (modName m) spelt (ifChecked before) (resolveFixity (ifFixities before) decls)
+  checked <- typecheckModule path (modName m) spelt visibleFields (ifChecked before) (resolveFixity (ifFixities before) decls)
   -- the types whose constructors the module exports, for deriving instance elsewhere
   let exported = maybe S.empty (S.fromList . M.elems . tVals) (M.lookup (modName m) (rnExports rn))
       datas = M.fromList [(ddName d, d) | DData d <- expanded, ddForeign d == Nothing, not (null (ddCons d)), and [S.member k exported | ConDecl k _ _ <- ddCons d]]

@@ -1,0 +1,11 @@
+-- expects: in main: the fields of Stack are not visible here: its module does not export its constructors
+-- A function over every type with a field does not reach the fields of a
+-- type whose module hides them.
+import Data.Stack (Stack, push)
+import qualified Data.Stack as S
+
+itemsOf :: { items :: [a] } r => r -> [a]
+itemsOf r = r.items
+
+main :: IO ()
+main = print (itemsOf (push (1 :: Int) S.empty))

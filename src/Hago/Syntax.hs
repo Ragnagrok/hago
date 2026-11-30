@@ -128,6 +128,23 @@ data DataDecl = DataDecl
 -- its types.
 type Context = [(Name, [SType])]
 
+-- | The class of the types that have a field, which the compiler makes for
+-- each field name: @{ name :: String } r@ is it at r and String, with r
+-- determining String. Its methods read and replace the field, and each
+-- record type with the field in every constructor is an instance.
+fieldClass :: Name -> Name
+fieldClass f = "HasField%" ++ f
+
+-- | The field of a field class.
+fieldOf :: Name -> Maybe Name
+fieldOf c = case splitAt (length "HasField%") c of
+  ("HasField%", f) -> Just f
+  _ -> Nothing
+
+fieldGet, fieldSet :: Name -> Name
+fieldGet f = "get%" ++ f
+fieldSet f = "set%" ++ f
+
 -- | A functional dependency, as in @| m -> s@.
 type FunDep = ([Name], [Name])
 

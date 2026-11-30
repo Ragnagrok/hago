@@ -143,7 +143,7 @@ instance Monoid Renamed where
 -- | The declarations renamed, what the module gives the ones after it, and
 -- every way a value in scope at its top can be written, for errors to
 -- suggest.
-renameModule :: Renamed -> Module -> Rn ([Decl], Renamed, ([Name], [Name]))
+renameModule :: Renamed -> Module -> Rn ([Decl], Renamed, ([Name], [Name]), M.Map Name [Name])
 renameModule before m = do
   let ownTable = tableOf m
       q = moduleQualify (modName m)
@@ -156,8 +156,8 @@ renameModule before m = do
       fields = M.unionWith (++) (rnFields before) ownFields
   brought <- importsOf (rnExports before) m
   exports <- exportsOf children brought ownTable m
-  (ds, spelt) <- renameDecls (M.insert (modName m) exports (rnExports before)) brought fields ownTable m
-  pure (ds, Renamed (M.singleton (modName m) exports) ownChildren ownFields, spelt)
+  (ds, spelt, visibleFields) <- renameDecls (M.insert (modName m) exports (rnExports before)) brought fields ownTable m
+  pure (ds, Renamed (M.singleton (modName m) exports) ownChildren ownFields, spelt, visibleFields)
 
 -- | Each import of a module, with what it brings.
 importsOf :: M.Map Name Table -> Module -> Rn [(Import, (M.Map Name Name, M.Map Name Name))]
@@ -182,7 +182,7 @@ importsOf exportTables m = do
 
 -- | The fields of a record type can be used wherever one of its constructors
 -- is in scope, qualified or not: a type exported abstractly keeps them hidden.
-renameDecls :: M.Map Name Table -> [(Import, (M.Map Name Name, M.Map Name Name))] -> M.Map Name [(Name, [Name])] -> Table -> Module -> Rn ([Decl], ([Name], [Name]))
+renameDecls :: M.Map Name Table -> [(Import, (M.Map Name Name, M.Map Name Name))] -> M.Map Name [(Name, [Name])] -> Table -> Module -> Rn ([Decl], ([Name], [Name]), M.Map Name [Name])
 renameDecls exportTables brought fields ownTable m = do
   let prelude = M.findWithDefault (Table M.empty M.empty M.empty) "Prelude" exportTables
       unq f = M.fromListWith (++) [(k, [v]) | (imp, bs) <- brought, not (impQualified imp), (k, v) <- M.toList (f bs)]
@@ -204,7 +204,7 @@ renameDecls exportTables brought fields ownTable m = do
         }
       visible = S.fromList (M.elems (tVals ownTable) ++ concat (M.elems (unq fst)) ++ M.elems (qual fst))
   ds <- mapM (topDecl scope) (modDecls m)
-  pure (ds, spellings scope)
+  pure (ds, spellings scope, scFields scope)
 
 -- | The ways the values in scope, and the types and classes, can be written:
 -- unqualified, and qualified by each module or alias that brings them.

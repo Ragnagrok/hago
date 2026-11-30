@@ -10,11 +10,12 @@ import Control.Monad.Except
 import Control.Monad.State
 import Data.Data (Data)
 import qualified Data.IntMap as IM
-import Data.List (intercalate, isInfixOf, isPrefixOf, nub, sortOn)
+import Data.List (intercalate, isInfixOf, isPrefixOf, nub, sortOn, (\\))
 import qualified Data.Map as M
+import Data.Maybe (isNothing)
 import qualified Data.Set as S
 import Hago.Core
-import Hago.Syntax (Loc, Name, showLoc, tupleArity, unqual)
+import Hago.Syntax (Loc, Name, fieldOf, showLoc, tupleArity, unqual)
 
 -- | An instance: its name, its type variables (those of the type that
 -- chooses it first), its context, and its types, one per class parameter.
@@ -58,14 +59,15 @@ data St = St
   , stIn :: [Name]                         -- ^ the definitions being checked, innermost first
   , stReports :: [TcErr]                   -- ^ the holes reported so far, last first: errors once the module is checked
   , stDebug :: [(Loc, Name)]               -- ^ the uses of Debug.Trace, last first, for a warning
+  , stFields :: M.Map Name [Name]          -- ^ the record types whose fields are visible here, by field
   }
 
 -- | The state checking starts from.
-initialSt :: Name -> ([Name], [Name]) -> St
-initialSt m spelt = St
+initialSt :: Name -> ([Name], [Name]) -> M.Map Name [Name] -> St
+initialSt m spelt fields = St
   { stNext = 0, stSub = IM.empty, stWanted = [], stSolved = IM.empty, stLoc = Nothing, stLifted = []
   , stModule = m, stSpellings = spelt, stHoles = [], stArg = Nothing, stArgOf = IM.empty, stIn = []
-  , stReports = [], stDebug = [] }
+  , stReports = [], stDebug = [], stFields = fields }
 
 -- | A hole, _ or _name where an expression goes: where, its name, its type,
 -- and the local variables in scope there.
@@ -267,7 +269,29 @@ dependents :: Env -> Pred -> [Type]
 dependents env (IsIn c ts) = [t | (i, t) <- zip [0 ..] ts, i /= keyPos env c]
 
 showPred :: Pred -> String
-showPred (IsIn c ts) = unwords (unqual c : map prettyAtom ts)
+showPred p = concat (predTexts id [p])
+
+-- | Constraints as written: a class with its types (Show a), and the fields
+-- a type has together ({ name :: String, age :: Int } r), each type
+-- through the function given.
+predTexts :: (Type -> Type) -> [Pred] -> [String]
+predTexts f = \case
+  [] -> []
+  IsIn c [r, a] : rest | Just l <- fieldOf c ->
+    let on q = case q of
+          IsIn c' [r', a'] | Just l' <- fieldOf c', r' == r -> Just (l', a')
+          _ -> Nothing
+        fields = (l, a) : [la | Just la <- map on rest]
+     in ("{ " ++ intercalate ", " [l' ++ " :: " ++ pretty (f a') | (l', a') <- fields] ++ " } " ++ prettyAtom (f r))
+          : predTexts f [q | q <- rest, isNothing (on q)]
+  IsIn c ts : rest -> unwords (unqual c : map (prettyAtom . f) ts) : predTexts f rest
+
+-- | A context as written: "", "Eq a => ", "(Eq a, Show a) => ".
+contextText :: (Type -> Type) -> [Pred] -> String
+contextText f ps = case predTexts f ps of
+  [] -> ""
+  [p] -> p ++ " => "
+  qs -> "(" ++ intercalate ", " qs ++ ") => "
 
 -- | Chooses the instance's types for a constraint whose key is its type:
 -- those of the key, and fresh ones for the variables only the context
@@ -370,7 +394,7 @@ improve env = do
     case [g | (g@(IsIn gc _), _) <- envGivens env, gc == c, keyOf env g == k] of
       g : _ -> zipWithM_ unify (dependents env p) (dependents env g)
       [] -> case candidates env p of
-        [ih] -> void (byInstance env ih p)
+        [ih] -> void (instanceFor env ih p)
         _ -> pure ()
 
 -- | Solves every waiting constraint. Constraints on a type constructor are
@@ -404,9 +428,11 @@ solveGen env gen0 = do
       case note of
         Nothing -> withArg Nothing (step' w)
         Just n -> withArg (Just n) (step' w) `catchError` \(TcErr l cs m) ->
-          throwError (TcErr l cs (if "no instance" `isPrefixOf` m then inArgument n m else m))
+          throwError (TcErr l cs (if "no instance" `isPrefixOf` m || fieldError m then inArgument n m else m))
+    fieldError m = any (`isInfixOf` takeWhile (/= '\n') m) [" has no field ", "has the type", "not every "]
     step' (h, IsIn c ts, l) = atLoc l $ do
       p <- IsIn c <$> mapM zonkT ts
+      visible <- gets stFields
       let k = keyOf env p
       case [(g, d) | (g@(IsIn gc _), d) <- envGivens env, gc == c, keyOf env g == k] of
         -- the dependency fixes the other types to the given's
@@ -415,15 +441,21 @@ solveGen env gen0 = do
           solved h d >> pure []
         [] -> case (k, candidates env p) of
           (TMeta _, _) -> pure [(h, p, l)]
+          -- a field is read only where its type's constructors are visible
+          (TCon kc _, [_]) | Just f <- fieldOf c, kc `notElem` M.findWithDefault [] f visible ->
+            throw ("the fields of " ++ unqual kc ++ " are not visible here: its module does not export its constructors")
           (_, [ih]) -> do
-            s <- byInstance env ih p
+            s <- instanceFor env ih p
             subs <- mapM (\(IsIn c' pts) -> newHole (IsIn c' (map (substT s) pts))) (ihCtx ih)
             solved h (DInst (ihId ih) [s M.! v | v <- ihVars ih] subs)
             pure []
           -- several instances may be it (T Int and T Bool for T _): wait
           -- until what is not known yet is (see finish)
           (_, _ : _ : _) -> pure [(h, p, l)]
+          (TVar v, _) | Just f <- fieldOf c ->
+            throw ("nothing says that " ++ v ++ " has a field " ++ f ++ ": add " ++ showPred p ++ " to the type signature")
           (TVar _, _) -> throw ("no instance for (" ++ showPred p ++ "): add it to the type signature")
+          (t, _) | Just f <- fieldOf c -> throw (fieldMissing env visible f t)
           (TCon f [], _) | c == "Enum", f `elem` ["Double", "Float"] ->
             throw ("no instance for Enum " ++ f ++ ": a range of floating-point numbers is not exact; map over a range of Int instead, as in map (\\i -> fromIntegral i / 10) [0 .. 10]")
           _ | c == "Data.HashTable.Key" ->
@@ -457,9 +489,12 @@ solveGen env gen0 = do
             l = case [l' | (_, _, m', l') <- ambiguous, m' == m] of
               (l' : _) -> l'
               [] -> Nothing
-        case defaultFor cs of
-          Just t -> bindMeta m t
-          Nothing -> atLoc l (throw ("ambiguous type: nothing fixes the type with " ++ intercalate ", " cs))
+        visible <- gets stFields
+        case (defaultFor cs, [f | c <- cs, Just f <- [fieldOf c]]) of
+          (Just t, _) -> bindMeta m t
+          (Nothing, f : _) -> atLoc l (throw ("the field " ++ f ++ " belongs to " ++ joinAnd (map unqual (M.findWithDefault [] f visible))
+            ++ ", and nothing here says which; say it with a type annotation"))
+          (Nothing, []) -> atLoc l (throw ("ambiguous type: nothing fixes the type with " ++ intercalate ", " cs))
       unless (null ambiguous) $
         modify (\s -> s {stWanted = [(h, p, l) | (h, p, _, l) <- ambiguous] ++ stWanted s})
       -- those between instances wait for what the rest fixes; when nothing
@@ -576,11 +611,40 @@ prettyScheme classes (Forall _ ps t) = context ++ pretty (rename t)
       v : _ -> length (takeWhile (/= v) order)
       [] -> 0
     kept = sortOn position (nub (filter (not . implied) ps))
-    preds = [unqual c ++ " " ++ unwords (map (prettyAtom . rename) ts) | IsIn c ts <- kept]
-    context = case preds of
-      [] -> ""
-      [p] -> p ++ " => "
-      _ -> "(" ++ intercalate ", " preds ++ ") => "
+    context = contextText rename kept
+
+-- | byInstance, saying which field has another type than the one wanted,
+-- when the dependency of a field's class fails.
+instanceFor :: Env -> InstHead -> Pred -> TC (M.Map Name Type)
+instanceFor env ih p = byInstance env ih p `catchError` \e -> case p of
+  IsIn c [r, a] | Just f <- fieldOf c, [_, has] <- ihHead ih -> do
+    r' <- zonkT r
+    a' <- zonkT a
+    throw ("the field " ++ f ++ " of " ++ pretty r' ++ " has the type " ++ pretty has ++ ", and here it must be " ++ pretty a')
+  _ -> throwError e
+
+-- | Why a type has no instance of a field's class: it has no such field, or
+-- not every constructor has it; and which visible types have it.
+fieldMissing :: Env -> M.Map Name [Name] -> Name -> Type -> String
+fieldMissing env visible f t = case t of
+  TCon k _ | Just r <- M.lookup k (envRecords env), Just (_, _, at) <- M.lookup f (recFields r) ->
+    "not every " ++ unqual k ++ " has the field " ++ f ++ ": " ++ intercalate ", " (map unqual (recCons r \\ map fst at))
+      ++ " does not, so match on the constructor instead"
+  _ -> pretty t ++ " has no field " ++ f ++ case [unqual k | k <- M.findWithDefault [] f visible, total k] of
+    [] -> ""
+    [k] -> "\n\n" ++ k ++ " has it."
+    ks -> "\n\nThe types that have it: " ++ joinAnd ks ++ "."
+  where
+    total k = case M.lookup k (envRecords env) of
+      Just r | Just (_, _, at) <- M.lookup f (recFields r) -> null (recCons r \\ map fst at)
+      _ -> False
+
+-- | a, b and c.
+joinAnd :: [String] -> String
+joinAnd = \case
+  [] -> ""
+  [x] -> x
+  xs -> intercalate ", " (init xs) ++ " and " ++ last xs
 
 -- | Why a common class is missing for a type, and what was likely meant.
 instanceHint :: Pred -> String

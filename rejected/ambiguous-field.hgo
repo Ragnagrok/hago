@@ -1,9 +1,8 @@
--- expects: rejected/ambiguous-field.hgo:6:19: in label: the field name belongs to City and Person; say which with a type annotation
+-- expects: rejected/ambiguous-field.hgo:8:19: in main: the field name belongs to City and Person, and nothing here says which; say it with a type annotation
+-- A function that reads a field works for every type that has it; but
+-- here nothing says which type the list holds.
 data Person = Person { name :: String }
 data City = City { name :: String }
 
--- Nothing says what x is.
-label x = "<" ++ x.name ++ ">"
-
 main :: IO ()
-main = putStrLn (label (City "Rosario"))
+main = print (map (.name) [])

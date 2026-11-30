@@ -19,7 +19,7 @@ import Hago.Driver (Virtual, checkProgram, checkProgramExports, generateProgram,
 import Hago.Parser (parseModule)
 import Hago.Rename (Renamed (..), Table (..))
 import Hago.Syntax
-import Hago.TcMonad (prettyAtom, pretty, prettyScheme)
+import Hago.TcMonad (contextText, prettyAtom, pretty, prettyScheme)
 import Hago.Typecheck (Checked (..))
 import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import System.FilePath (takeBaseName, takeDirectory, (</>))
@@ -844,17 +844,16 @@ classLines c ci =
 
 -- | A context as written: "Eq a => ", "(Eq a, Show a) => ".
 contextOf :: [Pred] -> String
-contextOf ps = case [unqual c ++ " " ++ unwords (map prettyAtom ts) | IsIn c ts <- ps] of
-  [] -> ""
-  [p] -> p ++ " => "
-  many -> "(" ++ intercalate ", " many ++ ") => "
+contextOf = contextText id
 
 -- | The instances of a class, or for a type.
 instancesOf :: Checked -> Name -> [String]
 instancesOf everything t =
   map snd $ nub $ sortOn id
     [ ((unqual (instClass i), map pretty (instHead i)), "instance " ++ contextOf (instCtx i) ++ unqual (instClass i) ++ " " ++ unwords (map prettyAtom (instHead i)))
-    | i <- ckInstInfos everything, instClass i == t || any ((== Just t) . headCon) (instHead i) ]
+    | i <- ckInstInfos everything, instClass i == t || any ((== Just t) . headCon) (instHead i)
+    -- every record is an instance of its fields' classes (see fieldClass)
+    , fieldOf (instClass i) == Nothing ]
   where
     headCon = \case
       TCon k _ -> Just k

@@ -443,9 +443,51 @@ Field puns work in patterns and when building (`Person { name, age }`), and `C {
 `C`. As in GHC's `OverloadedRecordDot`, a dot with no space on either side is a field access, so
 `f.g` is no longer a composition; write `f . g`.
 
-If the type of `p` is not known yet and two types have the field, the compiler asks for an
-annotation instead of guessing. To make that rare, arguments that are lambdas are checked after
-the others: in `map (.name) people`, the type of `people` is known before `(.name)` is checked.
+### Functions over every record with a field
+
+A function that reads or updates a field of a value whose type it does not know works for every
+record type that has the field. Its type says which fields it needs, in braces before the type
+that has them:
+
+```haskell
+greet p = "hi " ++ p.name           -- greet :: { name :: String } r => r -> String
+
+describe :: { name :: String, age :: Int } r => r -> String
+describe p = p.name ++ " (" ++ show p.age ++ ")"
+
+birthday p = p { age = p.age + 1 }   -- birthday :: { age :: Int } r => r -> r
+
+greet ana; greet acme                -- a Person and a Company
+```
+
+This is not a class to write, nor a string at the type level as in GHC's `HasField`, and records
+stay what they are, nominal types; only the functions are general. The type of each call chooses
+the field when the program is compiled, as specialisation chooses every instance, so `greet ana`
+calls the `greet` for `Person`, which reads the field of a Go struct: there is no dictionary and
+no lookup when the program runs. A type has the field when every constructor of it has it, and
+only where its fields are visible: a type exported without `(..)` does not have them for a
+function from elsewhere either. The errors say which type lacks which field, which function
+needs it, and which types have it:
+
+```
+main.hgo:12:13: in main: Company has no field age
+   |
+12 |   putStrLn (describe (Company "Acme" []))
+   |             ^^^^^^^^
+
+describe needs it:
+
+    describe :: { name :: String, age :: Int } a => a -> String
+
+Person has it.
+```
+
+When only one type in scope has the field, a value whose type is not known yet is of that type,
+as it is without this. When several do and nothing ever says which (`map (.name) []`), the
+compiler asks for an annotation. Arguments that are lambdas are checked after the others: in
+`map (.name) people`, the type of `people` is known before `(.name)` is checked, and the field
+is that type's. An update through a function over every record keeps the record's type; one that
+changes a type parameter (below) needs the type to be known.
 
 As in Haskell 98, an update can change a type parameter that only the updated fields mention:
 setting the `item` of a `Box Int` to a string gives a `Box String`.

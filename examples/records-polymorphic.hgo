@@ -1,0 +1,39 @@
+-- A function that reads or updates a field works for every record type that
+-- has it. Without a signature it is inferred; with one, the context says
+-- which fields the type has: { name :: String, age :: Int } r. The type of
+-- each call chooses the field, when the program is compiled, so it costs
+-- what reading the field of a known type costs.
+data Person = Person { name :: String, age :: Int }
+data Company = Company { name :: String, staff :: [Person] }
+data Pet = Pet { name :: String, age :: Int, owner :: ~String }
+
+-- greet :: { name :: String } r => r -> String
+greet p = "hi " ++ p.name
+
+describe :: { name :: String, age :: Int } r => r -> String
+describe p = p.name ++ " (" ++ show p.age ++ ")"
+
+-- an update works the same way: birthday :: { age :: Int } r => r -> r
+birthday p = p { age = p.age + 1 }
+
+names :: { name :: String } r => [r] -> [String]
+names = map (.name)
+
+rename :: { name :: String } r => String -> r -> r
+rename n x = x { name = n }
+
+-- when only one type has the field, it is that type, as before
+headcount c = length c.staff
+
+main :: IO ()
+main = do
+  let ana = Person "Ana" 30
+      acme = Company "Acme" [ana, Person "Bo" 41]
+      rex = Pet "Rex" 3 "Ana"
+  putStrLn (greet ana)
+  putStrLn (greet acme)
+  putStrLn (describe ana)
+  putStrLn (describe (birthday rex))
+  print (names [ana, Person "Bo" 41], names [acme])
+  putStrLn (rename "ACME" acme).name
+  print ((birthday ana).age, headcount acme)

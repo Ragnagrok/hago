@@ -1,0 +1,10 @@
+-- expects: nothing says that r has a field name: add { name :: String } r to the type signature
+-- A signature that gives a type variable must say which fields it has.
+data Person = Person { name :: String, age :: Int }
+data Company = Company { name :: String, staff :: [Person] }
+
+label :: r -> String
+label p = "<" ++ p.name ++ ">"
+
+main :: IO ()
+main = putStrLn (label (Person "Ana" 30))

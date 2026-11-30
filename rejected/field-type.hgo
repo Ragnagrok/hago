@@ -1,0 +1,10 @@
+-- expects: the field name of Person has the type String, and here it must be Int
+-- The type of a field in a context must be the type the record gives it.
+data Person = Person { name :: String, age :: Int }
+data Company = Company { name :: String, staff :: [Person] }
+
+nameLength :: { name :: Int } r => r -> Int
+nameLength p = p.name
+
+main :: IO ()
+main = print (nameLength (Person "Ana" 30))

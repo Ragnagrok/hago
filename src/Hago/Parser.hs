@@ -206,8 +206,21 @@ typeDecl = do
 context :: Parser Context
 context = option [] (try (preds <* key "=>"))
   where
-    preds = (pure <$> predicate) <|> parens (predicate `sepBy` special ",")
+    preds = group <|> (concat <$> parens (group `sepBy` special ","))
+    group = fields <|> (pure <$> predicate)
     predicate = (,) <$> conId <*> many1 aType
+    -- { name :: String, age :: Int } r: r has those fields
+    fields = do
+      special "{"
+      groups <- fieldGroup `sepBy1` special ","
+      special "}"
+      r <- aType
+      pure [(fieldClass n, [r, t]) | (ns, t) <- groups, n <- ns]
+    fieldGroup = do
+      ns <- varId `sepBy1` special ","
+      key "::"
+      t <- pType
+      pure (ns, t)
 
 classDecl :: Parser Decl
 classDecl = do
