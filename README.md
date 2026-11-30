@@ -578,10 +578,11 @@ func map_[T_a any, T_b any](_arg0 func(T_a) T_b, _arg1 List[T_a]) List[T_b] {
 - **Every line of the Go says which definition of the source it comes from,** with Go's line
   directives (`/*line shop.hgo:12:1*/`), so a trace, a profile (`pprof`) and the place a
   failure is reported in are in the `.hgo` files, the Prelude's and the library's under
-  `<hago>/`. Each statement of a `do` block in IO has the line it is written on, through a
-  mark in front of it that makes no code; pure code has the line of its definition, as the
-  core the optimisations work on keeps no positions inside expressions, and an `error` has
-  its own line and column. A failure names the innermost place in the program's own files
+  `<hago>/`. Each statement of a `do` block in IO, and in pure code each clause, guard and
+  `case` alternative, has the line it is written on (where its body starts), through a mark
+  in front of it that makes no code; what is between them has the line of the one before,
+  as the core the optimisations work on keeps no other positions inside expressions, and an
+  `error` has its own line and column. A failure names the innermost place in the program's own files
   that it went through. The directives make the Go a third bigger and `go build` 6% slower,
   and cost nothing when the program runs.
 - **Polymorphism** becomes Go generics.
@@ -749,8 +750,8 @@ and cleanups always run.
 - **A failure is a bug:** `error`, a division by zero, an index out of range in a mutable
   vector, a value defined in terms of itself, a send on a closed channel. It ends the program
   with `error:` and the reason, and status 1, and says where: the line and column of an
-  `error`, the line of the statement of a `do` block, and otherwise the line of the definition
-  it happened in:
+  `error`, and otherwise the line of the statement of a `do` block, or of the clause, guard
+  or `case` alternative, it happened in:
 
   ```
   error: no price for pie

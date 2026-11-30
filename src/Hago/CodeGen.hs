@@ -19,7 +19,7 @@ import qualified Data.Set as S
 import Data.Maybe (fromMaybe, isNothing, listToMaybe, mapMaybe)
 import Hago.Core
 import Hago.Inline (renameBinders)
-import Hago.Syntax (Lit (..), Name, splitQual, tupleArity, unqual)
+import Hago.Syntax (Lit (..), Loc, Name, splitQual, tupleArity, unqual)
 import Hago.Specialize (instMethodName, typeTag)
 import Hago.Typecheck (primSchemes)
 import Data.Type.Equality ((:~:) (..))
@@ -57,6 +57,9 @@ data Ctx = Ctx
     -- variables its arguments are given in for the next round
   , cxLazy :: S.Set Name
     -- ^ the values computed on demand, read through their cell (see 'lazyValues')
+  , cxLine :: Maybe (Int, FilePath)
+    -- ^ the line the Go being made is at: its definition's, or the mark's
+    -- it is under (see 'atMark')
   }
 
 -- | gsLoop: a self tail call went round the loop; gsJumped: the tail calls
@@ -99,6 +102,34 @@ data Lines = Lines
 -- 'lineMark'), which 'generate' makes the line directive of the lines after.
 markLine :: (Int, FilePath) -> String
 markLine (l, f) = "\0line " ++ show l ++ " " ++ f
+
+-- | The line and file of a definition's place.
+lineOf :: Maybe Loc -> Maybe (Int, FilePath)
+lineOf = fmap (\(f, l, _) -> (l, f))
+
+-- | The mark of the line a body is at (see 'Hago.Core.markedAt'), in the
+-- file of the definition it is in, and the body.
+splitMark :: Ctx -> CExpr -> (Maybe (Int, FilePath), CExpr)
+splitMark ctx = \case
+  CLet bs e _ | Just (l, _) <- lineOfMark bs ->
+    let (inner, e') = splitMark ctx e
+     in (maybe ((\(_, f) -> (l, f)) <$> cxLine ctx) Just inner, e')
+  e -> (Nothing, e)
+
+-- | The Go that k makes at the line of the mark, and the line it was at
+-- again after it.
+atMark :: Ctx -> Maybe (Int, FilePath) -> (Ctx -> Gen [String]) -> Gen [String]
+atMark ctx mark k = around ctx mark <$> k (enter ctx mark)
+
+-- | At the line of the mark.
+enter :: Ctx -> Maybe (Int, FilePath) -> Ctx
+enter ctx mark = maybe ctx (\m -> ctx {cxLine = Just m}) mark
+
+-- | Go made at the line of the mark, and the line it was at again after it.
+around :: Ctx -> Maybe (Int, FilePath) -> [String] -> [String]
+around ctx mark ls = case mark of
+  Just m | Just m /= cxLine ctx -> [markLine m] ++ ls ++ maybe [] (pure . markLine) (cxLine ctx)
+  _ -> ls
 
 -- | A place written file:line:column, as the file and line:column.
 breakPlace :: String -> (FilePath, String)
@@ -203,6 +234,7 @@ generate runtime lns prog =
       , cxLoop = (0, M.empty)
       , cxLines = lns
       , cxLazy = lazyValues
+      , cxLine = Nothing
       }
     -- a struct for each size of tuple the program uses
     tupleDecls =
@@ -223,21 +255,21 @@ generate runtime lns prog =
         [] -> pure Nothing
         b0 : _ -> do
           let name = "hgloop_" ++ mangle (tbName b0)
-              ctx = ctx0 {cxGroup = groupOf (tbName b0), cxTParams = tbParams b0}
+              ctx = ctx0 {cxGroup = groupOf (tbName b0), cxTParams = tbParams b0, cxLine = lineOf (tbLoc b0)}
           r <- genRunLoop False ctx name [(tbName b, ps, inner) | b <- bs, CLam ps _ inner <- [tbBody b]] (runResult b0)
           pure (fmap (\(fn, entries) -> (located (tbLoc b0) ("func " ++ name ++ tparamList (tbParams b0) ++ fn), entries)) r)
       ploops <- forM pureLoops $ \bs -> case bs of
         [] -> pure Nothing
         b0 : _ -> do
           let name = "hgloop_" ++ mangle (tbName b0)
-              ctx = ctx0 {cxGroup = groupOf (tbName b0), cxTParams = tbParams b0}
+              ctx = ctx0 {cxGroup = groupOf (tbName b0), cxTParams = tbParams b0, cxLine = lineOf (tbLoc b0)}
           r <- genRunLoop True ctx name [(tbName b, ps, inner) | b <- bs, CLam ps _ inner <- [tbBody b]] (pureResult b0)
           pure (fmap (\(fn, es) -> (located (tbLoc b0) ("func " ++ name ++ tparamList (tbParams b0) ++ fn), es)) r)
       let entries = M.fromList (concat [es | Just (_, es) <- loops])
           pentries = M.fromList (concat [es | Just (_, es) <- ploops])
       (ts, is) <- unzip <$> mapM (\b -> genTop ctx0 {cxGroup = groupOf (tbName b)} (S.member (tbName b) deferred) (M.lookup (tbName b) pentries) (M.lookup (tbName b) entries) b) topBinds
       ms <- case mainBind of
-        Just b | isMainRun b -> Just <$> genRun ctx0 {cxGroup = groupOf "main"} RDiscard (tbBody b)
+        Just b | isMainRun b -> Just <$> genRun ctx0 {cxGroup = groupOf "main", cxLine = lineOf (tbLoc b)} RDiscard (tbBody b)
         _ -> pure Nothing
       pure ([fn | Just (fn, _) <- loops ++ ploops], ts, is, ms)
     -- main, when nothing refers to it, is not an action made and then run:
@@ -492,7 +524,7 @@ genHkData prog (c, canon) =
     s = M.fromList (zip hkParams canon)
     name = instName c canon
     marker = "is" ++ name
-    ctx = Ctx M.empty Nothing [] params prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty
+    ctx = Ctx M.empty Nothing [] params prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty Nothing
     recv k = name ++ "_" ++ suffix k ++ (if null params then "" else "[" ++ commas (map tyVar params) ++ "]")
     suffix = conSuffix
     con k =
@@ -602,7 +634,7 @@ genData prog unboxed (n, DataInfo ps _ ks _ _)
   where
     marker = "is" ++ typeName n
     recv k = conStruct prog k ++ (if null ps then "" else "[" ++ commas (map tyVar ps) ++ "]")
-    ctx = Ctx M.empty Nothing [] ps prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty
+    ctx = Ctx M.empty Nothing [] ps prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty Nothing
     con k =
       let ci = progCons prog M.! k
           fields = [ "F" ++ show i ++ " " ++ goTy ctx (if lz then tLazy t else t) | (i, (lz, t)) <- zip [0 :: Int ..] (ciFields ci)]
@@ -614,10 +646,10 @@ genData prog unboxed (n, DataInfo ps _ ks _ _)
 -- | A top-level binding: its declaration, and its initialisation if it is a
 -- CAF. Its run form may be given, as the entry to a loop (see 'genRunLoop').
 genTop :: Ctx -> Bool -> Maybe String -> Maybe String -> TopBind -> Gen (String, [String])
-genTop ctx0 deferred pentry entry (TopBind n tps dicts t ar body shared _) = do
+genTop ctx0 deferred pentry entry (TopBind n tps dicts t ar body shared loc) = do
   -- specialisation leaves no dictionary
   unless (null dicts) (error ("codegen: dictionaries left in " ++ n))
-  let ctx = ctx0 {cxTParams = tps}
+  let ctx = ctx0 {cxTParams = tps, cxLine = lineOf loc}
   case (ar, body) of
     (0, _) | shared, deferred -> do
       e <- genExpr ctx body
@@ -799,6 +831,7 @@ freshName base = do
 genStmts :: Ctx -> CExpr -> Gen [String]
 genStmts ctx e = case e of
   CMatch scruts rows _ -> genMatch genStmts ctx scruts rows
+  CLet bs _ _ | Just _ <- lineOfMark bs -> let (m, body) = splitMark ctx e in atMark ctx m (`genStmts` body)
   CLet bs body _ -> do
     (ctx', ls) <- genBinds ctx bs
     (ls ++) <$> genStmts ctx' body
@@ -881,21 +914,25 @@ genRow tl ctx0 binds0 guards = go ctx0 binds0 guards
       (c', ls, _) <- place c pending e
       (ls ++) <$> tl c' e
     go _ _ [] = pure []
-    go c pending ((g, e) : rest) = case g of
-      Nothing -> bodyAt c pending e
-      Just (CVar "otherwise" _ _) | isTopOtherwise c -> bodyAt c pending e
-      Just (CCon "True" _ _) -> bodyAt c pending e
-      Just cond | Just fused <- patternGuard cond e -> do
-        (c', ls, pending') <- place c pending (CApp cond [e])
-        here <- fused c'
-        rest' <- go c' pending' rest
-        pure (ls ++ here ++ rest')
-      Just cond -> do
-        (c', ls, pending') <- place c pending cond
-        cond' <- genExpr c' cond
-        b <- bodyAt c' pending' e
-        rest' <- go c' pending' rest
-        pure (ls ++ ["if " ++ cond' ++ " {"] ++ b ++ ["}"] ++ rest')
+    -- each guard at its line, with what it computes for those after it
+    go c0 pending ((g, e0) : rest) = do
+      let (mark, e) = splitMark c0 e0
+          c = enter c0 mark
+          -- the guards after, at the line this one was at
+          next (c', pending') = go c' {cxLine = cxLine c0} pending' rest
+      case g of
+        Nothing -> around c0 mark <$> bodyAt c pending e
+        Just (CVar "otherwise" _ _) | isTopOtherwise c -> around c0 mark <$> bodyAt c pending e
+        Just (CCon "True" _ _) -> around c0 mark <$> bodyAt c pending e
+        Just cond | Just fused <- patternGuard cond e -> do
+          (c', ls, pending') <- place c pending (CApp cond [e])
+          here <- fused c'
+          (around c0 mark (ls ++ here) ++) <$> next (c', pending')
+        Just cond -> do
+          (c', ls, pending') <- place c pending cond
+          cond' <- genExpr c' cond
+          b <- bodyAt c' pending' e
+          (around c0 mark (ls ++ ["if " ++ cond' ++ " {"] ++ b ++ ["}"]) ++) <$> next (c', pending')
     -- A pattern guard, as the parser makes it (see Hago.Parser.guardOf): the
     -- condition (case s of p -> holds; _ -> False) and the body (case s of p
     -- -> body), the same s and p in both. s is computed once and matched once,
@@ -1261,6 +1298,7 @@ genExpr ctx e = case e of
     TCon "Float" [] -> "float32(" ++ show x ++ ")"
     _ -> error "codegen: a decimal literal at a type other than Double or Float"
   CMatch _ _ t -> iife t
+  CLet bs body _ | Just _ <- lineOfMark bs -> genExpr ctx body
   CLet _ _ t -> iife t
   CIf _ _ _ t -> iife t
   where
@@ -1712,7 +1750,7 @@ genDo ctx0 r stmts = do
       CSExpr _ e -> (++) <$> genRun ctx RDiscard e <*> go ctx rest
       CSBind "_" _ e -> (++) <$> genRun ctx RDiscard e <*> go ctx rest
       CSBind x t e -> (\a b -> a ++ unshare ctx x e rest ++ b) <$> genRun ctx (RBind x t) e <*> go (bindLocals ctx [(x, 0)]) rest
-      CSLet bs | Just m <- lineOfMark bs -> (markLine m :) <$> go ctx rest
+      CSLet bs | Just m <- lineOfMark bs -> (markLine m :) <$> go ctx {cxLine = Just m} rest
       CSLet bs -> do
         (ctx', ls) <- genBinds ctx bs
         (ls ++) <$> go ctx' rest
@@ -1891,6 +1929,7 @@ genRun ctx k e = case e of
       ls <- genMatch (\c -> genRun c (RReturn False)) (noSelf ctx) ss rows
       pure (["func() " ++ goTy ctx (fromMaybe tUnit (ioResult ctx t)) ++ " {"] ++ ls ++ ["}()"])
     RReturn _ -> genMatch (\c -> genRun c k) ctx ss rows
+  CLet bs _ _ | Just _ <- lineOfMark bs -> let (m, body) = splitMark ctx e in atMark ctx m (\c -> genRun c k body)
   CLet bs body _ -> case k of
     RBind x t -> onTheSpot x t
     RDiscard -> do
@@ -1966,7 +2005,7 @@ runStmts ctx k = \case
   CSExpr _ e : rest -> (++) <$> genRun ctx RDiscard e <*> runStmts ctx k rest
   CSBind "_" _ e : rest -> (++) <$> genRun ctx RDiscard e <*> runStmts ctx k rest
   CSBind x t e : rest -> (\a b -> a ++ unshare ctx x e rest ++ b) <$> genRun ctx (RBind x t) e <*> runStmts (bindLocals ctx [(x, 0)]) k rest
-  CSLet bs : rest | Just m <- lineOfMark bs -> (markLine m :) <$> runStmts ctx k rest
+  CSLet bs : rest | Just m <- lineOfMark bs -> (markLine m :) <$> runStmts ctx {cxLine = Just m} k rest
   CSLet bs : rest -> do
     (ctx', ls) <- genBinds ctx bs
     (ls ++) <$> runStmts ctx' k rest
@@ -2898,6 +2937,7 @@ fuseFoldr ctx0 t k0 z xs0 = do
         as <- exit r c a
         bs <- exit r c b
         pure (["if " ++ cond' ++ " {"] ++ as ++ ["} else {"] ++ bs ++ ["}"])
+      CLet bs b _ | Just _ <- lineOfMark bs -> exit r c b
       CLet bs b _ -> do
         (c', ls) <- genBinds c bs
         b' <- exit r c' b
@@ -3173,6 +3213,7 @@ fuseFoldrIO ctx0 k0 xs0 = do
         as <- run r c a
         bs <- run r c b
         pure (["if " ++ cond' ++ " {"] ++ as ++ ["} else {"] ++ bs ++ ["}"])
+      CLet bs b _ | Just _ <- lineOfMark bs -> run r c b
       CLet bs b _ -> do
         (c', ls) <- genBinds c bs
         b' <- run r c' b
@@ -3186,7 +3227,7 @@ fuseFoldrIO ctx0 k0 xs0 = do
           CSExpr _ a : rest -> (++) <$> genRun c' RDiscard a <*> stmts c' rest
           CSBind "_" _ a : rest -> (++) <$> genRun c' RDiscard a <*> stmts c' rest
           CSBind v vt a : rest -> (++) <$> genRun c' (RBind v vt) a <*> stmts (bindLocals c' [(v, 0)]) rest
-          CSLet bs : rest | Just m <- lineOfMark bs -> (markLine m :) <$> stmts c' rest
+          CSLet bs : rest | Just m <- lineOfMark bs -> (markLine m :) <$> stmts c' {cxLine = Just m} rest
           CSLet bs : rest -> do
             (c'', ls) <- genBinds c' bs
             (ls ++) <$> stmts c'' rest
@@ -3252,6 +3293,7 @@ fuseFoldrState ctx0 t k0 xs0 s0 = do
         as <- step r st c a
         bs <- step r st c b
         pure (["if " ++ cond' ++ " {"] ++ as ++ ["} else {"] ++ bs ++ ["}"])
+      CLet bs b _ | Just _ <- lineOfMark bs -> step r st c b
       CLet bs b _ -> do
         (c', ls) <- genBinds c bs
         b' <- step r st c' b

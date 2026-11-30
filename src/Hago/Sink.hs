@@ -26,6 +26,8 @@ sinkLocals :: Program -> Program
 sinkLocals = everywhere step
   where
     step = \case
+      -- the mark of a line stays where it is (see 'markedAt')
+      e@(CLet bs _ _) | Just _ <- lineOfMark bs -> e
       CLet bs body t -> letIn bs body t
       CMatch ss rows t -> CMatch ss (map (sinkRow t) rows) t
       e -> e
@@ -34,6 +36,8 @@ sinkLocals = everywhere step
 letIn :: [CBind] -> CExpr -> Type -> CExpr
 letIn [] body _ = body
 letIn bs body t = case body of
+  -- what a marked body needs is computed at its line
+  CLet ms inner t' | Just _ <- lineOfMark ms -> CLet ms (letIn bs inner t) t'
   CIf c a b t' ->
     let keep = needed bs (refsIn c)
         rest = without keep bs

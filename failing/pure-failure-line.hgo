@@ -1,0 +1,22 @@
+-- expects: error: runtime error: integer divide by zero
+-- at: 19
+-- A failure in pure code is at the line of the clause, guard or case
+-- alternative it is in (where its body starts), not at the first line of
+-- its definition.
+data Shape = Circle Int | Square Int | Shapes [Shape]
+
+side :: Shape -> Int
+side (Circle r) = 2 * r
+side (Square s) = s
+side (Shapes ss) = sum (map side ss)
+
+average :: [Shape] -> Int
+average shapes
+  | null shapes = 0
+  | otherwise =
+      case filter (> 100) (map side shapes) of
+        [one] -> one
+        sides -> sum sides `div` length sides
+
+main :: IO ()
+main = print (average [Square 300, Square 200] + average [Circle 1, Square 2])

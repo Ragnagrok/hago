@@ -1,6 +1,7 @@
 -- expects: error: runtime error: integer divide by zero
--- at: 8
--- A local function generalised and moved to the top fails in its own definition, not in main.
+-- at: 11
+-- A local function generalised and moved to the top fails in its own definition, not in main,
+-- at the line of the guard.
 
 total :: Int -> Int
 total n = go n 0

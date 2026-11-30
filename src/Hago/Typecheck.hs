@@ -778,10 +778,14 @@ check env e expected = do
       pure (CDo m d r cs)
     (EIf c a b, _) -> CIf <$> check env c tBool <*> check env a ex <*> check env b ex <*> pure ex
     (ECase s alts, _) -> do
+      -- the alternatives of a case the program writes; those the parser
+      -- makes, of a pattern guard or a list comprehension, have no place
+      -- (see 'checkRhs')
+      let several = length alts > 1 && and [isJust (firstLoc p) | Alt p _ <- alts]
       (cs, ts) <- infer env s
       rows <- forM alts $ \(Alt p r) -> do
         (cp, bs) <- checkPat env p ts
-        (binds, guards) <- checkRhs (extend env bs) r ex
+        (binds, guards) <- checkRhs several (extend env bs) r ex
         pure (CRow [cp] binds guards)
       -- a pattern binding and a pattern bound with <- are cases too
       let what = case s of
@@ -946,11 +950,21 @@ checkPat env p t = do
       let ps = if null fps then map (const PWild) (ciFields ci) else [maybe PWild id (lookup l fps) | l <- labels]
       checkPat env (PCon k ps) t'
 
-checkRhs :: Env -> Rhs -> Type -> TC ([CBind], [(Maybe CExpr, CExpr)])
-checkRhs env (Rhs alts wheres) t = do
+-- | A right-hand side; several when it is one of several alternatives or
+-- clauses of the program.
+checkRhs :: Bool -> Env -> Rhs -> Type -> TC ([CBind], [(Maybe CExpr, CExpr)])
+checkRhs several env (Rhs alts wheres) t = do
   (env', binds) <- localBinds env wheres
-  guards <- forM alts $ \(g, e) ->
-    (,) <$> traverse (\x -> check env' x tBool) g <*> check env' e t
+  guards <- forM alts $ \(g, e) -> do
+    g' <- traverse (\x -> check env' x tBool) g
+    e' <- check env' e t
+    -- each guard, or the body when there is none, at its own line, for
+    -- where a failure is (see 'markedAt'); the one body of the one
+    -- alternative or clause is at the line of what it is in
+    wanted <- gets stMarks
+    let at = maybe (firstLoc e) firstLoc g
+        marks = wanted && (several || length alts > 1 || isJust g)
+    pure (g', if marks then maybe e' (`markedAt` e') at else e')
   pure (binds, guards)
 
 -- | The statements of a do block in the monad m.
@@ -1097,7 +1111,7 @@ tcClauses env cs t = do
   if ar == 0
     then case cs of
       [Clause [] r] -> do
-        (bs, alts) <- checkRhs env r t
+        (bs, alts) <- checkRhs False env r t
         atLoc (firstLoc cs) (covered env "the guards do not cover every case" [CRow [] bs alts] 0)
         pure (0, simple bs alts)
       _ -> throw "defined more than once"
@@ -1106,7 +1120,7 @@ tcClauses env cs t = do
       let names = ["_arg" ++ show i | i <- [0 .. ar - 1]]
       rows <- forM cs $ \(Clause pats rhs) -> do
         res <- zipWithM (checkPat env) pats ps
-        (bs, alts) <- checkRhs (extend env (concatMap snd res)) rhs r
+        (bs, alts) <- checkRhs (length cs > 1) (extend env (concatMap snd res)) rhs r
         pure (CRow (map fst res) bs alts)
       let scruts = zipWith (\n p -> CVar n (Inst [] []) p) names ps
       atLoc (firstLoc cs) (covered env "the clauses do not cover every case" rows ar)
@@ -1182,9 +1196,12 @@ instance Monoid Checked where
 -- The classes of the fields the module declares or uses are made here, if
 -- no module before made them, and so are the instances for its records
 -- (see fieldClass).
-typecheckModule :: FilePath -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> Checked -> [Decl] -> Either String Checked
-typecheckModule file m spelt visible before ds =
-  case runStateT (tcModule (file == "<interactive>") m before' (ds ++ fieldInstances ds)) (initialSt m spelt visible) of
+-- | A module of the file; with marks, its bodies have the marks of their
+-- lines (see 'markedAt'), which only the program's own files need: a
+-- failure is not reported at a line of the library.
+typecheckModule :: Bool -> FilePath -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> Checked -> [Decl] -> Either String Checked
+typecheckModule marks file m spelt visible before ds =
+  case runStateT (tcModule (file == "<interactive>") m before' (ds ++ fieldInstances ds)) (initialSt marks m spelt visible) of
     Left e -> Left (formatErr file e)
     Right (ck, st) -> case L.sortOn (\(TcErr l _ _) -> fmap (\(_, line, col) -> (line, col)) l) (stReports st) of
       [] -> Right ck {ckDebug = reverse (stDebug st), ckClasses = M.union (ckClasses ck) made, ckVars = M.union (ckVars ck) methods}

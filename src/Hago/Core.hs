@@ -185,12 +185,46 @@ lineMark :: Loc -> CStmt
 lineMark (f, l, _) = CSLet [CBind ("line-" ++ show l ++ "-" ++ f) (TCon "()" []) 0 (CCon "()" [] (TCon "()" []))]
 
 -- | The line and file of a mark, also after renaming has put #n or %n
--- after its name.
+-- after its name; the file is "" in the mark of a body, l-12 (see
+-- 'markedAt').
 lineOfMark :: [CBind] -> Maybe (Int, FilePath)
 lineOfMark = \case
-  [CBind n _ _ _] | Just rest <- stripPrefix "line-" n, (ds@(_ : _), '-' : f) <- span isDigit rest ->
-    Just (read ds, takeWhile (`notElem` "#%") f)
+  [CBind n _ _ _]
+    | Just rest <- stripPrefix "line-" n, (ds@(_ : _), '-' : f) <- span isDigit rest -> Just (read ds, takeWhile (`notElem` "#%") f)
+    | Just rest <- stripPrefix "l-" n, (ds@(_ : _), _) <- span isDigit rest -> Just (read ds, "")
   _ -> Nothing
+
+-- | A body of a case alternative or of a guard with the mark of its line
+-- (see 'lineMark'): a let of the mark, which code generation makes the line
+-- directive of the body's Go, and everything else looks through. It has
+-- no file, and is in its definition's (inlining leaves it out of what it
+-- copies, see 'withoutMarks'), and the let's type is (), which nothing
+-- reads, not the body's: every traversal goes through each character of a
+-- name and each part of a type, and a program has many marks.
+markedAt :: Loc -> CExpr -> CExpr
+markedAt (_, l, _) e = CLet [CBind ("l-" ++ show l) tUnit 0 (CLit (LInt 0))] e tUnit
+
+-- | Without the marks of lines anywhere inside: what inlining copies into
+-- another definition, where they would be the callee's lines, and the steps
+-- of folds, which code generation knows by their shape.
+withoutMarks :: CExpr -> CExpr
+withoutMarks = \case
+  CLet bs e _ | Just _ <- lineOfMark bs -> withoutMarks e
+  CApp f as -> CApp (withoutMarks f) (map withoutMarks as)
+  CLam ps r b -> CLam ps r (withoutMarks b)
+  CLet bs b t -> CLet (map bind bs) (withoutMarks b) t
+  CMatch ss rows t -> CMatch (map withoutMarks ss) [CRow ps (map bind bs) [(fmap withoutMarks g, withoutMarks e) | (g, e) <- gs] | CRow ps bs gs <- rows] t
+  CIf a b c t -> CIf (withoutMarks a) (withoutMarks b) (withoutMarks c) t
+  CDelay t e -> CDelay t (withoutMarks e)
+  CForce e -> CForce (withoutMarks e)
+  CDo m d r ss -> CDo m d r (map stmt ss)
+  e -> e
+  where
+    bind (CBind n t ar e) = CBind n t ar (withoutMarks e)
+    stmt = \case
+      CSBind x t e -> CSBind x t (withoutMarks e)
+      CSExpr t e -> CSExpr t (withoutMarks e)
+      CSLet bs -> CSLet (map bind bs)
 
 coreRefs :: CExpr -> [Name]
 coreRefs = \case

@@ -1071,8 +1071,22 @@ decided or ordered yet:
       that two optimisations ask to have no bindings. `-- at:` in `failing/` checks the
       line. Fixed on the way: a module's cache key had no path, so two files with the same
       source shared what was kept, and its places.
-- [ ] **The line of a failure in pure code,** inside its definition: positions on the
-      alternatives and guards that the optimisations do not mind, or in the core.
+- [x] **The line of a failure in pure code.** The body of each clause, guard and `case`
+      alternative of the program's own files (with more than one, or a guard) is a `let` of
+      a mark (`markedAt`: `l-12`, the file is the definition's), which code generation makes
+      the line directive of its Go, the guard's condition included, and the line it was at
+      again after it (`cxLine`, `atMark`). The passes look through it: `Sink` leaves it where
+      it is and puts what it sinks under it, inlining leaves the marks out of what it
+      copies and out of the steps of folds, whose shape code generation knows them by, and
+      does not count them in a size; a mark in an expression makes no Go of its own. The
+      cases the parser makes, of pattern guards and list comprehensions, have no marks (an
+      alternative of the program has a place on its pattern), nor do the Prelude and the
+      library, whose lines a failure never names. The Go of every example and failing
+      program is the same but for the directives and the numbers of names. Compiling
+      `json`, a program of many cases, takes 3% longer (0.295 s to 0.304 s with the cache):
+      a mark is small (each character of a name is a node to the generic traversals), and
+      the let's type is `()`, which nothing reads. `failing/pure-failure-line.hgo` (a case
+      alternative, line 19 where it was 14), `failing/lifted-local-failure.hgo` (a guard).
 - [x] **A failure or an `exitWith` in a function Go calls back reaches the Hago code around
       the call,** when that is below on the same goroutine, one Hago started (main's or a
       thread's, which `rt_calledBack` tells from the goroutine's first frame, only when

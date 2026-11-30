@@ -84,7 +84,7 @@ inlineSmall prog = prog {progBinds = map (done M.!) (map tbName (progBinds prog)
         modify (\s -> s {sAliases = M.insert (tbName tb) body (sAliases s)})
       when (candidate (progData prog) tb') $
         case body of
-          CLam ps _ b -> modify (\s -> s {sCands = M.insert (tbName tb) (Candidate (tbParams tb) ps b) (sCands s)})
+          CLam ps _ b -> modify (\s -> s {sCands = M.insert (tbName tb) (Candidate (tbParams tb) ps (withoutMarks b)) (sCands s)})
           _ -> pure ()
       pure tb'
 
@@ -133,13 +133,18 @@ candidate datas tb = case tbBody tb of
       TCon c _ | Just di <- M.lookup c datas -> diForeign di /= Nothing
       _ -> False
     branches = \case
+      CLet bs b _ | Just _ <- lineOfMark bs -> branches b
       CMatch {} -> True
       CIf {} -> True
       CLet {} -> True
       _ -> False
 
 size :: CExpr -> Int
-size e = length (everything @CExpr e) + length (everything @CStmt e)
+size e =
+  let es = everything @CExpr e
+      -- a mark of a line is a let and its (), and counts for nothing
+      marks = length [() | CLet bs _ _ <- es, Just _ <- [lineOfMark bs]]
+   in length es - 2 * marks + length (everything @CStmt e)
 
 -- Simplification ------------------------------------------------------------------
 
@@ -183,7 +188,7 @@ simpStmt d = \case
 
 -- | An application, with its arguments simplified already.
 app :: Int -> CExpr -> [CExpr] -> M CExpr
-app d f as = case f of
+app d f as0 = case f of
   _ | null as -> pure f
   CApp g bs -> app d g (bs ++ as)
   CLam ps _ _ | length as >= length ps -> do
@@ -225,6 +230,12 @@ app d f as = case f of
           Nothing -> pure (CApp f as)
       _ -> pure (CApp f as)
   _ -> pure (CApp f as)
+  where
+    -- the step of a fold without the marks of lines, which would hide its
+    -- shape from code generation
+    as = case f of
+      CVar x _ _ | x `elem` ["listFoldr", "listFoldl"] -> map withoutMarks as0
+      _ -> as0
 
 -- Copies of functions for the functions they are given -----------------------------
 

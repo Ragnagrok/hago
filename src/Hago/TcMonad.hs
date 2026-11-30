@@ -59,15 +59,16 @@ data St = St
   , stIn :: [Name]                         -- ^ the definitions being checked, innermost first
   , stReports :: [TcErr]                   -- ^ the holes reported so far, last first: errors once the module is checked
   , stDebug :: [(Loc, Name)]               -- ^ the uses of Debug.Trace, last first, for a warning
+  , stMarks :: Bool                        -- ^ whether bodies get the marks of their lines (see 'markedAt')
   , stFields :: M.Map Name [Name]          -- ^ the record types whose fields are visible here, by field
   }
 
 -- | The state checking starts from.
-initialSt :: Name -> ([Name], [Name]) -> M.Map Name [Name] -> St
-initialSt m spelt fields = St
+initialSt :: Bool -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> St
+initialSt marks m spelt fields = St
   { stNext = 0, stSub = IM.empty, stWanted = [], stSolved = IM.empty, stLoc = Nothing, stLifted = []
   , stModule = m, stSpellings = spelt, stHoles = [], stArg = Nothing, stArgOf = IM.empty, stIn = []
-  , stReports = [], stDebug = [], stFields = fields }
+  , stReports = [], stDebug = [], stFields = fields, stMarks = marks }
 
 -- | A hole, _ or _name where an expression goes: where, its name, its type,
 -- and the local variables in scope there.

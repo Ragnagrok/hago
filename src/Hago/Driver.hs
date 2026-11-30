@@ -176,7 +176,7 @@ compileModule before (path, m) = do
   expanded <- expandSynonyms (ifSynonyms before) renamed
   decls <- expandDeriving (ifDatas before) expanded
   maybe (pure ()) Left (fixityConflict (ifFixities before) decls)
-  checked <- typecheckModule path (modName m) spelt visibleFields (ifChecked before) (resolveFixity (ifFixities before) decls)
+  checked <- typecheckModule (not (isLibraryFile path)) path (modName m) spelt visibleFields (ifChecked before) (resolveFixity (ifFixities before) decls)
   -- the types whose constructors the module exports, for deriving instance elsewhere
   let exported = maybe S.empty (S.fromList . M.elems . tVals) (M.lookup (modName m) (rnExports rn))
       datas = M.fromList [(ddName d, d) | DData d <- expanded, ddForeign d == Nothing, not (null (ddCons d)), and [S.member k exported | ConDecl k _ _ <- ddCons d]]
@@ -250,10 +250,15 @@ colourise = intercalate "\n" . map line . lines
 sourceLines :: FilePath -> Lines
 sourceLines cwd = Lines
   { lineFile = \p -> Just $ if p == "Prelude.hgo" then "<hago>/prelude/Prelude.hgo"
-      else if p `S.member` library then "<hago>/" ++ p
+      else if isLibraryFile p then "<hago>/" ++ p
       else cwd </> p
   , lineGenerated = Just "<hago>/generated"
   }
+
+-- | The Prelude's file or one of the standard library's, as their places
+-- name them.
+isLibraryFile :: FilePath -> Bool
+isLibraryFile p = p == "Prelude.hgo" || p `S.member` library
   where
     library = S.fromList ["lib" </> moduleFile n | n <- M.keys libraryModules]
 
