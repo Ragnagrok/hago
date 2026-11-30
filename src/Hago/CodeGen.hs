@@ -16,7 +16,7 @@ import Data.List (find, intercalate, isPrefixOf, nub, sort, stripPrefix)
 import qualified Data.IntMap as IM
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Data.Maybe (fromMaybe, isNothing)
+import Data.Maybe (fromMaybe, isNothing, listToMaybe, mapMaybe)
 import Hago.Core
 import Hago.Inline (renameBinders)
 import Hago.Syntax (Lit (..), Name, splitQual, tupleArity, unqual)
@@ -297,10 +297,10 @@ generate runtime lns prog =
       , b <- bs, isPlainValue b ]
     isPlainValue b = tbArity b == 0 && tbShared b && not (isFunctionType (zonk (progSubst prog) (tbType b)))
     mayNeed b
-      | isPlainValue b = filter (`S.member` names) (strictRefs (tbBody b))
-      | tbArity b > 0 = filter (`S.member` names) (coreRefs (tbBody b))
+      | isPlainValue b = filter (`S.member` topNames) (strictRefs (tbBody b))
+      | tbArity b > 0 = filter (`S.member` topNames) (coreRefs (tbBody b))
       | otherwise = []
-    names = S.fromList (map tbName (progBinds prog))
+    topNames = S.fromList (map tbName (progBinds prog))
     isFunctionType = \case
       TFun _ _ -> True
       TCon "IO" [_] -> True
@@ -862,25 +862,40 @@ conHead = \case
   CApp f _ -> conHead f
   _ -> Nothing
 
+-- | A row's bindings are those its guards need (see Hago.Sink). Each is
+-- computed just before the first guard that needs it, in the same block, so
+-- the guards after see it too: it is computed once, and only once the
+-- guards before have failed (| n == 0 = .. | avg > 10 = .. where avg = s
+-- `div` n does not divide by zero). One that only a body needs before then
+-- is computed in that body.
 genRow :: (Ctx -> CExpr -> Gen [String]) -> Ctx -> [CBind] -> [(Maybe CExpr, CExpr)] -> Gen [String]
-genRow tl ctx binds guards = do
-  (ctx', ls) <- genBinds ctx binds
-  (ls ++) <$> go ctx' guards
+genRow tl ctx0 binds0 guards = go ctx0 binds0 guards
   where
-    go _ [] = pure []
-    go c ((g, e) : rest) = case g of
-      Nothing -> tl c e
-      Just (CVar "otherwise" _ _) | isTopOtherwise c -> tl c e
-      Just (CCon "True" _ _) -> tl c e
+    -- the pending bindings x needs, directly or through each other, computed
+    -- here; and those left pending
+    place c pending x = do
+      let now = neededBy pending (S.fromList (coreRefs x))
+      (c', ls) <- genBinds c now
+      pure (c', ls, [b | b@(CBind n _ _ _) <- pending, n `notElem` [m | CBind m _ _ _ <- now]])
+    bodyAt c pending e = do
+      (c', ls, _) <- place c pending e
+      (ls ++) <$> tl c' e
+    go _ _ [] = pure []
+    go c pending ((g, e) : rest) = case g of
+      Nothing -> bodyAt c pending e
+      Just (CVar "otherwise" _ _) | isTopOtherwise c -> bodyAt c pending e
+      Just (CCon "True" _ _) -> bodyAt c pending e
       Just cond | Just fused <- patternGuard cond e -> do
-        here <- fused c
-        rest' <- go c rest
-        pure (here ++ rest')
+        (c', ls, pending') <- place c pending (CApp cond [e])
+        here <- fused c'
+        rest' <- go c' pending' rest
+        pure (ls ++ here ++ rest')
       Just cond -> do
-        cond' <- genExpr c cond
-        body <- tl c e
-        rest' <- go c rest
-        pure (["if " ++ cond' ++ " {"] ++ body ++ ["}"] ++ rest')
+        (c', ls, pending') <- place c pending cond
+        cond' <- genExpr c' cond
+        b <- bodyAt c' pending' e
+        rest' <- go c' pending' rest
+        pure (ls ++ ["if " ++ cond' ++ " {"] ++ b ++ ["}"] ++ rest')
     -- A pattern guard, as the parser makes it (see Hago.Parser.guardOf): the
     -- condition (case s of p -> holds; _ -> False) and the body (case s of p
     -- -> body), the same s and p in both. s is computed once and matched once,
@@ -929,6 +944,15 @@ genRow tl ctx binds guards = do
     isTopOtherwise c = case M.lookup "otherwise" (cxVars c) of
       Just (VKTop 0 _ _) -> True
       _ -> False
+
+-- | Those of the bindings that the names need, directly or through each
+-- other, in their order.
+neededBy :: [CBind] -> S.Set Name -> [CBind]
+neededBy bs names = [b | b@(CBind n _ _ _) <- bs, S.member n (grow names)]
+  where
+    grow acc =
+      let acc' = acc `S.union` S.fromList (concat [coreRefs e | CBind n _ _ e <- bs, S.member n acc])
+       in if acc' == acc then acc else grow acc'
 
 -- | Nested tests and bindings for a row of patterns; the continuation
 -- produces the code that runs when everything matches.
@@ -1080,6 +1104,7 @@ genExpr ctx e = case e of
   CNum n t _ -> pure (numLit ctx n t)
   CVar x ref t -> genVar ctx x ref t
   CCon k targs t -> genApp ctx e [] (Just (conArity k)) (\args -> pure (conValue ctx k targs args)) t
+  CApp f args | Just e' <- foldlByFoldr ctx f args -> genExpr ctx e'
   CApp f args -> case f of
     -- s ++ t on strings, with t suspended, needs no suspension: Go's + is
     -- strict, and t is generated once (generating the suspension too would
@@ -2284,6 +2309,33 @@ lam2 = \case
   CLam [(x, _)] _ (CLam [(y, _)] _ b) -> Just (x, y, b)
   _ -> Nothing
 
+-- | foldl written with foldr: foldr (\x k acc -> k (g acc x)) z xs a is
+-- z (foldl (\acc x -> g acc x) a xs), a loop instead of a closure per
+-- element called nested. Hago is strict, so g is computed at each element
+-- in both, in the same order.
+foldlByFoldr :: Ctx -> CExpr -> [CExpr] -> Maybe CExpr
+foldlByFoldr ctx f args = case (f, args) of
+  (CApp h as, _) -> go h (as ++ args)
+  _ -> go f args
+  where
+    go h as = case (h, as) of
+      (CVar "listFoldr" _ _, k : z : xs : a : extra) | isTop ctx "listFoldr", isTop ctx "listFoldl", Just (x, xt, acc, at, g) <- step k ->
+        let foldlTy = TFun (TFun at (TFun xt at)) (TFun at (TFun (tList xt) at))
+            folded = CApp (CVar "listFoldl" (Inst [at, xt] []) foldlTy) [CLam [(acc, at), (x, xt)] at g, a, xs]
+            result = case z of
+              CLam [(v, vt)] rt body -> CLet [CBind v vt 0 folded] body rt
+              _ -> CApp z [folded]
+         in Just (if null extra then result else CApp result extra)
+      _ -> Nothing
+    step = \case
+      CLam [(x, xt), (r, _)] _ (CLam [(acc, at)] _ body) -> stepBody x xt r acc at body
+      CLam [(x, xt)] _ (CLam [(r, _)] _ (CLam [(acc, at)] _ body)) -> stepBody x xt r acc at body
+      CLam [(x, xt), (r, _), (acc, at)] _ body -> stepBody x xt r acc at body
+      _ -> Nothing
+    stepBody x xt r acc at = \case
+      CApp (CForce (CVar r' _ _)) [g] | r' == r, r `notElem` coreRefs g -> Just (x, xt, acc, at, g)
+      _ -> Nothing
+
 -- | The rest r is a suspension; a step uses it once, at its end.
 isRest :: Name -> CExpr -> Bool
 isRest r = \case
@@ -2896,7 +2948,41 @@ strictStepOf ctx k = case lam2 k of
           Just (n', [(m', ty', w) | CBind m' ty' _ w <- pre] ++ hs, CLet (CBind m ty ar v' : after) b t)
       CIf c a b t | mentions r c -> (\(n', hs, c') -> (n', hs, CIf c' a b t)) <$> split x r n c
       CMatch [sc] rows t | mentions r sc -> (\(n', hs, sc') -> (n', hs, CMatch [sc'] rows t)) <$> split x r n sc
+      -- branches that all force the rest, before anything but what is total:
+      -- the choice is made forward (or back, if it is total too); a case
+      -- whose last row matches anything cannot fail
+      CIf c a b t | Just a' <- branch a, Just b' <- branch b -> case hoist x n [(tBool, c)] of
+        (n', hs, [c']) -> Just (n', hs, CIf c' a' b' t)
+        _ -> Nothing
+      CMatch [sc] rows t
+        | not (null rows), CRow [lastP] _ _ <- last rows, wild lastP
+        , Just st <- listToMaybe (mapMaybe (\(CRow ps _ _) -> patType =<< listToMaybe ps) rows)
+        , Just rows' <- mapM branchRow rows -> case hoist x n [(st, sc)] of
+            (n', hs, [sc']) -> Just (n', hs, CMatch [sc'] rows' t)
+            _ -> Nothing
       _ -> Nothing
+      where
+        branch b = case split x r n b of
+          Just (_, [], b') -> Just b'
+          _ -> Nothing
+        branchRow = \case
+          CRow [p] [] [(Nothing, b)] -> (\b' -> CRow [p] [] [(Nothing, b')]) <$> branch b
+          _ -> Nothing
+        wild = \case
+          CPWild -> True
+          CPVar {} -> True
+          _ -> False
+        -- the type of what a pattern matches, when it says
+        patType = \case
+          CPVar _ pt -> Just pt
+          CPAs _ pt _ -> Just pt
+          CPNum _ pt _ _ -> Just pt
+          CPLit (LInt _) -> Just tInt
+          CPLit (LChar _) -> Just tChar
+          CPLit (LStr _) -> Just tString
+          CPLit (LDouble _) -> Just tDouble
+          CPCon kc targs _ | Just ci <- M.lookup kc (progCons (cxProg ctx)) -> Just (TCon (ciType ci) targs)
+          _ -> Nothing
     headOk = \case
       CVar {} -> True
       CCon {} -> True

@@ -613,13 +613,16 @@ So is `mapM_` in a monad that passes a state, as `StateT s IO` does: the state i
 of the loop. `drop`, `dropWhile`, `zip3`, `zipWith3`, and a `foldr` whose step drops its rest
 (it ends the list there) make lists the same way. A `foldr` whose step needs the rest to
 compute its own value (`foldr (+) 0 xs`, `foldr max 0 xs`, ``foldr (\x acc -> f x `div` acc) 1 xs``)
-is recursion, not a loop. When the step forces the rest outside branches and lambdas, what it
+is recursion, not a loop. When the step forces the rest outside lambdas, and in every branch
+of an `if` or a `case` if it forces it in one (`if x > 0 then x + rest else rest - 1`), what it
 computes before the rest is computed on the way forward, with the elements, and kept with
 each one (what cannot fail is left for later), and the rest of the step is taken from the last
 element back: everything in the recursion's order, so ten million elements need neither the
 Go stack nor a suspension each. The elements are kept in blocks that are never copied, and not
 at all when they are a range: it is visited from its end. A list in a variable, or given to a
-function, is a list as before (`examples/fusion.hgo`).
+function, is a list as before (`examples/fusion.hgo`). `foldl` written with `foldr`
+(`foldr (\x k acc -> k (acc + x)) id xs 0`) is `foldl`, a loop, instead of a closure per
+element called nested.
 
 A function given to a Go function, as `map`, `filter` and `foldl` give theirs, is generated as a
 Go function of all its arguments, so a pipeline over an `Iter` runs like the Go loop it stands

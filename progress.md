@@ -534,10 +534,20 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
       | `foldr (+) 0 [1 .. 10000000]` | 0.11 s, 220 to 310 MB | <0.01 s, 2 MB | 0.14 s, 169 MB |
       | `foldr max 0 [1 .. 10000000]` (`bench/foldr-max.hgo`) | out of Go stack (1.45 s, 1 GB) | <0.01 s, 2 MB | 0.14 s, 169 MB |
       | ``foldr (\x r -> x `mod` 7 + r) 0 [1 .. 10000000]`` (`bench/foldr-mod.hgo`) | out of Go stack (1.40 s, 1 GB) | 0.03 s, 81 MB | 0.15 s, 169 MB |
-- [ ] **A `foldr` left as recursion:** a step whose rest is forced only in a branch
+- [x] **A `foldr` left as recursion:** a step whose rest is forced only in a branch
       (`if x > 0 then x + rest else rest - 1`), or in a lambda or a suspension, or passed on
-      unforced: `foldl` written with `foldr` (`foldr (\x k acc -> k (acc + x)) id xs 0`) makes
-      a closure per element and calls them nested.
+      unforced: `foldl` written with `foldr` (`foldr (\x k acc -> k (acc + x)) id xs 0`) made
+      a closure per element and called them nested. Now a step that forces the rest in every
+      branch of an `if`, or of a `case` whose last row matches anything, is taken from the
+      last element back as the others are (the condition or scrutinee computed forward if it
+      may fail), and `foldr (\x k acc -> k (g acc x)) z xs a` is `z (foldl g a xs)`. A million
+      elements of the first: 1.0 GB to 120 MB. Still recursion: a rest forced in only some
+      branches (that is a step that may stop, a loop only if the others drop the rest), or
+      under a lambda in other shapes.
+- [ ] **A point-free fold is not fused:** `branchy = foldr g 0` is a value that calls the
+      Prelude's `foldr` (the type class method, through a closure), while `branchy xs = foldr g
+      0 xs` is a loop. Giving such a value its arguments (eta expansion, when its type is a
+      function's and computing it is free) would make them the same.
 - [x] **What the garbage collector costs, and `Data.Map`** (2026-11-25). pprof had Go's
       collector marking at two thirds of the CPU of the `Data.Map` programs, and the nodes of
       the tree at 84 % to 97 % of what they allocated (2.3 GB for the sieve to a million): a
@@ -1018,10 +1028,12 @@ Known rough edges, found on the way and not fixed yet:
       run time with its line (`examples/memo.hgo`, `failing/value-cycle-taken.hgo`). Values
       whose references are all under a lambda or in a lazy field (`ones = 1 : ones`) stay plain
       variables, and the Go of every other example is unchanged.
-- [ ] **A binding a later guard uses is computed before the first guard when an earlier guard
-      shares a binding with it** (otherwise it is computed after the earlier guards fail).
-      Splitting there would compute the shared binding twice; doing better needs bindings
-      between guards in the core.
+- [x] **A binding a later guard uses was computed before the first guard when an earlier guard
+      shared a binding with it** (`| n == 0 = .. | avg > 10 = .. where avg = s `div` n` divided
+      by zero). Code generation now computes each of a row's bindings just before the first
+      guard that needs it, in the same Go block, so the guards after see it: once, and only
+      after the guards before have failed (`examples/guards-where.hgo`). This replaced
+      splitting the row in two, which matched its patterns again.
 - [x] **A record update that changes a type parameter some other field fixes** names the field
       that keeps it (`rejected/update-kept-parameter.hgo`): each new value is checked as if every
       parameter could change, and then joined with the ones kept. When the record's type is not

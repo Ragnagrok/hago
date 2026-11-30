@@ -17,7 +17,20 @@ describe xs
   where
     h = 10 `div` length xs
 
+-- avg is computed after n == 0 fails, though that guard needs n too, and
+-- once for both guards that use it
+classify :: [Int] -> String
+classify xs
+  | n == 0 = "empty"
+  | avg > 10 = "big " ++ show avg
+  | avg > 5 = "medium"
+  | otherwise = "small"
+  where
+    n = length xs
+    avg = sum xs `div` n
+
 main :: IO ()
 main = do
   print (map (uncurry safeRatio) [(7, 0), (100, 2), (9, 3)])
   print (map describe [[], [3], [-2, 1]])
+  print (map classify [[], [20, 30], [6], [1]])
