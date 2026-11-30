@@ -22,6 +22,7 @@ import Hago.Parser (fixityConflict, fixitiesOf, parseModule, resolveFixity)
 import Hago.Cache
 import Hago.Rename (Renamed (..), Table (..), renameModule)
 import Hago.Sink (sinkLocals)
+import Hago.Eta (etaValues)
 import Hago.Specialize (specialize)
 import Hago.Syntax
 import Hago.Typecheck (Checked (..), instanceText, overlappingHeads, programOf, typecheckModule)
@@ -317,7 +318,7 @@ generateProgram lns file modules = do
   let checked = map snd modules
   duplicateInstances file checked
   prog <- either (Left . ((file ++ ": ") ++)) Right (specialize (sinkLocals (programOf (mconcat checked))))
-  pure (generate runtime lns (floatStatics (liftLocals (inlineSmall (eraseNewtypes prog)))))
+  pure (generate runtime lns (floatStatics (liftLocals (inlineSmall (etaValues (eraseNewtypes prog))))))
 
 -- | Compiles each module, dependencies first, reusing what the cache keeps
 -- for a module whose source and imports have not changed. Each module is

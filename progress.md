@@ -544,10 +544,18 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
       elements of the first: 1.0 GB to 120 MB. Still recursion: a rest forced in only some
       branches (that is a step that may stop, a loop only if the others drop the rest), or
       under a lambda in other shapes.
-- [ ] **A point-free fold is not fused:** `branchy = foldr g 0` is a value that calls the
-      Prelude's `foldr` (the type class method, through a closure), while `branchy xs = foldr g
-      0 xs` is a loop. Giving such a value its arguments (eta expansion, when its type is a
-      function's and computing it is free) would make them the same.
+- [x] **A point-free fold was not fused:** `branchy = foldr g 0` was a value that called the
+      Prelude's `foldr` through a closure, while `branchy xs = foldr g 0 xs` is a loop. Now a
+      top-level value that is a function given only some of its arguments takes the ones it is
+      missing (`Hago.Eta`, after the erasure of newtypes), when what it is given costs nothing
+      to compute again (variables, literals, lambdas, partial applications), as GHC's
+      eta expansion does with what it calls cheap. A function's arguments count those of a
+      lambda it gives at once, so `squaresOf = sum . map sq` is one loop too. A million
+      elements of `branchy`: 2.15 s and 1.0 GB to 0.7 s and 85 MB. On the way, functions
+      defined in terms of each other point-free (`ping = countdown pong`) are plain Go
+      functions instead of deferred cells. A parser value made of combinators
+      (`document = spaces *> value <* eof`) makes its closures on each call instead of once,
+      as in GHC; a `State` action point-free, called five million times, takes the same time.
 - [x] **What the garbage collector costs, and `Data.Map`** (2026-11-25). pprof had Go's
       collector marking at two thirds of the CPU of the `Data.Map` programs, and the nodes of
       the tree at 84 % to 97 % of what they allocated (2.3 GB for the sieve to a million): a

@@ -622,7 +622,8 @@ Go stack nor a suspension each. The elements are kept in blocks that are never c
 at all when they are a range: it is visited from its end. A list in a variable, or given to a
 function, is a list as before (`examples/fusion.hgo`). `foldl` written with `foldr`
 (`foldr (\x k acc -> k (acc + x)) id xs 0`) is `foldl`, a loop, instead of a closure per
-element called nested.
+element called nested. A definition without its arguments (`total = foldr step 0`,
+`squaresOf = sum . map sq`) is given them, so it fuses as the one with them does.
 
 A function given to a Go function, as `map`, `filter` and `foldl` give theirs, is generated as a
 Go function of all its arguments, so a pipeline over an `Iter` runs like the Go loop it stands

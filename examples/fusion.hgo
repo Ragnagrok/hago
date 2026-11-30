@@ -111,6 +111,14 @@ main = do
   print (foldr (\x k acc -> k (acc * 10 + x)) id [1 .. 5] 0)
   print (foldr (\x k acc -> k (x : acc)) reverse [1 .. 5 :: Int] [])
   print (sum (map (\n -> foldr (\x k acc -> k (acc + x)) id [1 .. n] 0) [1 .. 4]))
+  -- point-free definitions are functions like the others, and fuse the same
+  print (signedTotal [-3 .. 4], squaresOf [1 .. 4])
+
+signedTotal :: [Int] -> Int
+signedTotal = foldr (\x rest -> if x > 0 then x + rest else rest - 1) 0
+
+squaresOf :: [Int] -> Int
+squaresOf = sum . map (\x -> x * x)
 
 digits :: Int -> Int
 digits n = if n < 10 then 1 else 1 + digits (n `div` 10)
