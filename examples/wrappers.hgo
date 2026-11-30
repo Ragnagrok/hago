@@ -16,7 +16,7 @@ toFeet :: Meters -> Feet
 toFeet (Meters m) = Feet (m * 3.28084)
 
 -- a lazy field is a thunk, so this one stays a struct
-data Later = Later ~Int
+data Later = Later (Lazy Int)
 
 -- two values that need each other, through a function in a data type
 data Step = Step (Int -> Int)

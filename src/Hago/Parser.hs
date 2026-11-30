@@ -261,7 +261,7 @@ strictMark :: Parser ()
 strictMark = tokEq (TVarSym "!") <|> key "!"
 
 conDecl :: Parser ConDecl
-conDecl = try infixCon <|> try recordCon <|> prefixCon
+conDecl = try infixCon <|> recordCon <|> prefixCon
   where
     prefixCon = ConDecl <$> (conId <|> try (parens conSym)) <*> many field <*> pure []
     -- a :+: Chain a: each side is a type applied to arguments
@@ -270,22 +270,30 @@ conDecl = try infixCon <|> try recordCon <|> prefixCon
       op <- conSym
       r <- infixField
       pure (ConDecl op [l, r] [])
-    infixField = ((,) True <$> (key "~" *> aType))
-        <|> ((,) False <$> (optional strictMark *> bType))
-    field = ((,) True <$> (key "~" *> aType))
-        <|> ((,) False <$> (optional strictMark *> aType))
-    -- C { x, y :: Int, next :: ~(Stream a) }
+    infixField = tilde <|> (lazyField <$> (optional strictMark *> bType))
+    field = tilde <|> (lazyField <$> (optional strictMark *> aType))
+    -- C { x, y :: Int, next :: Lazy (Stream a) }
     recordCon = do
-      k <- conId
-      special "{"
+      -- after the brace it is a record: an error inside is its own
+      k <- try (conId <* special "{")
       groups <- fieldGroup `sepBy` special ","
       special "}"
       pure (ConDecl k [f | (ns, f) <- groups, _ <- ns] (concatMap fst groups))
     fieldGroup = do
       ns <- varId `sepBy1` special ","
       key "::"
-      f <- ((,) True <$> (key "~" *> pType)) <|> ((,) False <$> (optional strictMark *> pType))
+      f <- tilde <|> (lazyField <$> (optional strictMark *> pType))
       pure (ns, f)
+    -- GHC's StrictData marks a lazy field with ~; Hago writes it as a type
+    tilde = key "~" *> fail "a lazy field is written Lazy T, as in Cons a (Lazy (List a)): Hago marks laziness \
+                            \with the type Lazy, in fields as in parameters, not with GHC's ~"
+
+-- | A field of type Lazy t is a lazy field of type t: what is put in it is
+-- suspended, and reading it forces it, as for a Lazy parameter.
+lazyField :: SType -> (Bool, SType)
+lazyField = \case
+  STCon "Lazy" [t] -> (True, t)
+  t -> (False, t)
 
 foreignDecl :: Parser Decl
 foreignDecl = do

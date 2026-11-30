@@ -5,7 +5,7 @@
 -- what reading the field of a known type costs.
 data Person = Person { name :: String, age :: Int }
 data Company = Company { name :: String, staff :: [Person] }
-data Pet = Pet { name :: String, age :: Int, owner :: ~String }
+data Pet = Pet { name :: String, age :: Int, owner :: Lazy String }
 
 -- greet :: { name :: String } r => r -> String
 greet p = "hi " ++ p.name

@@ -136,11 +136,11 @@ moduleDoc allChecked origins (name, path, src, iface) =
         let labels = case M.lookup ty (ckRecords allChecked) of
               Just r -> sortOn snd [(l, j) | (l, (_, _, ks)) <- M.toList (recFields r), (k', j) <- ks, k' == k]
               Nothing -> []
-            field (lz, t) = (if lz then "~" else "") ++ prettyAtom t
+            field (lz, t) = if lz then "(Lazy " ++ prettyAtom t ++ ")" else prettyAtom t
             fields = ciFields ci
          in case () of
               _ | not (null labels), length labels == length fields ->
-                    unqual k ++ " { " ++ intercalate ", " [l ++ " :: " ++ (if lz then "~" else "") ++ pretty t | ((l, _), (lz, t)) <- zip labels fields] ++ " }"
+                    unqual k ++ " { " ++ intercalate ", " [l ++ " :: " ++ (if lz then "Lazy " ++ prettyAtom t else pretty t) | ((l, _), (lz, t)) <- zip labels fields] ++ " }"
                 | isOperator (unqual k), [a, b] <- fields -> field a ++ " " ++ unqual k ++ " " ++ field b
                 | otherwise -> unwords (operator (unqual k) : map field fields)
 

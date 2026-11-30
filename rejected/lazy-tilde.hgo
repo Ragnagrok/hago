@@ -1,0 +1,7 @@
+-- expects: a lazy field is written Lazy T, as in Cons a (Lazy (List a))
+-- GHC's StrictData marks a lazy field with ~; Hago writes laziness as a
+-- type, Lazy, in fields as in parameters.
+data Stream a = Cons a ~(Stream a)
+
+main :: IO ()
+main = pure ()

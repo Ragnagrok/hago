@@ -23,9 +23,9 @@ Haskell is slow and hard to mix with other languages mostly because of laziness,
 its syntax. Hago keeps the syntax and drops the default: every expression is evaluated when it
 is bound, like in Go. Laziness only exists where a type asks for it.
 
-- **Lazy fields.** In `data [a] = [] | a : ~[a]`, the `~` marks the tail as lazy. When you
-  build a list, the compiler suspends whatever goes into that field, so `repeat x = x : repeat x`
-  works. Your own types can use `~` too.
+- **Lazy fields.** In `data [a] = [] | a : Lazy [a]`, the tail is lazy. When you build a list,
+  the compiler suspends whatever goes into that field, so `repeat x = x : repeat x` works, and
+  reading the field forces it. Your own types can have `Lazy` fields too.
 - **Lazy parameters.** `(&&) :: Bool -> Lazy Bool -> Bool` makes `&&` short-circuit as a plain
   library function. The caller writes `a && b` as usual, and the compiler suspends `b` because
   of the type.
@@ -505,7 +505,7 @@ plain closures. Both may wrap a function that values defined in terms of each ot
 (`examples/wrappers.hgo`).
 
 `newtype` stays, so that Haskell code compiles, and still says that the type has one
-constructor with one field. A `data` whose field is lazy (`~`) is not replaced, since its field
+constructor with one field. A `data` whose field is lazy (`Lazy`) is not replaced, since its field
 is a thunk, and neither is either kind if it contains itself (`newtype Fix f = Fix (f (Fix f))`)
 or is passed without all its arguments to a data type that takes a type constructor.
 
@@ -1119,7 +1119,7 @@ nothing, and refuses otherwise. `check.sh` runs it over every `.hgo` file of the
 [its README](editors/vscode/README.md)): highlighting, comments, brackets and indentation for
 `.hgo` files, and the error of `hago check` in the editor every time a file is saved. Its
 TextMate grammar, `editors/vscode/syntaxes/hago.tmLanguage.json`, knows Hago's own forms
-(`foreign import go` and `foreign import go type`, `Lazy`, the `~` of a lazy field, `p.name`),
+(`foreign import go` and `foreign import go type`, `Lazy`, `p.name`),
 and other tools that read TextMate grammars can use it too.
 
 ### The REPL
@@ -1183,7 +1183,7 @@ It is a prototype. The pipeline (layout rule, parser, Hindley-Milner inference t
 into a typed core, Go generation) works from end to end, but a lot of Haskell 98 is missing.
 
 **Supported**
-- `data` with lazy fields (`~`) and `deriving`, records, `newtype`, `type` synonyms, list
+- `data` with lazy fields (`Lazy`) and `deriving`, records, `newtype`, `type` synonyms, list
   comprehensions, type signatures with contexts, multi-clause
   functions, guards, `where`, `let`, `case`, `if`, lambdas, `do` in any monad, as-patterns,
   pattern bindings (`let (q, r) = ...`), `e :: t` annotations, literals with exponents.

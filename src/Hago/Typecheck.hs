@@ -1225,13 +1225,7 @@ fieldInstances ds =
   | DData d <- ds, ddForeign d == Nothing, not (null (ddCons d))
   , l <- nub [l' | ConDecl _ _ ls <- ddCons d, l' <- ls]
   , all (\(ConDecl _ _ ls) -> l `elem` ls) (ddCons d)
-  , (_, st) : _ <- [[f | ConDecl _ fs ls <- ddCons d, (l', f) <- zip ls fs, l' == l]]
-  -- a type variable never stands for Lazy t
-  , not (isLazyS st) ]
-  where
-    isLazyS = \case
-      STCon "Lazy" _ -> True
-      _ -> False
+  , (_, st) : _ <- [[f | ConDecl _ fs ls <- ddCons d, (l', f) <- zip ls fs, l' == l]] ]
 
 -- | The whole program, from what every module gives.
 programOf :: Checked -> Program

@@ -578,6 +578,13 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
       optimisation moves a call (statics are constructors only, and fusion keeps a call
       where it may fail). `todo msg` is `error ("TODO: " ++ msg)` at its own place
       (`examples/trace.hgo`, `failing/todo.hgo`).
+- [x] **`Lazy` in fields as in parameters; no more `~`** (decided with the user). A field
+      of type `Lazy t` is a lazy field of type `t` (`lazyField` in the parser): what goes in is
+      suspended and reading it forces it, as `~t` did. Before, `Lazy t` in a field was accepted
+      but stayed a `Lazy t` when read, and broke the field's class instance. `~` in a field,
+      GHC's `StrictData` mark, is refused with a message that says how to write it
+      (`rejected/lazy-tilde.hgo`); `~` was in three examples and nowhere in the library. `:i`
+      and `hago doc` print `Lazy`.
 - [x] **Functions over every record with a field** (`{ name :: String } r =>`, decided with
       the user after comparing GHC's `HasField`, Elm's and PureScript's rows, OCaml's objects,
       F#'s SRTP, Roc, Gleam and Go). A class per field name, made by the compiler
@@ -1139,8 +1146,8 @@ L); `examples/syntax-*.hgo` hold the tricky cases. Where it differs:
 
 ## Out of scope, on purpose
 
-- **Running existing Haskell code unchanged.** Hago is strict; laziness is opt-in (`~` fields and
-  `Lazy a`).
+- **Running existing Haskell code unchanged.** Hago is strict; laziness is opt-in (`Lazy` fields
+  and parameters).
 - **`String` as `[Char]`.** `String` is Go's `string`; `pack`/`unpack` convert.
 - **Polymorphic recursion through a constraint.** It cannot be specialised and is rejected; allowing
   it would bring back run-time dictionaries.

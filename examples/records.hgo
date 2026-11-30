@@ -24,7 +24,7 @@ newtype Age = Age Int
 data Tree a = Leaf | Node (Tree a) a (Tree a)
   deriving (Show, Functor, Foldable, Traversable)
 
-data Stream a = Cons { headS :: a, tailS :: ~(Stream a) }
+data Stream a = Cons { headS :: a, tailS :: Lazy (Stream a) }
 
 -- an update can change the type of a parameter that only the updated
 -- fields mention

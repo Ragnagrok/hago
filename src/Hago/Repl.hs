@@ -831,7 +831,7 @@ dataLine everything visible t d = case diForeign d of
       | null shown = ""
       | otherwise = " = " ++ intercalate " | " (map con shown)
     con k = case M.lookup k (ckCons everything) of
-      Just ci -> unwords (conName (unqual k) : [(if lz then "~" else "") ++ prettyAtom ft | (lz, ft) <- ciFields ci])
+      Just ci -> unwords (conName (unqual k) : [if lz then "(Lazy " ++ prettyAtom ft ++ ")" else prettyAtom ft | (lz, ft) <- ciFields ci])
       Nothing -> unqual k
     conName k = if isOperatorName k then "(" ++ k ++ ")" else k
 
