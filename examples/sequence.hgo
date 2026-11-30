@@ -2,6 +2,7 @@
 -- three thousand of them at random against a list that should hold the
 -- same, the tree checked balanced after each. GHC prints the same but for a
 -- [Char], shown as a list here, and maximum, which gives a Maybe.
+import Prelude hiding ((|>))
 import qualified Data.Sequence as Seq
 import Data.Sequence (Seq, ViewL (..), ViewR (..), (<|), (|>), (><))
 import Data.Foldable (toList)

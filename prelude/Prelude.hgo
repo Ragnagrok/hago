@@ -31,6 +31,7 @@ infixr 2 ||
 infixl 1 >>=, >>
 infixr 1 =<<
 infixr 0 $
+infixl 1 |>
 infixl 9 !!
 
 data Maybe a = Nothing | Just a deriving (Eq, Ord, Show, Read)
@@ -53,6 +54,12 @@ flip f x y = f y x
 
 ($) :: (a -> b) -> a -> b
 ($) f x = f x
+
+-- | Application the other way round, as Elm, F# and OCaml write it, for a
+-- pipeline read from top to bottom: xs |> filter even |> sum. It is
+-- Haskell's Data.Function.(&).
+(|>) :: a -> (a -> b) -> b
+(|>) x f = f x
 
 curry :: ((a, b) -> c) -> a -> b -> c
 curry f x y = f (x, y)

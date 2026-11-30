@@ -1,0 +1,32 @@
+-- x |> f is f x, as Elm, F# and OCaml write it: a pipeline reads from top to
+-- bottom, each step given what the one before made. It is f x to the
+-- compiler too, so a pipeline of list functions is one loop, as the nested
+-- calls are, and a type error names the argument of the step.
+import Data.List (sortBy)
+import Data.Ord (comparing, Down (..))
+import qualified Data.Map as Map
+
+data Sale = Sale {item :: String, amount :: Int}
+
+sales :: [Sale]
+sales = [Sale "tea" 3, Sale "cake" 5, Sale "tea" 2, Sale "jam" 4, Sale "cake" 1]
+
+-- the total of each item, the largest first
+totals :: [Sale] -> [(String, Int)]
+totals ss =
+  ss
+    |> map (\s -> (s.item, s.amount))
+    |> Map.fromListWith (+)
+    |> Map.toList
+    |> sortBy (comparing (Down . snd))
+
+main :: IO ()
+main = do
+  [1 .. 1000000]
+    |> filter even
+    |> map (* 3)
+    |> sum
+    |> print
+  totals sales |> mapM_ print
+  -- infixl 1, as Haskell's &: as loose as >>= and >>, and only $ looser
+  [3, 1, 2] |> maximum |> fmap (+ 1) |> print

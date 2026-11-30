@@ -11,6 +11,7 @@
 module Hago.Rename (Table (..), Renamed (..), renameModule, moduleQualify) where
 
 import Control.Monad
+import Data.Char (isAlphaNum)
 import Data.List (intercalate, nub, sort)
 import Hago.Suggest (didYouMean)
 import qualified Data.Map as M
@@ -238,7 +239,7 @@ resolveVal sc x
       is -> case nub is of
         [i] -> pure i
         -- the Prelude's names are unqualified inside the compiler
-        is' -> failAt sc ("ambiguous name " ++ n ++ ": it could be " ++ intercalate " or " (sort (map fromPrelude is')))
+        is' -> failAt sc ("ambiguous name " ++ n ++ ": it could be " ++ intercalate " or " (sort (map fromPrelude is')) ++ hidePrelude n is')
 
 resolveType :: Scope -> Name -> Rn Name
 resolveType sc x = case splitQual x of
@@ -377,6 +378,16 @@ rnStmts sc = \case
     (sc', ds') <- rnLocals sc ds
     (SLet ds' :) <$> rnStmts sc' rest
   SExpr e : rest -> (:) <$> (SExpr <$> rnExpr sc e) <*> rnStmts sc rest
+
+-- | How to keep the other module's name, when one of those it could be is
+-- the Prelude's.
+hidePrelude :: Name -> [Name] -> String
+hidePrelude n is
+  | any (\i -> fst (splitQual i) == Nothing) is =
+      "\n\nTo use the other one, hide the Prelude's:\n\n    import Prelude hiding (" ++ shown ++ ")\n\nor write it qualified."
+  | otherwise = ""
+  where
+    shown = if any isAlphaNum (take 1 n) || take 1 n == "_" then n else "(" ++ n ++ ")"
 
 -- | A name as the programmer would write it qualified: the Prelude's own
 -- names have no module inside the compiler.

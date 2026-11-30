@@ -256,6 +256,10 @@ still lives with:
   `String`.
 - **`foldl` is strict,** because the language is, so there is no `foldl'`.
 - **`String` is not `[Char]`.**
+- **`|>` is in the Prelude:** `x |> f` is `f x`, Haskell's `&` from `Data.Function` under the
+  name Elm, F# and OCaml give it, so a pipeline reads from top to bottom
+  (`[1 .. n] |> filter even |> sum`). It compiles as the nested calls, fused the same.
+  `Data.Sequence`'s `|>` is still add-at-the-end; import it with `import Prelude hiding ((|>))`.
 
 ### Loops and the stack
 

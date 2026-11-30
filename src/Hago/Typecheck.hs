@@ -421,6 +421,8 @@ inferApp env expected e = do
   case (unLoc f, args) of
     -- f $ x is f x: a Lazy parameter of f stays lazy
     (EVar "$", g : x : rest) | not (S.member "$" (envLocal env)) -> inferApp env expected (foldl EApp (EApp g x) rest)
+    -- and so is x |> f, which fusion and inlining then see as a call
+    (EVar "|>", x : g : rest) | not (S.member "|>" (envLocal env)) -> inferApp env expected (foldl EApp (EApp g x) rest)
     -- error "..." says where it is written, which a failure reports
     -- and so does Debug.Trace's todo, an error that says TODO:
     (EVar n, msg : rest) | n `elem` ["error", todoName], not (S.member n (envLocal env)), Just (file, line, col) <- firstLoc f -> do

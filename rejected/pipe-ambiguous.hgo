@@ -1,0 +1,8 @@
+-- expects: import Prelude hiding ((|>))
+-- Data.Sequence's |> adds at the end, as in Haskell; the Prelude's applies
+-- a function. Imported unqualified, the error says how to pick one.
+import Data.Sequence (Seq, (|>))
+import qualified Data.Sequence as Seq
+
+main :: IO ()
+main = print (Seq.empty |> 1)

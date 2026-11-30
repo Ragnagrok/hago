@@ -579,6 +579,13 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
       where it may fail). `todo msg` is `error ("TODO: " ++ msg)` at its own place
       (`examples/trace.hgo`, `failing/todo.hgo`). Not done: the holes of the definitions
       after the first one with holes; a count of the `todo`s and `trace`s left when compiling.
+- [x] **`|>`, the pipe of Elm, F# and OCaml, in the Prelude** (`infixl 1`, Haskell's `&`).
+      The type checker reads `x |> f` as `f x`, as it reads `f $ x`, so a pipeline of list
+      functions fuses into the same loop as the nested calls (the Go was diffed), a `Lazy`
+      parameter stays lazy, and a type error names the argument of the step. `Data.Sequence`
+      keeps its `|>` (add at the end, as containers'); importing it unqualified is ambiguous
+      with the Prelude's, and the error says `import Prelude hiding ((|>))`
+      (`examples/pipelines.hgo`, `rejected/pipe-ambiguous.hgo`).
 - [ ] **Errors as Elm writes them, what is left:** a `no instance` that arises later than its
       argument is checked (`map (+ 1) 5`) does not say which argument it is; a mismatch reports
       the innermost types that differ, not the whole ones, when they are long; no colour.

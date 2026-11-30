@@ -77,6 +77,18 @@ infixr 9 .
 (.) :: (b -> c) -> (a -> b) -> a -> c
 infixr 0 $
 ($) :: (a -> b) -> a -> b
+```
+
+```haskell
+infixl 1 |>
+(|>) :: a -> (a -> b) -> b
+```
+
+Application the other way round, as Elm, F# and OCaml write it, for a
+pipeline read from top to bottom: xs |> filter even |> sum. It is
+Haskell's Data.Function.(&).
+
+```haskell
 curry :: ((a, b) -> c) -> a -> b -> c
 uncurry :: (a -> b -> c) -> (a, b) -> c
 undefined :: a
