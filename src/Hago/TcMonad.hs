@@ -10,7 +10,7 @@ import Control.Monad.Except
 import Control.Monad.State
 import Data.Data (Data)
 import qualified Data.IntMap as IM
-import Data.List (intercalate, isPrefixOf, nub, sortOn)
+import Data.List (intercalate, isInfixOf, isPrefixOf, nub, sortOn)
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Hago.Core
@@ -53,7 +53,19 @@ data St = St
   , stModule :: Name                       -- ^ the module being checked, which names what it moves to the top
   , stSpellings :: ([Name], [Name])        -- ^ how each value, and each type or class, in scope at the top can be written, to suggest
   , stHoles :: [Hole]                      -- ^ the holes of the definition being checked, last first
+  , stArg :: Maybe String                  -- ^ which argument of which function is being checked, for an error to say
+  , stArgOf :: IM.IntMap String            -- ^ that, for each waiting constraint that arose in an argument
+  , stIn :: [Name]                         -- ^ the definitions being checked, innermost first
+  , stReports :: [TcErr]                   -- ^ the holes reported so far, last first: errors once the module is checked
+  , stDebug :: [(Loc, Name)]               -- ^ the uses of Debug.Trace, last first, for a warning
   }
+
+-- | The state checking starts from.
+initialSt :: Name -> ([Name], [Name]) -> St
+initialSt m spelt = St
+  { stNext = 0, stSub = IM.empty, stWanted = [], stSolved = IM.empty, stLoc = Nothing, stLifted = []
+  , stModule = m, stSpellings = spelt, stHoles = [], stArg = Nothing, stArgOf = IM.empty, stIn = []
+  , stReports = [], stDebug = [] }
 
 -- | A hole, _ or _name where an expression goes: where, its name, its type,
 -- and the local variables in scope there.
@@ -73,7 +85,28 @@ withCtx :: Name -> TC a -> TC a
 withCtx n act
   -- the name the parser gives a pattern binding is no help in a message
   | take 3 (unqual n) == "_pb" = act
-  | otherwise = act `catchError` \(TcErr l cs m) -> throwError (TcErr l (n : cs) m)
+  | otherwise = do
+      modify (\s -> s {stIn = n : stIn s})
+      r <- act `catchError` \(TcErr l cs m) -> throwError (TcErr l (n : cs) m)
+      modify (\s -> s {stIn = drop 1 (stIn s)})
+      pure r
+
+-- | Checks an argument, saying which one it is to the errors of the
+-- constraints that arise in it, which are solved later (see newHole).
+withArg :: Maybe String -> TC a -> TC a
+withArg note act = do
+  old <- gets stArg
+  modify (\s -> s {stArg = note})
+  r <- act
+  modify (\s -> s {stArg = old})
+  pure r
+
+-- | An error that says which argument it is in: after its first line, unless
+-- it says so already.
+inArgument :: String -> String -> String
+inArgument note m
+  | "\n\nThis is " `isInfixOf` m = m
+  | otherwise = let (headline, details) = break (== '\n') m in headline ++ note ++ details
 
 withLoc :: Loc -> TC a -> TC a
 withLoc l act = do
@@ -110,28 +143,39 @@ zonkT t = gets (\s -> zonk (stSub s) t)
 bindMeta :: Int -> Type -> TC ()
 bindMeta m t = modify (\s -> s {stSub = IM.insert m t (stSub s)})
 
+-- | Makes two types the same. When they differ inside, the error names the
+-- innermost types that differ, and the whole ones (see unifyIn).
 unify :: Type -> Type -> TC ()
-unify x y = do
+unify x y = unifyIn (x, y) x y
+
+unifyIn :: (Type, Type) -> Type -> Type -> TC ()
+unifyIn whole x y = do
   x' <- zonkT x
   y' <- zonkT y
   go x' y'
   where
+    inner = unifyIn whole
     go (TMeta m) (TMeta n) | m == n = pure ()
     go (TMeta m) t = bindVar m t
     go t (TMeta m) = bindVar m t
     go (TVar a) (TVar b) | a == b = pure ()
-    go (TCon c ts) (TCon d us) | c == d, length ts == length us = zipWithM_ unify ts us
-    go (TFun a b) (TFun c d) = unify a c >> unify b d
+    go (TCon c ts) (TCon d us) | c == d, length ts == length us = zipWithM_ inner ts us
+    go (TFun a b) (TFun c d) = inner a c >> inner b d
     -- f a against a known application: f takes the constructor with one argument fewer
-    go (TApp f a) (TApp g b) = unify f g >> unify a b
-    go (TApp f a) (TCon c us@(_ : _)) = unify f (TCon c (init us)) >> unify a (last us)
-    go (TCon c us@(_ : _)) (TApp f a) = unify (TCon c (init us)) f >> unify (last us) a
-    go (TApp f a) (TFun b r) = unify f (TCon "->" [b]) >> unify a r
-    go (TFun b r) (TApp f a) = unify (TCon "->" [b]) f >> unify r a
+    go (TApp f a) (TApp g b) = inner f g >> inner a b
+    go (TApp f a) (TCon c us@(_ : _)) = inner f (TCon c (init us)) >> inner a (last us)
+    go (TCon c us@(_ : _)) (TApp f a) = inner (TCon c (init us)) f >> inner (last us) a
+    go (TApp f a) (TFun b r) = inner f (TCon "->" [b]) >> inner a r
+    go (TFun b r) (TApp f a) = inner (TCon "->" [b]) f >> inner r a
     go _ _ = do
       x' <- zonkT x
       y' <- zonkT y
-      throw ("type mismatch: expected " ++ pretty y' ++ ", got " ++ pretty x' ++ mismatchHint x' y')
+      wx <- zonkT (fst whole)
+      wy <- zonkT (snd whole)
+      let wholeTypes
+            | (wx, wy) == (x', y') = ""
+            | otherwise = "\n\nThe whole types:\n\n    expected: " ++ pretty wy ++ "\n         got: " ++ pretty wx
+      throw ("type mismatch: expected " ++ pretty y' ++ ", got " ++ pretty x' ++ wholeTypes ++ mismatchHint x' y')
     -- what turns one into the other, for mixes common enough to name
     mismatchHint got want = case hint of
       "" -> ""
@@ -186,7 +230,7 @@ substT = substTV
 newHole :: Pred -> TC Dict
 newHole p = do
   h <- next
-  modify (\s -> s {stWanted = (h, p, stLoc s) : stWanted s})
+  modify (\s -> s {stWanted = (h, p, stLoc s) : stWanted s, stArgOf = maybe id (IM.insert h) (stArg s) (stArgOf s)})
   pure (DHole h)
 
 -- | Fresh type variables for the scheme, and a hole for each constraint.
@@ -353,7 +397,15 @@ solveGen env gen0 = do
         else do
           ds <- concat <$> mapM step ws
           loop gen (deferred ++ ds)
-    step (h, IsIn c ts, l) = atLoc l $ do
+    -- a constraint that cannot hold says which argument it arose in, and
+    -- so do those its instance asks for
+    step w@(h, _, _) = do
+      note <- gets (IM.lookup h . stArgOf)
+      case note of
+        Nothing -> withArg Nothing (step' w)
+        Just n -> withArg (Just n) (step' w) `catchError` \(TcErr l cs m) ->
+          throwError (TcErr l cs (if "no instance" `isPrefixOf` m then inArgument n m else m))
+    step' (h, IsIn c ts, l) = atLoc l $ do
       p <- IsIn c <$> mapM zonkT ts
       let k = keyOf env p
       case [(g, d) | (g@(IsIn gc _), d) <- envGivens env, gc == c, keyOf env g == k] of

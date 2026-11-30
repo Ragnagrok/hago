@@ -30,6 +30,11 @@ type Loc = (FilePath, Int, Int)
 showLoc :: Loc -> String
 showLoc (f, l, c) = f ++ ":" ++ show l ++ ":" ++ show c
 
+-- | What separates the errors of one message that has several (the holes
+-- of a module), each quoted on its own: a character no source has.
+errorSeparator :: String
+errorSeparator = "\n\x1e"
+
 data Lit = LInt Integer | LDouble Double | LChar Char | LStr String
   deriving (Eq, Show, Data)
 

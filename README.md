@@ -80,9 +80,11 @@ answers, and a surprise is a surprise. So every choice goes through the same thr
 
 An error is written for whoever reads it, as Elm's are. Its first line is the place and what is
 wrong, `file:line:column: in f: ...`, as Go's tools and editors expect; then the line it is in,
-marked; then, after a blank line, what helps: which argument of which function, with its type,
-the name meant when one is misspelt, and a hint for the mixes that are common, the differences
-from Haskell first:
+marked; then, after a blank line, what helps: which argument of which function, with its type
+(also for a missing instance, found once the argument is checked: `map (+ 1) 5`), the whole
+types when they differ deep inside, the name meant when one is misspelt, and a hint for the
+mixes that are common, the differences from Haskell first. On a terminal the place, the marks
+and the hints are in colour, unless `NO_COLOR` is set:
 
 ```
 total.hgo:2:20: in total: type mismatch: expected Int, got Maybe Int
@@ -98,7 +100,7 @@ fromMaybe.
 A hole, `_` or a name that starts with `_` and is not defined, written where an expression
 goes, is an error that says what type goes there, what is in scope, and what fits: a local
 variable or a definition of the module or the Prelude with that type, as general as it.
-Every hole of the definition is reported together:
+Every hole of the module is reported, each on its own, in the order of the source:
 
 ```
 average.hgo:2:38: in average: hole: _ :: Double
@@ -353,7 +355,7 @@ every name each one exports, with its type and what it does:
 | `System.Exit` | `exitWith`, `exitSuccess`, `exitFailure`, which run the cleanups first |
 | `Numeric` | `showHex`, `showOct`, `showBin`, `showIntAtBase`, `showSigned`, `showFFloat`, `showEFloat`, `showGFloat` (what GHC gives, digit for digit), and `readHex`, `readOct`, `readDec`, `readSigned`, `readFloat`, which give a `Maybe` where Haskell gives a list |
 | `Control.Exception` | `try`, `evaluate`, `bracket`, `bracket_`, `finally`, `onException`: see [Failures and cleanup](#failures-and-cleanup) |
-| `Debug.Trace` | `trace`, `traceShow`, `traceId`, `traceShowId`, `traceM`, `traceShowM`: a message on standard error when a value is computed, in the order of the code (Hago is strict, and the message comes before what its value computes); and `todo`, which type checks as anything and, reached, fails with `TODO:` and its place, as Elm's `Debug.todo` |
+| `Debug.Trace` | `trace`, `traceShow`, `traceId`, `traceShowId`, `traceM`, `traceShowM`: a message on standard error when a value is computed, in the order of the code (Hago is strict, and the message comes before what its value computes); and `todo`, which type checks as anything and, reached, fails with `TODO:` and its place, as Elm's `Debug.todo`. `hago build`, `run` and `check` warn of each one left in the program |
 | `System.Random` | `StdGen` (SplitMix64), `mkStdGen`, `randomR`, `random`, `randomRs`, `randoms`, `split`; in IO `newStdGen`, `randomRIO`, seeded by the clock or by `HAGO_RANDOM_SEED` |
 | `Control.Concurrent` | `forkIO`, `threadDelay`, `yield`, `getNumCapabilities`; `MVar` with `takeMVar`, `putMVar`, `readMVar`, the `try` versions, `modifyMVar_`, `modifyMVar`, `withMVar` |
 | `Control.Concurrent.Channel` | Go's channels: `newChannel` (with the size of its buffer), `send`, `receive` (`Nothing` once closed), `close`, `receiveAll`, and `select` over `onReceive`, `onSend` and `after` |

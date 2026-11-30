@@ -9,7 +9,6 @@ module Hago.Typecheck (Checked (..), typecheckModule, programOf, primSchemes, pr
 
 import Data.Char (isAlphaNum, isUpper)
 import Hago.Suggest (didYouMean)
-import Data.Bifunctor (first)
 import Data.Data (Data, cast, gmapQ)
 import Data.Maybe (catMaybes, listToMaybe)
 
@@ -361,6 +360,7 @@ inferVarRaw env x = case M.lookup x (envVars env) of
     spelt <- gets (fst . stSpellings)
     throw ("not in scope: " ++ x ++ didYouMean x (S.toList (envLocal env) ++ spelt))
   Just (sc, self) -> do
+    when ("Debug.Trace." `L.isPrefixOf` x) (debugUse x)
     (t, targs, ds) <- instantiate sc
     case M.lookup x (envCalls env) of
       -- a local function moved to the top, called with the variables it uses
@@ -426,6 +426,7 @@ inferApp env expected e = do
     -- error "..." says where it is written, which a failure reports
     -- and so does Debug.Trace's todo, an error that says TODO:
     (EVar n, msg : rest) | n `elem` ["error", todoName], not (S.member n (envLocal env)), Just (file, line, col) <- firstLoc f -> do
+      when (n == todoName) (atLoc (firstLoc f) (debugUse n))
       r <- fresh
       cmsg <- check env (if n == todoName then EApp (EApp (EVar "++") (ELit (LStr "TODO: "))) msg else msg) tString
       let c = CApp (CVar "errorAt" (Inst [r] []) (tString ~> tString ~> r)) [CLit (LStr (file ++ ":" ++ show line ++ ":" ++ show col)), cmsg]
@@ -449,22 +450,21 @@ inferApp env expected e = do
       pure (CApp cf cargs, tr)
     -- a mismatch in an argument of a function of the program's or a
     -- library's says which argument, and the function's type
+    -- (and so does a constraint that arises in it and cannot hold, though it
+    -- is solved later: see withArg)
     argument :: Int -> TC a -> TC a
     argument i act = case unLoc (fst (spine e)) of
       EVar n | not (S.member n (envLocal env)), Just (sc, _) <- M.lookup n (envVars env) ->
-        act `catchError` \(TcErr l cs m) ->
-          if not ("type mismatch" `L.isPrefixOf` m) || "\n\nThis is " `L.isInfixOf` m
-            then throwError (TcErr l cs m)
-            else do
-              let name = unqual n
-                  operator = not (null name) && all (`elem` ("!#$%&*+./<=>?@\\^|-~:" :: String)) name
-                  which
-                    | operator && length (snd (spine e)) == 2 = (if i == 0 then "the left side of " else "the right side of ") ++ name
-                    | otherwise = "the " ++ ordinal i ++ " argument of " ++ name
-                  (headline, details) = break (== '\n') m
-              throwError (TcErr l cs (headline ++ "\n\nThis is " ++ which ++ ":\n\n    "
-                ++ (if operator then "(" ++ name ++ ")" else name) ++ " :: " ++ prettyScheme (envClasses env) sc ++ details))
-      _ -> act
+        let name = unqual n
+            operator = not (null name) && all (`elem` ("!#$%&*+./<=>?@\\^|-~:" :: String)) name
+            which
+              | operator && length (snd (spine e)) == 2 = (if i == 0 then "the left side of " else "the right side of ") ++ name
+              | otherwise = "the " ++ ordinal i ++ " argument of " ++ name
+            note = "\n\nThis is " ++ which ++ ":\n\n    " ++ (if operator then "(" ++ name ++ ")" else name)
+              ++ " :: " ++ prettyScheme (envClasses env) sc
+         in withArg (Just note) act `catchError` \(TcErr l cs m) ->
+              throwError (TcErr l cs (if "type mismatch" `L.isPrefixOf` m then inArgument note m else m))
+      _ -> withArg Nothing act
     ordinal i = case i of
       0 -> "first"
       1 -> "second"
@@ -490,6 +490,16 @@ inferApp env expected e = do
       ELam _ _ -> True
       _ -> False
 
+-- | A use of Debug.Trace, outside it, kept for the warning that it is left
+-- in the program.
+debugUse :: Name -> TC ()
+debugUse x = do
+  m <- gets stModule
+  l <- gets stLoc
+  case l of
+    Just here | m /= "Debug.Trace" -> modify (\s -> s {stDebug = (here, unqual x) : stDebug s})
+    _ -> pure ()
+
 -- | _, and a name that starts with _ and is not defined, are holes.
 isHole :: Name -> Bool
 isHole x = x == "_" || ("_" `L.isPrefixOf` x && length x > 1 && all (\c -> isAlphaNum c || c `elem` "_'") (drop 1 x))
@@ -498,20 +508,20 @@ isHole x = x == "_" || ("_" `L.isPrefixOf` x && length x > 1 && all (\c -> isAlp
 shownLocal :: Name -> Bool
 shownLocal v = not ("_" `L.isPrefixOf` v) && all (`notElem` "#%") v
 
--- | The holes of the definition just checked, if it has any: an error at
--- the first, with its type, what is in scope there, and what fits, then
--- the others with their types.
+-- | The holes of the definition just checked, each an error with its type,
+-- what is in scope there, and what fits. They are kept, and checking goes
+-- on, so the holes of every definition are reported together once the
+-- module is checked (see typecheckModule).
 reportHoles :: Env -> [Name] -> TC ()
-reportHoles env defining = gets (reverse . stHoles) >>= \case
-  [] -> pure ()
-  Hole l x t locals : others -> do
-    modify (\s -> s {stHoles = []})
+reportHoles env defining = do
+  holes <- gets (reverse . stHoles)
+  modify (\s -> s {stHoles = []})
+  forM_ holes $ \(Hole l x t locals) -> do
     t' <- zonkT t
     locals' <- forM locals $ \(v, Forall vs ps lt) -> (\lt' -> (v, Forall vs ps lt')) <$> zonkT lt
-    others' <- forM others $ \(Hole ol ox ot _) -> (,,) ol ox <$> zonkT ot
     fits <- fitsFor env defining t' locals'
     -- the types not known yet, named a, b, c... apart from those written
-    let named = nameMetas (t' : [lt | (_, Forall _ _ lt) <- locals'] ++ [ot | (_, _, ot) <- others'])
+    let named = nameMetas (t' : [lt | (_, Forall _ _ lt) <- locals'])
         shown (Forall _ ps ty) = context ps ++ pretty (named ty)
         context ps = case [unqual c ++ " " ++ unwords (map (prettyAtom . named) ts) | IsIn c ts <- ps] of
           [] -> ""
@@ -523,10 +533,10 @@ reportHoles env defining = gets (reverse . stHoles) >>= \case
         fitting = case fits of
           [] -> ""
           _ -> "\n\nWhat fits:\n\n" ++ L.intercalate "\n" ["    " ++ f | f <- fits]
-        more = case others' of
-          [] -> ""
-          _ -> "\n\nOther holes:\n\n" ++ L.intercalate "\n" ["    " ++ maybe "" ((++ ": ") . showLoc) ol ++ ox ++ " :: " ++ pretty (named ot) | (ol, ox, ot) <- others']
-    atLoc l $ throw ("hole: " ++ x ++ " :: " ++ pretty (named t') ++ inScope ++ fitting ++ more)
+    within <- gets (reverse . stIn)
+    here <- gets stLoc
+    let report = TcErr (maybe here Just l) within ("hole: " ++ x ++ " :: " ++ pretty (named t') ++ inScope ++ fitting)
+    modify (\s -> s {stReports = report : stReports s})
 
 -- | The types left unknown in some types, and the type variables the
 -- compiler names, as type variables a, b, c... apart from those written.
@@ -649,7 +659,7 @@ inferRunST env m = do
   -- has a state of its own, often s
   cm <- check env m p `catchError` \(TcErr l cs msg) ->
     throwError (TcErr l cs (if sk `L.isInfixOf` msg
-      then otherStates (replaceAll sk "s'" msg) ++ (if hint `L.isInfixOf` msg then "" else "\n" ++ hint)
+      then otherStates (replaceAll sk "s'" msg) ++ (if hint `L.isInfixOf` msg then "" else "\n\n" ++ hint)
       else msg))
   improve env
   r' <- zonkT r
@@ -1097,6 +1107,7 @@ data Checked = Checked
   , ckForeign :: M.Map Name Foreign
   , ckInstInfos :: [InstInfo]
   , ckBinds :: [TopBind]
+  , ckDebug :: [(Loc, Name)]              -- ^ where Debug.Trace is used, to warn that it is left
   }
   deriving (Show, Data)
 
@@ -1112,17 +1123,25 @@ instance Semigroup Checked where
     , ckForeign = M.union (ckForeign a) (ckForeign b)
     , ckInstInfos = ckInstInfos a ++ ckInstInfos b
     , ckBinds = ckBinds a ++ ckBinds b
+    , ckDebug = ckDebug a ++ ckDebug b
     }
 
 instance Monoid Checked where
-  mempty = Checked M.empty M.empty M.empty M.empty M.empty M.empty M.empty M.empty [] []
+  mempty = Checked M.empty M.empty M.empty M.empty M.empty M.empty M.empty M.empty [] [] []
 
 -- | Checks one module against what the modules before it give (its imports
 -- among them). Errors without a location of their own are reported against
 -- the module's file.
 typecheckModule :: FilePath -> Name -> ([Name], [Name]) -> Checked -> [Decl] -> Either String Checked
+--
+-- The holes of every definition are reported together, in the order of
+-- the source, unless there is another error, which is reported alone.
 typecheckModule file m spelt before ds =
-  first (formatErr file) (evalStateT (tcModule (file == "<interactive>") m before ds) (St 0 IM.empty [] IM.empty Nothing [] m spelt []))
+  case runStateT (tcModule (file == "<interactive>") m before ds) (initialSt m spelt) of
+    Left e -> Left (formatErr file e)
+    Right (ck, st) -> case L.sortOn (\(TcErr l _ _) -> fmap (\(_, line, col) -> (line, col)) l) (stReports st) of
+      [] -> Right ck {ckDebug = reverse (stDebug st)}
+      holes -> Left (L.intercalate errorSeparator (map (formatErr file) holes))
 
 -- | The whole program, from what every module gives.
 programOf :: Checked -> Program
@@ -1470,6 +1489,7 @@ tcModule interactive modName' before ds = do
     , ckForeign = progForeign prog
     , ckInstInfos = progInsts prog
     , ckBinds = progBinds prog
+    , ckDebug = []
     }
   where
     isTVar (TVar _) = True

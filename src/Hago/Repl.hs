@@ -471,7 +471,12 @@ report _ start offset input err = case location err of
   Just _ -> quoteSource err
   Nothing -> pure (clean' err)
   where
-    clean r = fromMaybe r (stripPrefix " in it:" r)
+    clean r = withoutWrapper (fromMaybe r (stripPrefix " in it:" r))
+    -- PAT <- ACTION runs the action through hagoIO, which is not what was typed
+    withoutWrapper t = case t of
+      _ | Just more <- stripPrefix "\n\nThis is the first argument of hagoIO:\n\n    hagoIO :: IO a -> IO a" t -> more
+      ch : more -> ch : withoutWrapper more
+      [] -> []
     clean' e = fromMaybe e (stripPrefix "<interactive>: in it:" e >>= Just . ("<interactive>:" ++))
     location e = case break (== ':') e of
       (path, ':' : more)

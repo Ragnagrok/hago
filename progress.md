@@ -577,8 +577,7 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
       `traceM`, `traceShowM`) is a runtime part of its own, `runtime/lib_debug.go`; no
       optimisation moves a call (statics are constructors only, and fusion keeps a call
       where it may fail). `todo msg` is `error ("TODO: " ++ msg)` at its own place
-      (`examples/trace.hgo`, `failing/todo.hgo`). Not done: the holes of the definitions
-      after the first one with holes; a count of the `todo`s and `trace`s left when compiling.
+      (`examples/trace.hgo`, `failing/todo.hgo`).
 - [x] **`|>`, the pipe of Elm, F# and OCaml, in the Prelude** (`infixl 1`, Haskell's `&`).
       The type checker reads `x |> f` as `f x`, as it reads `f $ x`, so a pipeline of list
       functions fuses into the same loop as the nested calls (the Go was diffed), a `Lazy`
@@ -586,9 +585,21 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
       keeps its `|>` (add at the end, as containers'); importing it unqualified is ambiguous
       with the Prelude's, and the error says `import Prelude hiding ((|>))`
       (`examples/pipelines.hgo`, `rejected/pipe-ambiguous.hgo`).
-- [ ] **Errors as Elm writes them, what is left:** a `no instance` that arises later than its
-      argument is checked (`map (+ 1) 5`) does not say which argument it is; a mismatch reports
-      the innermost types that differ, not the whole ones, when they are long; no colour.
+- [x] **Errors as Elm writes them, the rest.**
+      - A constraint that arises in an argument keeps which argument it is (`stArgOf`, by
+        dictionary hole), so a `no instance` found when it is solved, later, says it too:
+        `map (+ 1) 5` is "the second argument of map" (`rejected/hint-instance-argument.hgo`).
+      - A mismatch inside a type also shows the whole types (`unifyIn` carries them):
+        `expected Bool, got Char`, then `Map String [(Int, Maybe Bool)]` against
+        `... Maybe Char` (`rejected/mismatch-whole-types.hgo`).
+      - Colour on a terminal, unless `NO_COLOR` is set or `TERM=dumb`: the place bold, the
+        marks red, `warning:` yellow, `Hint:` bold (`reportError` in `Hago.Driver`).
+      - Every hole of the module, each with its own type, scope and fits, in the order of the
+        source; checking goes on past a hole, and another error is reported alone. Several
+        errors in one message are separated by `errorSeparator` and quoted each.
+      - `hago build`, `run` and `check` warn of each use of `Debug.Trace` left
+        (`file:line:col: warning: trace is still in the program`); the uses are kept in
+        `Checked`, so a module from the cache warns too.
 - [x] **What the garbage collector costs, and `Data.Map`** (2026-11-25). pprof had Go's
       collector marking at two thirds of the CPU of the `Data.Map` programs, and the nodes of
       the tree at 84 % to 97 % of what they allocated (2.3 GB for the sieve to a million): a

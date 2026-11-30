@@ -1,9 +1,13 @@
--- expects: rejected/hole-several.hgo:6:29: _start :: Map String Int
--- The holes of one definition are reported together.
+-- expects: rejected/hole-several.hgo:10:27: in average: hole: _count :: Int
+-- The holes of every definition are reported, each with its own type and
+-- what is in scope there, in the order of the source.
 import qualified Data.Map as Map
 
 wordCounts :: [String] -> Map.Map String Int
 wordCounts ws = foldr _step _start ws
 
+average :: [Int] -> Int
+average xs = sum xs `div` _count
+
 main :: IO ()
-main = print (wordCounts ["a"])
+main = print (wordCounts ["a"], average [1, 2])

@@ -1,0 +1,10 @@
+-- expects:          got: Map String [(Int, Maybe Char)]
+-- A mismatch deep inside a type names the types that differ, and the whole
+-- types they are in.
+import qualified Data.Map as Map
+
+count :: Map.Map String [(Int, Maybe Bool)] -> Int
+count = Map.size
+
+main :: IO ()
+main = print (count (Map.fromList [("a", [(1, Just 'c')])]))

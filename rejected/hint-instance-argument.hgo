@@ -1,0 +1,5 @@
+-- expects: This is the second argument of map:
+-- A constraint that cannot hold is found after the argument is checked, and
+-- the error still says which argument it arose in, and the function's type.
+main :: IO ()
+main = print (map (+ 1) 5)

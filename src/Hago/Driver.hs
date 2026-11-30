@@ -3,7 +3,7 @@
 -- | From a source file to Go source: loading modules, renaming, type
 -- synonyms, deriving, type checking, specialisation, newtype erasure, code
 -- generation.
-module Hago.Driver (Virtual, compileFile, checkFile, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, searchPath) where
+module Hago.Driver (Virtual, compileFile, checkFile, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, searchPath) where
 
 import Control.Applicative ((<|>))
 import Control.Monad (filterM, foldM)
@@ -30,6 +30,7 @@ import Hago.Core (ClassInfo (..))
 import Hago.TcMonad (InstHead (..))
 import System.Directory (doesFileExist, getCurrentDirectory)
 import System.Environment (lookupEnv)
+import System.IO (hIsTerminalDevice, hPutStrLn, stderr)
 import System.FilePath (joinPath, splitDirectories, splitSearchPath, takeDirectory, takeFileName, (<.>), (</>))
 
 preludeSource :: String
@@ -202,8 +203,46 @@ searchPath given = do
 compileFile :: [FilePath] -> FilePath -> IO (Either String String)
 compileFile dirs file = do
   checked <- checkProgram dirs M.empty file
+  either (const (pure ())) warnDebug checked
   cwd <- getCurrentDirectory
   either (fmap Left . quoteSource) (pure . Right) (checked >>= generateProgram (sourceLines cwd) file)
+
+-- | A warning on standard error for each use of Debug.Trace left in the
+-- program, which is for looking into a program, not for keeping in it.
+warnDebug :: [(Name, Checked)] -> IO ()
+warnDebug modules =
+  mapM_ (\(l, x) -> reportError (showLoc l ++ ": warning: " ++ x ++ " is still in the program (Debug.Trace)"))
+    (concatMap (ckDebug . snd) modules)
+
+-- | Writes an error or a warning on standard error, in colour when that is
+-- a terminal and NO_COLOR is not set (see no-color.org): the place bold,
+-- the marks under the code red, a warning yellow, a hint's label bold.
+reportError :: String -> IO ()
+reportError msg = do
+  tty <- hIsTerminalDevice stderr
+  noColour <- lookupEnv "NO_COLOR"
+  term <- lookupEnv "TERM"
+  let colour = tty && maybe True null noColour && term /= Just "dumb"
+  hPutStrLn stderr (if colour then colourise msg else msg)
+
+colourise :: String -> String
+colourise = intercalate "\n" . map line . lines
+  where
+    line l
+      | Just _ <- location l, (place, rest) <- splitPlace l = bold place ++ case stripPrefix " warning:" rest of
+          Just more -> " " ++ yellow "warning:" ++ more
+          Nothing -> rest
+      | '^' `elem` l, all (`elem` (" \t|^" :: String)) l, (before, marks) <- break (== '^') l = before ++ red marks
+      | Just rest <- stripPrefix "Hint:" l = bold "Hint:" ++ rest
+      | otherwise = l
+    -- file:line:column:
+    splitPlace l = case break (== ':') l of
+      (path, ':' : more) -> let (n, more') = break (== ':') more; (c, more'') = break (== ':') (drop 1 more')
+                             in (path ++ ":" ++ n ++ ":" ++ c ++ ":", drop 1 more'')
+      _ -> ("", l)
+    bold t = "\ESC[1m" ++ t ++ "\ESC[0m"
+    red t = "\ESC[1;31m" ++ t ++ "\ESC[0m"
+    yellow t = "\ESC[1;33m" ++ t ++ "\ESC[0m"
 
 -- | The files the Go's line directives name: a file of the program by its
 -- full path, and the Prelude and the library, which are compiled into
@@ -261,7 +300,10 @@ checkFile dirs file = do
     Right m -> case modName m of
       -- the Prelude has no header
       "Main" | takeFileName file == "Prelude.hgo" -> fmap (const ()) <$> checkUnits (file, src) M.empty "Prelude" [takeDirectory file] file
-      "Main" -> checkProgram dirs M.empty file >>= pure . (>>= duplicateInstances file . map snd)
+      "Main" -> do
+        checked <- checkProgram dirs M.empty file
+        either (const (pure ())) warnDebug checked
+        pure (checked >>= duplicateInstances file . map snd)
       name -> fmap (const ()) <$> checkUnits ("Prelude.hgo", preludeSource) M.empty name (rootOf name : dirs) file
   either (fmap Left . quoteSource) (pure . Right) result
   where
@@ -367,7 +409,21 @@ quoteSource err = case location err of
 
 -- | quoteSource, given the source of the file the error is in.
 quoteIn :: String -> String -> String
-quoteIn src err = case location err of
+quoteIn src err = intercalate "\n\n" (map (quoteOne src) (splitErrors err))
+
+-- | The errors of a message that has several.
+splitErrors :: String -> [String]
+splitErrors s = case breakOn s of
+  (a, Nothing) -> [a]
+  (a, Just rest) -> a : splitErrors rest
+  where
+    breakOn t
+      | Just rest <- stripPrefix errorSeparator t = ("", Just rest)
+      | c : more <- t = let (a, r) = breakOn more in (c : a, r)
+      | otherwise = ("", Nothing)
+
+quoteOne :: String -> String -> String
+quoteOne src err = case location err of
   Nothing -> err
   Just (_, l, c) -> case drop (l - 1) (lines src) of
       line : _ | l >= 1, c >= 1, c <= length line + 1 ->

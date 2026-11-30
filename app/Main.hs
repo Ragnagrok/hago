@@ -3,7 +3,7 @@
 module Main (main) where
 
 import Hago.Doc (documentLibrary)
-import Hago.Driver (checkFile, compileFile, libraryInterfaces, quoteSource, searchPath)
+import Hago.Driver (checkFile, compileFile, libraryInterfaces, quoteSource, reportError, searchPath)
 import Hago.Format (format)
 import Hago.Repl (repl)
 import Control.Exception (finally)
@@ -34,7 +34,7 @@ main = getArgs >>= \args -> case args of
   "build" : rest | (dirs, [file]) <- includes rest -> withPath dirs $ \path -> build path file (takeBaseName file ++ ".go") >> pure ()
   "build" : rest | (dirs, [file, "-o", out]) <- includes rest -> withPath dirs $ \path -> build path file out >> pure ()
   "run" : rest | (dirs, file : progArgs) <- leadingIncludes rest, not ("-" `isPrefixOf` file) -> withPath dirs $ \path -> run path file progArgs
-  "check" : rest | (dirs, [file]) <- includes rest -> withPath dirs $ \path -> checkFile path file >>= either (\err -> hPutStrLn stderr err >> exitFailure) pure
+  "check" : rest | (dirs, [file]) <- includes rest -> withPath dirs $ \path -> checkFile path file >>= either (\err -> reportError err >> exitFailure) pure
   ["doc"] -> doc ("docs" </> "library")
   ["doc", "-o", dir] -> doc dir
   "fmt" : "--check" : files@(_ : _) -> fmt True files
@@ -137,7 +137,7 @@ fmt checking files = do
     one file = do
       src <- readFile file
       case format file src of
-        Left err -> quoteSource err >>= hPutStrLn stderr >> pure False
+        Left err -> quoteSource err >>= reportError >> pure False
         Right out
           | out == src -> pure True
           | checking -> putStrLn (file ++ ": not formatted") >> pure False
@@ -147,7 +147,7 @@ build :: [FilePath] -> FilePath -> FilePath -> IO FilePath
 build path file out = do
   result <- compileFile path file
   case result of
-    Left err -> hPutStrLn stderr err >> exitFailure
+    Left err -> reportError err >> exitFailure
     Right go -> do
       writeFile out go
       gofmt <- findExecutable "gofmt"
