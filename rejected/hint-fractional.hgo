@@ -1,0 +1,3 @@
+-- expects: / divides fractional numbers: div divides Ints
+main :: IO ()
+main = print (10 / length [1, 2])

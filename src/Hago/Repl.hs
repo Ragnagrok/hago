@@ -19,7 +19,7 @@ import Hago.Driver (Virtual, checkProgram, checkProgramExports, generateProgram,
 import Hago.Parser (parseModule)
 import Hago.Rename (Renamed (..), Table (..))
 import Hago.Syntax
-import Hago.TcMonad (prettyAtom, pretty)
+import Hago.TcMonad (prettyAtom, pretty, prettyScheme)
 import Hago.Typecheck (Checked (..))
 import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
 import System.FilePath (takeBaseName, takeDirectory, (</>))
@@ -454,61 +454,6 @@ paramKinds ck name = case lookup name builtin of
       [ ("Int", []), ("Integer", []), ("Double", []), ("Float", []), ("Bool", []), ("Char", []), ("String", [])
       , ("()", []), ("[]", [0]), ("IO", [0]), ("Lazy", [0]), ("(->)", [0, 0]) ]
         ++ [("(" ++ replicate (n - 1) ',' ++ ")", replicate n 0) | n <- [2 .. 15]]
-
--- | A type with its constraints, as GHCi shows it: variables renamed in
--- the order they appear, a, b, c... for types and f, g, h... for type
--- constructors (m for a monad), and no constraint a superclass of another.
-prettyScheme :: M.Map Name ClassInfo -> Scheme -> String
-prettyScheme classes (Forall _ ps t) = context ++ pretty (rename t)
-  where
-    order = nub (varsOf t ++ concat [concatMap varsOf ts | IsIn _ ts <- ps])
-    applied = nub (heads t ++ concat [concatMap heads ts | IsIn _ ts <- ps])
-    monads = [v | IsIn c [TVar v] <- ps, unqual c == "Monad"]
-    names = M.fromList (pick order [] )
-    pick [] _ = []
-    pick (v : vs) used =
-      let pool
-            | v `elem` monads = ["m", "n"] ++ constructorNames
-            | v `elem` applied = constructorNames
-            | otherwise = map pure ['a' .. 'e'] ++ ["a" ++ show i | i <- [1 :: Int ..]]
-          name = head' [x | x <- pool, x `notElem` used]
-       in (v, name) : pick vs (name : used)
-    constructorNames = ["f", "g", "h"] ++ ["f" ++ show i | i <- [1 :: Int ..]]
-    head' xs = case xs of
-      x : _ -> x
-      [] -> "t"
-    rename = \case
-      TVar v -> TVar (M.findWithDefault v v names)
-      TCon c ts -> TCon c (map rename ts)
-      TFun a b -> TFun (rename a) (rename b)
-      TApp f x -> TApp (rename f) (rename x)
-      other -> other
-    varsOf = \case
-      TVar v -> [v]
-      TCon _ ts -> concatMap varsOf ts
-      TFun a b -> varsOf a ++ varsOf b
-      TApp f x -> varsOf f ++ varsOf x
-      _ -> []
-    heads = \case
-      TApp (TVar v) x -> v : heads x
-      TApp f x -> heads f ++ heads x
-      TCon _ ts -> concatMap heads ts
-      TFun a b -> heads a ++ heads b
-      _ -> []
-    -- the classes a class implies, itself not included
-    supers c = case M.lookup c classes of
-      Nothing -> []
-      Just ci -> let direct = [d | IsIn d _ <- clsSupers ci] in direct ++ concatMap supers direct
-    implied (IsIn c ts) = or [c `elem` supers d | IsIn d ts' <- ps, ts' == ts, d /= c]
-    position (IsIn _ ts) = case concatMap varsOf ts of
-      v : _ -> length (takeWhile (/= v) order)
-      [] -> 0
-    kept = sortOn position (nub (filter (not . implied) ps))
-    preds = [unqual c ++ " " ++ unwords (map (prettyAtom . rename) ts) | IsIn c ts <- kept]
-    context = case preds of
-      [] -> ""
-      [p] -> p ++ " => "
-      _ -> "(" ++ intercalate ", " preds ++ ") => "
 
 -- | An error, with a place in the prompt's module moved to the place in what
 -- was typed: line l of the module is the input's first line, whose text

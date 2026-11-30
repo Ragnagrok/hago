@@ -1,0 +1,7 @@
+-- expects: in Hago head, last, (!!), lookup and read give a Maybe
+-- What Haskell gives as a value and fails without, Hago gives as a Maybe.
+total :: [Int] -> Int
+total xs = head xs + 1
+
+main :: IO ()
+main = print (total [1, 2])

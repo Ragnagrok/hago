@@ -7,7 +7,7 @@ module Hago.Driver (Virtual, compileFile, checkFile, checkProgram, checkProgramE
 
 import Control.Applicative ((<|>))
 import Control.Monad (filterM, foldM)
-import Data.Char (isAlphaNum, isDigit)
+import Data.Char (isAlphaNum, isDigit, isUpper)
 import Data.List (intercalate, isPrefixOf, stripPrefix)
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -169,11 +169,11 @@ tupleInstances = unlines (concatMap instances [2 .. maxTuple])
 -- | Compiles one module, given what its imports give.
 compileModule :: Iface -> (FilePath, Module) -> Either String Iface
 compileModule before (path, m) = do
-  (renamed, rn) <- renameModule (ifRenamed before) m
+  (renamed, rn, spelt) <- renameModule (ifRenamed before) m
   expanded <- expandSynonyms (ifSynonyms before) renamed
   decls <- expandDeriving (ifDatas before) expanded
   maybe (pure ()) Left (fixityConflict (ifFixities before) decls)
-  checked <- typecheckModule path (modName m) (ifChecked before) (resolveFixity (ifFixities before) decls)
+  checked <- typecheckModule path (modName m) spelt (ifChecked before) (resolveFixity (ifFixities before) decls)
   -- the types whose constructors the module exports, for deriving instance elsewhere
   let exported = maybe S.empty (S.fromList . M.elems . tVals) (M.lookup (modName m) (rnExports rn))
       datas = M.fromList [(ddName d, d) | DData d <- expanded, ddForeign d == Nothing, not (null (ddCons d)), and [S.member k exported | ConDecl k _ _ <- ddCons d]]
@@ -378,13 +378,36 @@ quoteIn src err = case location err of
               , pad ++ " |"
               , n ++ " | " ++ line
               , pad ++ " | " ++ map (\ch -> if ch == '\t' then '\t' else ' ') (take (c - 1) line) ++ replicate (tokenWidth rest) '^' ]
-              ++ details
+              ++ wrapped details
       _ -> err
   where
-    -- a word, an operator, or a field access like .name
+    -- the paragraphs after the quote at 90 columns; indented lines, code,
+    -- as they are
+    wrapped d = intercalate "\n" (map wrapLine (splitLines (paragraph d)))
+    -- what follows the quote starts after a blank line
+    paragraph d = case d of
+      '\n' : '\n' : _ -> d
+      '\n' : _ -> '\n' : d
+      _ -> d
+    splitLines t = case break (== '\n') t of
+      (a, _ : b) -> a : splitLines b
+      (a, []) -> [a]
+    wrapLine l
+      | length l <= 90 || take 1 l == " " = l
+      | otherwise = intercalate "\n" (fill (words l))
+    fill = go ""
+      where
+        go cur [] = [cur | not (null cur)]
+        go "" (w : ws) = go w ws
+        go cur (w : ws)
+          | length cur + 1 + length w > 90 = cur : go w ws
+          | otherwise = go (cur ++ " " ++ w) ws
+    -- a word, a qualified name like Map.lookup, an operator, or a field
+    -- access like .name
     tokenWidth rest = case rest of
       '.' : more@(ch : _) | isWordChar ch -> 1 + length (takeWhile isWordChar more)
       ch : _
+        | isUpper ch, (w, '.' : more@(c2 : _)) <- span isWordChar rest, isWordChar c2 || isSymbolChar c2 -> length w + 1 + tokenWidth more
         | isWordChar ch -> length (takeWhile isWordChar rest)
         | isSymbolChar ch -> length (takeWhile isSymbolChar rest)
       _ -> 1

@@ -78,6 +78,23 @@ answers, and a surprise is a surprise. So every choice goes through the same thr
    ignored.
 3. **Is porting still mechanical?** A change in one place, which the compiler leads you to.
 
+An error is written for whoever reads it, as Elm's are. Its first line is the place and what is
+wrong, `file:line:column: in f: ...`, as Go's tools and editors expect; then the line it is in,
+marked; then, after a blank line, what helps: which argument of which function, with its type,
+the name meant when one is misspelt, and a hint for the mixes that are common, the differences
+from Haskell first:
+
+```
+total.hgo:2:20: in total: type mismatch: expected Int, got Maybe Int
+  |
+2 | total xs = head xs + 1
+  |                    ^
+
+Hint: a Maybe Int is not an Int: in Hago head, last, (!!), lookup and read give a Maybe,
+which is Nothing when there is no value. Match it with case, or give a default with
+fromMaybe.
+```
+
 Where today's Haskell has improved on the Report, Hago follows today's Haskell (GHC2021 and
 GHC2024): `1_000_000`, `0b1010`, strings over several lines in `"""`, a `case` with no
 alternatives, and `f !x = ...`, which GHC reads as a bang pattern and the Report as a

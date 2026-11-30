@@ -10,7 +10,7 @@ import Control.Monad.Except
 import Control.Monad.State
 import Data.Data (Data)
 import qualified Data.IntMap as IM
-import Data.List (intercalate, isPrefixOf, nub)
+import Data.List (intercalate, isPrefixOf, nub, sortOn)
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Hago.Core
@@ -51,6 +51,7 @@ data St = St
   , stLoc :: Maybe Loc                     -- ^ the innermost expression or pattern being checked
   , stLifted :: [(TopBind, [Name])]        -- ^ local functions moved to the top, with their own type variables
   , stModule :: Name                       -- ^ the module being checked, which names what it moves to the top
+  , stSpellings :: ([Name], [Name])        -- ^ how each value, and each type or class, in scope at the top can be written, to suggest
   }
 
 -- | An error: where, inside which definitions (outermost first), and what.
@@ -125,12 +126,37 @@ unify x y = do
     go _ _ = do
       x' <- zonkT x
       y' <- zonkT y
-      throw ("type mismatch: expected " ++ pretty y' ++ ", got " ++ pretty x' ++ stringHint x' y')
-    -- a String where a list or a Foldable is expected, or the other way round
-    stringHint a b
-      | isString a && listLike b || isString b && listLike a =
-          "\na String is not a list: unpack turns it into a [Char], and pack turns one back"
-      | otherwise = ""
+      throw ("type mismatch: expected " ++ pretty y' ++ ", got " ++ pretty x' ++ mismatchHint x' y')
+    -- what turns one into the other, for mixes common enough to name
+    mismatchHint got want = case hint of
+      "" -> ""
+      h -> "\n\nHint: " ++ h
+      where
+        hint
+          | isString got && listLike want || isString want && listLike got =
+              "a String is not a list: unpack turns it into a [Char], and pack turns one back."
+          | TCon "Maybe" [t] <- got, t == want =
+              article got ++ " is not " ++ article want ++ ": in Hago head, last, (!!), lookup and read give a Maybe, \
+              \which is Nothing when there is no value. Match it with case, or give a default with fromMaybe."
+          | TCon "Maybe" [t] <- want, t == got = "Just turns a value into " ++ article want ++ "."
+          | got == tInt, want == tDouble = "fromIntegral turns an Int into a Double."
+          | got == tDouble, want == tInt = "round, truncate, floor and ceiling turn a Double into an Int."
+          | want == TCon "String" [], got `elem` [tInt, tDouble, tBool, tChar] = "show turns " ++ article got ++ " into a String."
+          | TCon "IO" [t] <- got, t == want =
+              "an action is not its result: in a do block, x <- action runs it and names what it gives."
+          | TCon "IO" [t] <- want, t == got = "pure turns a value into an action that gives it."
+          | TFun _ _ <- got, resultOf got == want = "a function is not its result: is an argument missing?"
+          | TFun _ _ <- want, notFun got = "this is a value, where a function is expected: is it given too many arguments?"
+          | otherwise = ""
+    article t = let w = pretty t in (if take 1 w `elem` map pure "AEIOU" then "an " else "a ") ++ w
+    resultOf = \case
+      TFun _ r -> resultOf r
+      t -> t
+    notFun = \case
+      TFun _ _ -> False
+      TMeta _ -> False
+      TVar _ -> False
+      _ -> True
     isString t = t == TCon "String" []
     listLike = \case
       TCon "[]" [_] -> True
@@ -346,7 +372,7 @@ solveGen env gen0 = do
           _ | c == "Data.HashTable.Key" ->
                 throw ("no instance for " ++ showPred p ++ ": the keys of a hash table are the types Go compares \
                        \by value (Int, Char, String, Bool, () and tuples of them); use a Data.Map for other keys")
-          _ -> throw ("no instance for " ++ showPred p)
+          _ -> throw ("no instance for " ++ showPred p ++ instanceHint p)
     finish gen deferred = do
       -- two waiting constraints of a class on the same type agree on the rest
       let tied = [(h, p) | (h, p@(IsIn _ (_ : _ : _)), _) <- deferred]
@@ -443,3 +469,81 @@ prettyAtom t = case t of
   TFun _ _ -> "(" ++ pretty t ++ ")"
   TApp _ _ -> "(" ++ pretty t ++ ")"
   _ -> pretty t
+
+-- | A type with its constraints, as GHCi shows it: variables renamed in
+-- the order they appear, a, b, c... for types and f, g, h... for type
+-- constructors (m for a monad), and no constraint a superclass of another.
+prettyScheme :: M.Map Name ClassInfo -> Scheme -> String
+prettyScheme classes (Forall _ ps t) = context ++ pretty (rename t)
+  where
+    order = nub (varsOf t ++ concat [concatMap varsOf ts | IsIn _ ts <- ps])
+    applied = nub (heads t ++ concat [concatMap heads ts | IsIn _ ts <- ps])
+    monads = [v | IsIn c [TVar v] <- ps, unqual c == "Monad"]
+    names = M.fromList (pick order [] )
+    pick [] _ = []
+    pick (v : vs) used =
+      let pool
+            | v `elem` monads = ["m", "n"] ++ constructorNames
+            | v `elem` applied = constructorNames
+            | otherwise = map pure ['a' .. 'e'] ++ ["a" ++ show i | i <- [1 :: Int ..]]
+          name = head' [x | x <- pool, x `notElem` used]
+       in (v, name) : pick vs (name : used)
+    constructorNames = ["f", "g", "h"] ++ ["f" ++ show i | i <- [1 :: Int ..]]
+    head' xs = case xs of
+      x : _ -> x
+      [] -> "t"
+    rename = \case
+      TVar v -> TVar (M.findWithDefault v v names)
+      TCon c ts -> TCon c (map rename ts)
+      TFun a b -> TFun (rename a) (rename b)
+      TApp f x -> TApp (rename f) (rename x)
+      other -> other
+    varsOf = \case
+      TVar v -> [v]
+      TCon _ ts -> concatMap varsOf ts
+      TFun a b -> varsOf a ++ varsOf b
+      TApp f x -> varsOf f ++ varsOf x
+      _ -> []
+    heads = \case
+      TApp (TVar v) x -> v : heads x
+      TApp f x -> heads f ++ heads x
+      TCon _ ts -> concatMap heads ts
+      TFun a b -> heads a ++ heads b
+      _ -> []
+    -- the classes a class implies, itself not included
+    supers c = case M.lookup c classes of
+      Nothing -> []
+      Just ci -> let direct = [d | IsIn d _ <- clsSupers ci] in direct ++ concatMap supers direct
+    implied (IsIn c ts) = or [c `elem` supers d | IsIn d ts' <- ps, ts' == ts, d /= c]
+    position (IsIn _ ts) = case concatMap varsOf ts of
+      v : _ -> length (takeWhile (/= v) order)
+      [] -> 0
+    kept = sortOn position (nub (filter (not . implied) ps))
+    preds = [unqual c ++ " " ++ unwords (map (prettyAtom . rename) ts) | IsIn c ts <- kept]
+    context = case preds of
+      [] -> ""
+      [p] -> p ++ " => "
+      _ -> "(" ++ intercalate ", " preds ++ ") => "
+
+-- | Why a common class is missing for a type, and what was likely meant.
+instanceHint :: Pred -> String
+instanceHint (IsIn c ts) = case (unqual c, ts) of
+  (cls, [t])
+    | cls `elem` ["Num", "Fractional", "Integral", "Real", "RealFrac", "Floating"], nonNumber t ->
+        hint (what t ++ " is used as a number here (a literal such as 3, or +, -, * or / on it), and it is not one. \
+              \Is a number in the wrong place, or are the arguments in the wrong order?")
+    | cls `elem` ["Fractional", "Floating", "RealFrac"], t `elem` [tInt, TCon "Integer" []] ->
+        hint ("/ divides fractional numbers: div divides " ++ pretty t ++ "s, and fromIntegral turns one into a Double.")
+    | cls `elem` ["Show", "Eq", "Ord"], TFun _ _ <- t ->
+        hint ("a function cannot be " ++ (if cls == "Show" then "shown" else "compared") ++ ": is an argument missing?")
+  _ -> ""
+  where
+    hint h = "\n\nHint: " ++ h
+    what = \case
+      TCon "[]" _ -> "a list"
+      TCon k _ | tupleArity k /= Nothing -> "a tuple"
+      t -> let w = pretty t in (if take 1 w `elem` map pure "AEIOU" then "an " else "a ") ++ w
+    nonNumber = \case
+      TCon k _ -> k `elem` ["[]", "String", "Bool", "Char", "Maybe", "Either", "()", "IO"] || tupleArity k /= Nothing
+      TFun _ _ -> True
+      _ -> False

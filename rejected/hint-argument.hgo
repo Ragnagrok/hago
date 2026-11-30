@@ -1,0 +1,8 @@
+-- expects: This is the right side of ++:
+-- A mismatch in an argument says which, with the function's type, and how
+-- to turn one type into the other.
+greet :: String -> Int -> String
+greet name age = "Hi " ++ name ++ ", you are " ++ age
+
+main :: IO ()
+main = putStrLn (greet "Ana" 30)

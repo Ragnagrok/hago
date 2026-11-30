@@ -7,6 +7,9 @@ hago> 5 + "llama"
   |
 1 | 5 + "llama"
   | ^
+
+Hint: a String is used as a number here (a literal such as 3, or +, -, * or / on it), and
+it is not one. Is a number in the wrong place, or are the arguments in the wrong order?
 hago> :t (+)
 (+) :: Num a => a -> a -> a
 hago> :t pure 3
@@ -59,6 +62,8 @@ hago> 1 +
   |
 1 | 1 +
   |   ^
+
 unexpected operator +
-expecting field access, the start of a block, identifier, constructor, literal, "[", "(", "\\case", "\\", "let", "if", "case", "do", "::", "where", a new line or the end of a block
+expecting field access, the start of a block, identifier, constructor, literal, "[", "(",
+"\\case", "\\", "let", "if", "case", "do", "::", "where", a new line or the end of a block
 hago> :quit

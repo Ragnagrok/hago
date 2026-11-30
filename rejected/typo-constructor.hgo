@@ -1,0 +1,10 @@
+-- expects: Did you mean Circle?
+-- A constructor suggests constructors, not types or functions.
+data Shape = Circle Double | Square Double
+
+area :: Shape -> Double
+area (Circel r) = 3 * r * r
+area (Square a) = a * a
+
+main :: IO ()
+main = print (area (Circle 1))

@@ -1,0 +1,6 @@
+-- expects: Did you mean Map.lookup?
+-- A qualified name suggests the names of the same module or alias.
+import qualified Data.Map as Map
+
+main :: IO ()
+main = print (Map.lookpu 1 (Map.fromList [(1, "one")]))

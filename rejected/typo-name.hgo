@@ -1,0 +1,4 @@
+-- expects: Did you mean length?
+-- A name that is not defined, one letter swap away from one that is.
+main :: IO ()
+main = print (lenght [1, 2, 3])

@@ -12,6 +12,7 @@ module Hago.Rename (Table (..), Renamed (..), renameModule, moduleQualify) where
 
 import Control.Monad
 import Data.List (intercalate, nub, sort)
+import Hago.Suggest (didYouMean)
 import qualified Data.Map as M
 import Data.Maybe (fromMaybe)
 import qualified Data.Set as S
@@ -138,7 +139,10 @@ instance Monoid Renamed where
 -- dependencies come first, so what a module exports, which can include what
 -- it imports, is known before anyone imports it. Returns the declarations
 -- and what the module gives.
-renameModule :: Renamed -> Module -> Rn ([Decl], Renamed)
+-- | The declarations renamed, what the module gives the ones after it, and
+-- every way a value in scope at its top can be written, for errors to
+-- suggest.
+renameModule :: Renamed -> Module -> Rn ([Decl], Renamed, ([Name], [Name]))
 renameModule before m = do
   let ownTable = tableOf m
       q = moduleQualify (modName m)
@@ -151,8 +155,8 @@ renameModule before m = do
       fields = M.unionWith (++) (rnFields before) ownFields
   brought <- importsOf (rnExports before) m
   exports <- exportsOf children brought ownTable m
-  ds <- renameDecls (M.insert (modName m) exports (rnExports before)) brought fields ownTable m
-  pure (ds, Renamed (M.singleton (modName m) exports) ownChildren ownFields)
+  (ds, spelt) <- renameDecls (M.insert (modName m) exports (rnExports before)) brought fields ownTable m
+  pure (ds, Renamed (M.singleton (modName m) exports) ownChildren ownFields, spelt)
 
 -- | Each import of a module, with what it brings.
 importsOf :: M.Map Name Table -> Module -> Rn [(Import, (M.Map Name Name, M.Map Name Name))]
@@ -177,7 +181,7 @@ importsOf exportTables m = do
 
 -- | The fields of a record type can be used wherever one of its constructors
 -- is in scope, qualified or not: a type exported abstractly keeps them hidden.
-renameDecls :: M.Map Name Table -> [(Import, (M.Map Name Name, M.Map Name Name))] -> M.Map Name [(Name, [Name])] -> Table -> Module -> Rn [Decl]
+renameDecls :: M.Map Name Table -> [(Import, (M.Map Name Name, M.Map Name Name))] -> M.Map Name [(Name, [Name])] -> Table -> Module -> Rn ([Decl], ([Name], [Name]))
 renameDecls exportTables brought fields ownTable m = do
   let prelude = M.findWithDefault (Table M.empty M.empty M.empty) "Prelude" exportTables
       unq f = M.fromListWith (++) [(k, [v]) | (imp, bs) <- brought, not (impQualified imp), (k, v) <- M.toList (f bs)]
@@ -198,7 +202,15 @@ renameDecls exportTables brought fields ownTable m = do
         , scModule = modName m
         }
       visible = S.fromList (M.elems (tVals ownTable) ++ concat (M.elems (unq fst)) ++ M.elems (qual fst))
-  mapM (topDecl scope) (modDecls m)
+  ds <- mapM (topDecl scope) (modDecls m)
+  pure (ds, spellings scope)
+
+-- | The ways the values in scope, and the types and classes, can be written:
+-- unqualified, and qualified by each module or alias that brings them.
+spellings :: Scope -> ([Name], [Name])
+spellings sc =
+  ( M.keys (scOwnVals sc) ++ M.keys (scVals sc) ++ [q ++ "." ++ n | (q, n) <- M.keys (scQVals sc)]
+  , M.keys (scOwnTypes sc) ++ M.keys (scTypes sc) ++ [q ++ "." ++ n | (q, n) <- M.keys (scQTypes sc)] )
 
 -- Resolution ----------------------------------------------------------------------
 
@@ -216,7 +228,7 @@ resolveVal sc x
         Just i -> pure i
         -- the Prelude also reaches the primitives and built-in constructors
         Nothing | q == "Prelude" -> pure n
-        Nothing -> failAt sc ("not in scope: " ++ x)
+        Nothing -> failAt sc ("not in scope: " ++ x ++ didYouMean x [q' ++ "." ++ n' | (q', n') <- M.keys (scQVals sc), q' == q])
   where
     pick n = \case
       -- a field used as a function, as Haskell's are
@@ -239,7 +251,7 @@ resolveType sc x = case splitQual x of
   (Just q, n) -> case M.lookup (q, n) (scQTypes sc) of
     Just i -> pure i
     Nothing | q == "Prelude" -> pure n
-    Nothing -> failAt sc ("not in scope: " ++ x)
+    Nothing -> failAt sc ("not in scope: " ++ x ++ didYouMean x [q' ++ "." ++ n' | (q', n') <- M.keys (scQTypes sc), q' == q])
 
 own :: Scope -> Name -> Name
 own sc = moduleQualify (scModule sc)

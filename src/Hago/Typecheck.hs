@@ -7,6 +7,8 @@
 -- where a @t@ is expected is forced. Constraints become dictionaries.
 module Hago.Typecheck (Checked (..), typecheckModule, programOf, primSchemes, pretty, instanceText, overlappingHeads) where
 
+import Data.Char (isUpper)
+import Hago.Suggest (didYouMean)
 import Data.Bifunctor (first)
 import Data.Data (Data, cast, gmapQ)
 import Data.Maybe (catMaybes, listToMaybe)
@@ -116,7 +118,11 @@ fromSType env vars = go
     go (STFun a b) = TFun <$> go a <*> go b
     go (STApp h ts) = foldl tApp <$> go h <*> mapM go ts
     go (STCon c ts) = case M.lookup c (envTypes env) of
-      Nothing -> throw (maybe ("unknown type: " ++ c) tooBig (tupleArity c))
+      Nothing -> do
+        spelt <- gets (snd . stSpellings)
+        -- the built-in types are not in the renamer's tables
+        let builtin = [n | n <- M.keys (envTypes env), '.' `notElem` n]
+        throw (maybe ("unknown type: " ++ c ++ didYouMean c (spelt ++ builtin)) tooBig (tupleArity c))
       Just n
         | length ts > n -> throw ("type " ++ c ++ " expects " ++ show n ++ " arguments")
         | otherwise -> norm . TCon c <$> mapM go ts
@@ -130,7 +136,9 @@ rigid st = M.fromList [(v, TVar v) | v <- stypeVars st]
 -- type, as in MonadState Int m).
 contextPreds :: Env -> M.Map Name Type -> Context -> TC [Pred]
 contextPreds env vars ctx = forM ctx $ \(c, sts) -> case M.lookup c (envClasses env) of
-  Nothing -> throw ("unknown class: " ++ c)
+  Nothing -> do
+    spelt <- gets (snd . stSpellings)
+    throw ("unknown class: " ++ c ++ didYouMean c spelt)
   Just ci -> do
     unless (length sts == length (clsVars ci)) (throw (classArity c ci (length sts)))
     ts <- mapM (fromSType env vars) sts
@@ -148,7 +156,15 @@ contextVars ctx = nub (concatMap stypeVars (concatMap snd ctx))
 -- Constructors ---------------------------------------------------------------------
 
 lookupCon :: Env -> Name -> TC ConInfo
-lookupCon env k = maybe (throw (maybe ("unknown constructor: " ++ k) tooBig (tupleArity k))) pure (M.lookup k (envCons env))
+lookupCon env k = case M.lookup k (envCons env) of
+  Just ci -> pure ci
+  Nothing -> do
+    spelt <- gets (fst . stSpellings)
+    throw (maybe ("unknown constructor: " ++ k ++ didYouMean k [n | n <- spelt, conLike (reverse (takeWhile (/= '.') (reverse n)))]) tooBig (tupleArity k))
+  where
+    conLike = \case
+      c : _ -> isUpper c || c == ':'
+      [] -> False
 
 tooBig :: Int -> String
 tooBig n = "a tuple has at most " ++ show maxTuple ++ " elements, and this one has " ++ show n ++ ": use a record instead"
@@ -333,7 +349,9 @@ inferVarRaw env x
       throw "runST must be applied to its argument, as in runST (do ...) or runST $ do ...: \
             \Haskell gives it the type (forall s. ST s a) -> a, which no variable can have here"
 inferVarRaw env x = case M.lookup x (envVars env) of
-  Nothing -> throw ("not in scope: " ++ x)
+  Nothing -> do
+    spelt <- gets (fst . stSpellings)
+    throw ("not in scope: " ++ x ++ didYouMean x (S.toList (envLocal env) ++ spelt))
   Just (sc, self) -> do
     (t, targs, ds) <- instantiate sc
     case M.lookup x (envCalls env) of
@@ -409,26 +427,51 @@ inferApp env expected e = do
       applyTo cf tf args
   where
     applyTo cf tf args = do
-      (slots, tr) <- walk tf args
+      (slots, tr) <- walk (0 :: Int) tf args
       when (any isLeftSlot slots) $ do
         forM_ expected $ \ex -> do
           tr' <- zonkT tr
           ex' <- zonkT ex
           unless (lazyMismatch tr' ex' || isLazy tr' || isLazy ex') (unify tr' ex')
         improve env
-      cargs <- mapM (either (uncurry (check env)) pure) slots
+      cargs <- forM (zip [0 ..] slots) $ \(i, slot) -> either (\(a, p) -> argument i (check env a p)) pure slot
       pure (CApp cf cargs, tr)
+    -- a mismatch in an argument of a function of the program's or a
+    -- library's says which argument, and the function's type
+    argument :: Int -> TC a -> TC a
+    argument i act = case unLoc (fst (spine e)) of
+      EVar n | not (S.member n (envLocal env)), Just (sc, _) <- M.lookup n (envVars env) ->
+        act `catchError` \(TcErr l cs m) ->
+          if not ("type mismatch" `L.isPrefixOf` m) || "\n\nThis is " `L.isInfixOf` m
+            then throwError (TcErr l cs m)
+            else do
+              let name = unqual n
+                  operator = not (null name) && all (`elem` ("!#$%&*+./<=>?@\\^|-~:" :: String)) name
+                  which
+                    | operator && length (snd (spine e)) == 2 = (if i == 0 then "the left side of " else "the right side of ") ++ name
+                    | otherwise = "the " ++ ordinal i ++ " argument of " ++ name
+                  (headline, details) = break (== '\n') m
+              throwError (TcErr l cs (headline ++ "\n\nThis is " ++ which ++ ":\n\n    "
+                ++ (if operator then "(" ++ name ++ ")" else name) ++ " :: " ++ prettyScheme (envClasses env) sc ++ details))
+      _ -> act
+    ordinal i = case i of
+      0 -> "first"
+      1 -> "second"
+      2 -> "third"
+      3 -> "fourth"
+      4 -> "fifth"
+      _ -> show (i + 1) ++ "th"
     spine (EApp g a) = let (h, as) = spine g in (h, as ++ [a])
     spine x = (x, [])
     -- A lambda argument is checked after the other arguments, so in
     -- map (.name) people the type of people says which name is meant, and
     -- after the result type, so in get >>= \n -> ... the state's type is
     -- known.
-    walk t [] = pure ([], t)
-    walk t (a : as) = do
+    walk _ t [] = pure ([], t)
+    walk i t (a : as) = do
       (p, r) <- splitArrow t
-      slot <- if isLam a then pure (Left (a, p)) else Right <$> check env a p
-      (rest, tr) <- walk r as
+      slot <- if isLam a then pure (Left (a, p)) else Right <$> argument i (check env a p)
+      (rest, tr) <- walk (i + 1) r as
       pure (slot : rest, tr)
     isLeftSlot = either (const True) (const False)
     isLam = \case
@@ -937,9 +980,9 @@ instance Monoid Checked where
 -- | Checks one module against what the modules before it give (its imports
 -- among them). Errors without a location of their own are reported against
 -- the module's file.
-typecheckModule :: FilePath -> Name -> Checked -> [Decl] -> Either String Checked
-typecheckModule file m before ds =
-  first (formatErr file) (evalStateT (tcModule (file == "<interactive>") m before ds) (St 0 IM.empty [] IM.empty Nothing [] m))
+typecheckModule :: FilePath -> Name -> ([Name], [Name]) -> Checked -> [Decl] -> Either String Checked
+typecheckModule file m spelt before ds =
+  first (formatErr file) (evalStateT (tcModule (file == "<interactive>") m before ds) (St 0 IM.empty [] IM.empty Nothing [] m spelt))
 
 -- | The whole program, from what every module gives.
 programOf :: Checked -> Program

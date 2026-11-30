@@ -556,6 +556,19 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
       functions instead of deferred cells. A parser value made of combinators
       (`document = spaces *> value <* eof`) makes its closures on each call instead of once,
       as in GHC; a `State` action point-free, called five million times, takes the same time.
+- [x] **Errors as Elm writes them, first part.** The first line stays `file:line:column: ...`
+      (Go's tools and editors read it); after the quoted line, a blank line and what helps,
+      wrapped at 90 columns. A name, type, class or constructor not in scope suggests the
+      closest written in scope (`Did you mean length?`; a swap of two letters is one edit, and
+      only the closest are shown; `Map.lookpu` suggests `Map.lookup`). A mismatch in an argument
+      of a known function says which (`This is the right side of ++:`) with the function's type.
+      Hints for the common mixes: a `Maybe` where its value is expected (Hago's `head`, `last`,
+      `(!!)`, `lookup` and `read`), `Int` and `Double`, a value where a `String` is, an action
+      and its result, a missing or extra argument; a list, tuple or `String` used as a number,
+      `/` on `Int`s, a function shown or compared. `rejected/typo-*.hgo`, `rejected/hint-*.hgo`.
+- [ ] **Errors as Elm writes them, what is left:** a `no instance` that arises later than its
+      argument is checked (`map (+ 1) 5`) does not say which argument it is; a mismatch reports
+      the innermost types that differ, not the whole ones, when they are long; no colour.
 - [x] **What the garbage collector costs, and `Data.Map`** (2026-11-25). pprof had Go's
       collector marking at two thirds of the CPU of the `Data.Map` programs, and the nodes of
       the tree at 84 % to 97 % of what they allocated (2.3 GB for the sieve to a million): a

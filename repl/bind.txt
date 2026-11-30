@@ -29,12 +29,16 @@ hago> Just n <- pure (Just 3)
   |
 1 | Just n <- pure (Just 3)
   | ^^^^
+
 match it with case instead, to say what happens with the others
 hago> (a, b) <- pure 3
 <interactive>:1:1: no instance for Num (_, _)
   |
 1 | (a, b) <- pure 3
   | ^
+
+Hint: a tuple is used as a number here (a literal such as 3, or +, -, * or / on it), and
+it is not one. Is a number in the wrong place, or are the arguments in the wrong order?
 hago> y <- 3
 <interactive>: on the right of <- goes an action, and 3 :: Num a => a is not one
 let y = 3 names a value
