@@ -16,7 +16,7 @@ import Control.Monad.Except (catchError, throwError)
 import Control.Monad.State
 import Data.Graph (SCC (..), flattenSCC, flattenSCCs, stronglyConnComp)
 import qualified Data.IntMap as IM
-import Data.List (intercalate, isPrefixOf, nub, sortOn, (\\))
+import Data.List (intercalate, isPrefixOf, nub, sortOn, zip4, (\\))
 import qualified Data.List as L
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -278,9 +278,26 @@ inferRecordUpd env x fs cands = do
   args' <- forM (zip (recParams r) args) $ \(p, a) -> if S.member p kept then pure a else fresh
   let ty' = TCon c args'
   news <- forM (zip fs places) $ \((l, v), at) -> do
-    (lz, t, _) <- totalField c args' r l
+    -- checked as if the update could change every parameter, then the kept
+    -- ones are joined, so that a value of another type names the field
+    free <- mapM (const fresh) args
+    (lz, t, _) <- totalField c free r l
     let stored = if lz then tLazy t else t
     cv <- check env v stored
+    let (_, raw, _) = recFields r M.! l
+    forM_ (zip3 (recParams r) free args') $ \(p, f, a) -> when (p `elem` tyVarsOf raw) $
+      unify f a `catchError` \_ -> do
+        f' <- zonkT f
+        a' <- zonkT a
+        let keepers = [ l' | (l', (_, ft, at')) <- M.toList (recFields r)
+                           , not (all (`S.member` replacedAt) at'), p `elem` tyVarsOf ft ]
+            keep = case reverse keepers of
+              [k] -> k ++ " keeps "
+              k : ks -> L.intercalate ", " (reverse ks) ++ " and " ++ k ++ " keep "
+              [] -> "the rest keeps "
+        throw ("the update gives " ++ l ++ " the type " ++ pretty f' ++ ", but " ++ keep ++ unqual c
+               ++ "'s " ++ pretty a' ++ ": a record update can change a type parameter only when "
+               ++ "every field that uses it changes too")
     n <- uniq "new"
     pure (n, stored, cv, at)
   rows <- forM infos $ \(k, ci) -> do
@@ -814,15 +831,16 @@ localBinds env0 ds = do
             rewrite = everywhere $ \case
               CVar n (Inst [] []) t | n `elem` ns -> selfCall n t
               e -> e
-        forM_ (zip3 lifted zts' results) $ \(ln, t, (ar, body)) -> do
+        forM_ (zip4 lifted zts' results members) $ \(ln, t, (ar, body), (_, cs)) -> do
           let ft = foldr (TFun . snd) t passed
               body' = case rewrite body of
                 CLam ps r inner -> CLam (passed ++ ps) r inner
                 -- a value with a signature, given the variables it uses
                 other | not (null passed) -> CLam passed t other
                 other -> other
+          -- located where it is written, for the //line of the Go
           here' <- gets stLoc
-          modify (\st -> st {stLifted = (TopBind ln vs [(dictName p, p) | p <- preds] ft (length passed + ar) body' False here', vs) : stLifted st})
+          modify (\st -> st {stLifted = (TopBind ln vs [(dictName p, p) | p <- preds] ft (length passed + ar) body' False (maybe here' Just (firstLoc cs)), vs) : stLifted st})
         -- outside, the variables are passed through names nothing can shadow
         aliases <- forM passed $ \(x, xt) -> do
           a <- uniq "cap"
@@ -1218,12 +1236,19 @@ tcModule interactive modName' before ds = do
               funLike (depth + 1) (substT (M.fromList (zip (ciParams ci) ts)) ft)
         _ -> False
       isValue b = tbArity b == 0 && null (tbDicts b)
+      -- what computing a binding certainly needs: values, and the functions it
+      -- calls, with what they certainly need when called. A cycle that only
+      -- may be taken (through a branch, or a function given to another) is
+      -- computed on demand (see 'lazyValues' in CodeGen), and fails when the
+      -- program runs if it is taken.
       edges b
         | isValue b && funLike 0 (tbType b) = []
-        | isValue b = strictRefs (tbBody b)
-        | otherwise = coreRefs (tbBody b)
+        | isValue b = needs (tbBody b)
+        | CLam _ _ inner <- tbBody b = needs inner
+        | otherwise = []
+      needs e = [n | (n, k) <- certainRefs e, Just b' <- [M.lookup n byName], k >= tbArity b']
       cycles = [ns | CyclicSCC ns <- stronglyConnComp
-                 [(n, n, filter (`M.member` byName) (edges b)) | (n, b) <- M.toList byName]]
+                 [(n, n, edges b) | (n, b) <- M.toList byName]]
       sourceOrder = map fst binds
   forM_ cycles $ \ns -> do
     let vals = [n | n <- sourceOrder, n `elem` ns, isValue (byName M.! n)]
@@ -1235,7 +1260,7 @@ tcModule interactive modName' before ds = do
           _ -> intercalate ", " (map unqual (init vals)) ++ " and " ++ unqual (last vals)
                  ++ " are defined in terms of each other, so computing them never ends")
           ++ "; a value can only refer to itself under a lambda, in a lazy field or argument, \
-             \or if it is a function"
+             \in a branch of an if or a case, or if it is a function"
       [] -> pure ()
   let prog = withLifted (stSub st) (reverse (stLifted st)) Program
         { progData = dataInfos

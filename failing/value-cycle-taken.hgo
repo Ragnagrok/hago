@@ -1,0 +1,15 @@
+-- expects: error: a value is defined in terms of itself
+-- at: 12
+-- limit needs fallback only when debug is on, so it compiles; here it is on,
+-- and the cycle is taken when the program starts.
+debug :: Bool
+debug = True
+
+limit :: Int
+limit = if debug then fallback else 10
+
+fallback :: Int
+fallback = limit * 2
+
+main :: IO ()
+main = print limit

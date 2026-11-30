@@ -1,0 +1,13 @@
+-- expects: error: runtime error: integer divide by zero
+-- at: 8
+-- A local function generalised and moved to the top fails in its own definition, not in main.
+
+total :: Int -> Int
+total n = go n 0
+  where
+    go k acc
+      | k == 0 = acc
+      | otherwise = go (k - 1) (acc + 100 `div` (k - 3))
+
+main :: IO ()
+main = print (total 5)

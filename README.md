@@ -46,7 +46,10 @@ with them.
 Top-level values are computed when the program starts, in order. Values whose computations need
 each other (`x = y + 1`, `y = x + 1`) cannot be, and are rejected. Values that are functions can
 refer to each other, as parsers built from combinators do: each starts as a function that
-computes the value on its first call.
+computes the value on its first call. Values that may need each other only through a branch or a
+function (`memo = map fib [0 ..]`, with `fib` reading `memo` for smaller numbers, as in
+`examples/memo.hgo`) are computed as they are first needed, still when the program starts; if
+the program does take the cycle, it fails there with `a value is defined in terms of itself`.
 
 Local bindings, in a `let` or a `where`, are computed where they are needed: one that only some
 branches use (of an `if`, a `case` or guards) is computed in those branches, and one that nothing

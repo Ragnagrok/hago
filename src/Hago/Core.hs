@@ -220,6 +220,22 @@ strictRefs = \case
   CDo _ _ _ ss -> concat [case st of CSBind _ _ e -> strictRefs e; CSExpr _ e -> strictRefs e; CSLet bs -> concat [strictRefs x | CBind _ _ _ x <- bs] | st <- ss]
   _ -> []
 
+-- | The top-level names computing the expression certainly evaluates, each
+-- with the number of arguments it is given there (none if it is only
+-- mentioned): not those under a lambda or a suspension, nor in a branch of an
+-- if or a case, which may not be taken.
+certainRefs :: CExpr -> [(Name, Int)]
+certainRefs = \case
+  CVar x _ _ -> [(x, 0)]
+  CApp (CVar f _ _) as -> (f, length as) : concatMap certainRefs as
+  CApp f as -> certainRefs f ++ concatMap certainRefs as
+  CLet bs b _ -> concat [certainRefs x | CBind _ _ _ x <- bs] ++ certainRefs b
+  CMatch ss _ _ -> concatMap certainRefs ss
+  CIf a _ _ _ -> certainRefs a
+  CForce e -> certainRefs e
+  CDo _ _ _ ss -> concat [case st of CSBind _ _ e -> certainRefs e; CSExpr _ e -> certainRefs e; CSLet bs -> concat [certainRefs x | CBind _ _ _ x <- bs] | st <- ss]
+  _ -> []
+
 -- | A local or top-level binding. With arity n > 0 the body is a 'CLam'
 -- with n parameters, compiled as an uncurried Go function.
 data CBind = CBind Name Type Int CExpr

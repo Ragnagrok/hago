@@ -116,6 +116,33 @@ func rt_tuneGC() {
 	}
 }
 
+// A top-level value that may need itself (see lazyValues in CodeGen.hs): it
+// is computed when first read, and every one is read at the end of init, so
+// on one goroutine whatever the program, and before any other reads it.
+type rt_cell[T any] struct {
+	f     func() T
+	v     T
+	state uint8 // 0 not computed, 1 computing, 2 computed
+}
+
+func (c *rt_cell[T]) force() T {
+	if c.state == 2 {
+		return c.v
+	}
+	return c.compute()
+}
+
+func (c *rt_cell[T]) compute() T {
+	if c.state == 1 {
+		panic("a value is defined in terms of itself")
+	}
+	c.state = 1
+	c.v = c.f()
+	c.f = nil
+	c.state = 2
+	return c.v
+}
+
 // A program that fails (error, a division by zero) says why on standard
 // error and exits with status 1, without Go's trace of the goroutines. One
 // that calls exitWith exits with its status, once the cleanups of finally

@@ -1008,18 +1008,31 @@ Known rough edges, found on the way and not fixed yet:
       unknown type is reported at `file:line:column` and quoted, in a top-level, local or
       method signature (`rejected/signature-*.hgo`). Fixed on the way: a local signature's
       context was not checked at all, so an unknown class there compiled.
-- [ ] **The check for values defined in terms of each other counts every branch** of an `if` or
-      `case` as evaluated, so it could reject a value whose cycle only goes through a branch
-      that is never taken.
+- [x] **The check for values defined in terms of each other counted every branch** of an `if` or
+      `case` as evaluated, and every function a value mentions as called, so it rejected
+      Haskell's memo idiom (`memo = map fib [0 ..]`, with `fib` reading `memo`) and cycles
+      through a branch never taken. Now it rejects only what is certainly needed (not in a
+      branch, a function only when called with all its arguments); the other values in such a
+      group are each a cell (`rt_cell`, without a lock: they are all read at the end of `init`,
+      on one goroutine), computed when first read, and a cycle the program does take fails at
+      run time with its line (`examples/memo.hgo`, `failing/value-cycle-taken.hgo`). Values
+      whose references are all under a lambda or in a lazy field (`ones = 1 : ones`) stay plain
+      variables, and the Go of every other example is unchanged.
 - [ ] **A binding a later guard uses is computed before the first guard when an earlier guard
       shares a binding with it** (otherwise it is computed after the earlier guards fail).
       Splitting there would compute the shared binding twice; doing better needs bindings
       between guards in the core.
-- [ ] **A record update that changes a type parameter some other field fixes** is reported as the
-      type mismatch it causes (`no instance for Num String`), not as the field that cannot change.
-- [ ] **A local function moved to the top is called through curried closures, and its self tail
-      call is not a loop.** The incremental sieve with a local `go` over `(Ord, Num)` (generalised,
-      so lifted) ran out of Go's stack at ten million; as a top-level function it is a loop.
+- [x] **A record update that changes a type parameter some other field fixes** names the field
+      that keeps it (`rejected/update-kept-parameter.hgo`): each new value is checked as if every
+      parameter could change, and then joined with the ones kept. When the record's type is not
+      known yet (`let p = Pair 1 2 in p { first = "one" }`) the error is still the one the join
+      causes later (`no instance for Num String`), as in GHC.
+- [x] **A local function moved to the top is called through curried closures, and its self tail
+      call is not a loop.** No longer so: since local functions that are only called are lifted
+      with their arguments, a generalised `go` (the incremental sieve over `(Ord, Num)`, one used
+      at two types, one capturing a variable) is a loop and counts to ten million. Fixed on the
+      way: a generalised local function had no place in the source, so a Go failure in it was
+      reported at `main` (`failing/lifted-local-failure.hgo`).
 
 ## Syntax: where Hago parts from the Haskell 2010 Report
 

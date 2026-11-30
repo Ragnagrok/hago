@@ -1,0 +1,10 @@
+-- expects: second keeps Pair's Int: a record update can change a type parameter only when every field that uses it changes too
+-- The update changes first's type, but second still uses the parameter.
+
+data Pair a = Pair { first :: a, second :: a } deriving Show
+
+swap :: Pair Int -> Pair String
+swap p = p { first = "one" }
+
+main :: IO ()
+main = print (swap (Pair 1 2))

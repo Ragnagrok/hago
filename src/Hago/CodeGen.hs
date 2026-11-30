@@ -55,6 +55,8 @@ data Ctx = Ctx
     -- ^ while generating a run form inside a loop over several (see
     -- 'genRunLoop'): which one this is, and for each, which it is and the
     -- variables its arguments are given in for the next round
+  , cxLazy :: S.Set Name
+    -- ^ the values computed on demand, read through their cell (see 'lazyValues')
   }
 
 -- | gsLoop: a self tail call went round the loop; gsJumped: the tail calls
@@ -200,6 +202,7 @@ generate runtime lns prog =
       , cxConfined = confinedParams ctx0 {cxConfined = M.empty} prog
       , cxLoop = (0, M.empty)
       , cxLines = lns
+      , cxLazy = lazyValues
       }
     -- a struct for each size of tuple the program uses
     tupleDecls =
@@ -260,7 +263,8 @@ generate runtime lns prog =
     groupOf n = M.findWithDefault (S.singleton n) n groups
     groups = M.fromList [(tbName b, S.fromList (map tbName bs)) | CyclicSCC bs <- sccs, b <- bs]
     topBinds = filter (not . isMainRun) initOrder
-    initBlock = ["func init() {", "defer rt_failed()"] ++ concat (zipWith (locatedLines . tbLoc) topBinds inits) ++ ["}"]
+    initBlock = ["func init() {", "defer rt_failed()"] ++ concat (zipWith (locatedLines . tbLoc) topBinds inits)
+      ++ concat [locatedLines (tbLoc b) ["_ = " ++ mangle (tbName b) ++ "__cell.force()"] | b <- topBinds, S.member (tbName b) lazyValues] ++ ["}"]
     -- values are initialised in order, so each comes after everything its
     -- computation reaches, functions included; copies made by specialisation
     -- would otherwise come after their users
@@ -278,6 +282,25 @@ generate runtime lns prog =
       [ tbName b
       | CyclicSCC bs <- sccs, b <- bs, tbArity b == 0, tbShared b
       , isFunctionType (zonk (progSubst prog) (tbType b)) ]
+    -- The other values in such a group may need each other only through a
+    -- branch not taken, or a function not called (memo = map fib [0 ..],
+    -- with fib reading memo): each is a cell, computed when it is first
+    -- read, and every one is read at the end of init, after all the cells
+    -- are set, so that they are computed when the program starts as the
+    -- other values are. One that does need itself fails then.
+    -- Those whose references to each other are all under a lambda or in a
+    -- lazy field (ones = 1 : ones) need no cell: what they refer to exists
+    -- before it is read.
+    lazyValues = S.fromList
+      [ tbName b
+      | CyclicSCC bs <- stronglyConnComp [(b, tbName b, mayNeed b) | b <- progBinds prog]
+      , b <- bs, isPlainValue b ]
+    isPlainValue b = tbArity b == 0 && tbShared b && not (isFunctionType (zonk (progSubst prog) (tbType b)))
+    mayNeed b
+      | isPlainValue b = filter (`S.member` names) (strictRefs (tbBody b))
+      | tbArity b > 0 = filter (`S.member` names) (coreRefs (tbBody b))
+      | otherwise = []
+    names = S.fromList (map tbName (progBinds prog))
     isFunctionType = \case
       TFun _ _ -> True
       TCon "IO" [_] -> True
@@ -469,7 +492,7 @@ genHkData prog (c, canon) =
     s = M.fromList (zip hkParams canon)
     name = instName c canon
     marker = "is" ++ name
-    ctx = Ctx M.empty Nothing [] params prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty)
+    ctx = Ctx M.empty Nothing [] params prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty
     recv k = name ++ "_" ++ suffix k ++ (if null params then "" else "[" ++ commas (map tyVar params) ++ "]")
     suffix = conSuffix
     con k =
@@ -579,7 +602,7 @@ genData prog unboxed (n, DataInfo ps _ ks _ _)
   where
     marker = "is" ++ typeName n
     recv k = conStruct prog k ++ (if null ps then "" else "[" ++ commas (map tyVar ps) ++ "]")
-    ctx = Ctx M.empty Nothing [] ps prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty)
+    ctx = Ctx M.empty Nothing [] ps prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty
     con k =
       let ci = progCons prog M.! k
           fields = [ "F" ++ show i ++ " " ++ goTy ctx (if lz then tLazy t else t) | (i, (lz, t)) <- zip [0 :: Int ..] (ciFields ci)]
@@ -607,6 +630,12 @@ genTop ctx0 deferred pentry entry (TopBind n tps dicts t ar body shared _) = do
       pure
         ( "var " ++ mangle n ++ " " ++ ty ++ "\nvar " ++ cell ++ " *rt_thunk[" ++ ty ++ "]"
         , [cell ++ " = rt_lazy(func() " ++ ty ++ " { return " ++ e ++ " })", mangle n ++ " = " ++ wrapper] )
+    (0, _) | shared, S.member n (cxLazy ctx) -> do
+      -- a value computed on demand: a cell, set once all exist
+      e <- genExpr ctx body
+      let ty = goTy ctx t
+          cell = mangle n ++ "__cell"
+      pure ("var " ++ cell ++ " rt_cell[" ++ ty ++ "]", [cell ++ ".f = func() " ++ ty ++ " { return " ++ e ++ " }"])
     (0, _) | shared -> do
       e <- genExpr ctx body
       pure ("var " ++ mangle n ++ " " ++ goTy ctx t, [mangle n ++ " = " ++ e])
@@ -1295,7 +1324,9 @@ curried ctx ((n, p) : rest) r body =
 
 genVar :: Ctx -> Name -> VRef -> Type -> Gen String
 genVar ctx x ref t = case M.lookup x (cxVars ctx) of
-  Just (VKTop 0 _ True) -> pure (mangle x)
+  Just (VKTop 0 _ True)
+    | S.member x (cxLazy ctx) -> pure (mangle x ++ "__cell.force()")
+    | otherwise -> pure (mangle x)
   Just (VKTop 0 _ False) -> pure (mangle x ++ insts ++ "(" ++ commas (dictArgs ctx ref) ++ ")")
   Just (VKLocal 0) -> pure (mangle x)
   Just (VKForeign f) | fArity f == 0 -> pure (foreignCall ctx f (refTypes ctx ref) True [])

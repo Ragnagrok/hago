@@ -1,0 +1,27 @@
+-- Top-level values are computed when the program starts, in the order they
+-- need each other. Values that may need each other, through a branch or a
+-- function, are computed on demand instead: memo holds every Fibonacci
+-- number, and fib reads memo for the ones before, as in Haskell.
+memo :: [Int]
+memo = map fib [0 ..]
+
+fib :: Int -> Int
+fib n = if n < 2 then n else at (n - 1) + at (n - 2)
+  where
+    at i = maybe 0 id (memo !! i)
+
+-- limit needs fallback only when debug is on, which it is not.
+debug :: Bool
+debug = False
+
+limit :: Int
+limit = if debug then fallback else 10
+
+fallback :: Int
+fallback = limit * 2
+
+main :: IO ()
+main = do
+  print (fib 80)
+  print (take 10 memo)
+  print (limit, fallback)
