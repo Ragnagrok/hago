@@ -1,0 +1,7 @@
+-- expects: in average: hole: _ :: Double
+-- A hole says what type goes there, what is in scope, and what fits.
+average :: [Int] -> Double
+average xs = fromIntegral (sum xs) / _
+
+main :: IO ()
+main = print (average [1, 2, 3])

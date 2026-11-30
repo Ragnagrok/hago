@@ -1,0 +1,9 @@
+-- expects: rejected/hole-several.hgo:6:29: _start :: Map String Int
+-- The holes of one definition are reported together.
+import qualified Data.Map as Map
+
+wordCounts :: [String] -> Map.Map String Int
+wordCounts ws = foldr _step _start ws
+
+main :: IO ()
+main = print (wordCounts ["a"])

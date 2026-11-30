@@ -52,7 +52,12 @@ data St = St
   , stLifted :: [(TopBind, [Name])]        -- ^ local functions moved to the top, with their own type variables
   , stModule :: Name                       -- ^ the module being checked, which names what it moves to the top
   , stSpellings :: ([Name], [Name])        -- ^ how each value, and each type or class, in scope at the top can be written, to suggest
+  , stHoles :: [Hole]                      -- ^ the holes of the definition being checked, last first
   }
+
+-- | A hole, _ or _name where an expression goes: where, its name, its type,
+-- and the local variables in scope there.
+data Hole = Hole (Maybe Loc) Name Type [(Name, Scheme)]
 
 -- | An error: where, inside which definitions (outermost first), and what.
 data TcErr = TcErr (Maybe Loc) [Name] String

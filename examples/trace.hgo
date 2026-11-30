@@ -1,0 +1,30 @@
+-- Debug.Trace: messages on standard error from pure code, in the order of
+-- the code since Hago is strict, the message before what its value computes.
+import Debug.Trace
+
+fact :: Int -> Int
+fact n = trace ("fact " ++ show n) (if n == 0 then 1 else n * fact (n - 1))
+
+step :: Int -> Int -> Int
+step acc x = traceShow (acc, x) (acc + x)
+
+-- a binding that only the second guard needs is computed after the first fails
+classify :: Int -> String
+classify n
+  | n < 0 = "negative"
+  | big = "big"
+  | otherwise = "small"
+  where
+    big = trace ("is " ++ show n ++ " big?") (n > 100)
+
+main :: IO ()
+main = do
+  print (fact 3)
+  print (foldl step 0 [1, 2, 3])
+  print (traceShowId (2 + 3) * 10)
+  -- in a loop that fusion makes, once for each element; a message that
+  -- does not change is not made once and kept
+  print (sum (map (\x -> trace "element" (x * 2)) [1, 2, 3]))
+  mapM_ (putStrLn . classify) [-1, 500, 7]
+  traceM "a step of a do block"
+  print (traceId "the string is the message")

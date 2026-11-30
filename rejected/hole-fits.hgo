@@ -1,0 +1,8 @@
+-- expects:     product
+-- What fits a hole has its type, and is as general as it: here sum, length
+-- and product, but not the definition itself.
+total :: [Int] -> Int
+total = _combine
+
+main :: IO ()
+main = print (total [1, 2, 3])

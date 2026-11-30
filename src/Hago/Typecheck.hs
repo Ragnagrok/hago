@@ -7,7 +7,7 @@
 -- where a @t@ is expected is forced. Constraints become dictionaries.
 module Hago.Typecheck (Checked (..), typecheckModule, programOf, primSchemes, pretty, instanceText, overlappingHeads) where
 
-import Data.Char (isUpper)
+import Data.Char (isAlphaNum, isUpper)
 import Hago.Suggest (didYouMean)
 import Data.Bifunctor (first)
 import Data.Data (Data, cast, gmapQ)
@@ -349,6 +349,14 @@ inferVarRaw env x
       throw "runST must be applied to its argument, as in runST (do ...) or runST $ do ...: \
             \Haskell gives it the type (forall s. ST s a) -> a, which no variable can have here"
 inferVarRaw env x = case M.lookup x (envVars env) of
+  -- a hole: its type is what the code around it says, reported once the
+  -- definition it is in is checked (see reportHoles)
+  Nothing | isHole x -> do
+    t <- fresh
+    l <- gets stLoc
+    let locals = [(v, sc) | v <- S.toList (envLocal env), Just (sc, _) <- [M.lookup v (envVars env)], shownLocal v]
+    modify (\s -> s {stHoles = Hole l x t locals : stHoles s})
+    pure (CVar x (Inst [] []) t, t)
   Nothing -> do
     spelt <- gets (fst . stSpellings)
     throw ("not in scope: " ++ x ++ didYouMean x (S.toList (envLocal env) ++ spelt))
@@ -414,9 +422,10 @@ inferApp env expected e = do
     -- f $ x is f x: a Lazy parameter of f stays lazy
     (EVar "$", g : x : rest) | not (S.member "$" (envLocal env)) -> inferApp env expected (foldl EApp (EApp g x) rest)
     -- error "..." says where it is written, which a failure reports
-    (EVar "error", msg : rest) | not (S.member "error" (envLocal env)), Just (file, line, col) <- firstLoc f -> do
+    -- and so does Debug.Trace's todo, an error that says TODO:
+    (EVar n, msg : rest) | n `elem` ["error", todoName], not (S.member n (envLocal env)), Just (file, line, col) <- firstLoc f -> do
       r <- fresh
-      cmsg <- check env msg tString
+      cmsg <- check env (if n == todoName then EApp (EApp (EVar "++") (ELit (LStr "TODO: "))) msg else msg) tString
       let c = CApp (CVar "errorAt" (Inst [r] []) (tString ~> tString ~> r)) [CLit (LStr (file ++ ":" ++ show line ++ ":" ++ show col)), cmsg]
       if null rest then pure (c, r) else applyTo c r rest
     (EVar n, a : rest) | n == runSTName, not (S.member n (envLocal env)) -> do
@@ -478,6 +487,135 @@ inferApp env expected e = do
       ELoc _ x -> isLam x
       ELam _ _ -> True
       _ -> False
+
+-- | _, and a name that starts with _ and is not defined, are holes.
+isHole :: Name -> Bool
+isHole x = x == "_" || ("_" `L.isPrefixOf` x && length x > 1 && all (\c -> isAlphaNum c || c `elem` "_'") (drop 1 x))
+
+-- | The local variables a hole shows: not those the compiler makes.
+shownLocal :: Name -> Bool
+shownLocal v = not ("_" `L.isPrefixOf` v) && all (`notElem` "#%") v
+
+-- | The holes of the definition just checked, if it has any: an error at
+-- the first, with its type, what is in scope there, and what fits, then
+-- the others with their types.
+reportHoles :: Env -> [Name] -> TC ()
+reportHoles env defining = gets (reverse . stHoles) >>= \case
+  [] -> pure ()
+  Hole l x t locals : others -> do
+    modify (\s -> s {stHoles = []})
+    t' <- zonkT t
+    locals' <- forM locals $ \(v, Forall vs ps lt) -> (\lt' -> (v, Forall vs ps lt')) <$> zonkT lt
+    others' <- forM others $ \(Hole ol ox ot _) -> (,,) ol ox <$> zonkT ot
+    fits <- fitsFor env defining t' locals'
+    -- the types not known yet, named a, b, c... apart from those written
+    let named = nameMetas (t' : [lt | (_, Forall _ _ lt) <- locals'] ++ [ot | (_, _, ot) <- others'])
+        shown (Forall _ ps ty) = context ps ++ pretty (named ty)
+        context ps = case [unqual c ++ " " ++ unwords (map (prettyAtom . named) ts) | IsIn c ts <- ps] of
+          [] -> ""
+          [p] -> p ++ " => "
+          more' -> "(" ++ L.intercalate ", " more' ++ ") => "
+        inScope = case locals' of
+          [] -> ""
+          _ -> "\n\nIn scope here:\n\n" ++ L.intercalate "\n" ["    " ++ v ++ " :: " ++ shown sc | (v, sc) <- L.sortOn fst locals']
+        fitting = case fits of
+          [] -> ""
+          _ -> "\n\nWhat fits:\n\n" ++ L.intercalate "\n" ["    " ++ f | f <- fits]
+        more = case others' of
+          [] -> ""
+          _ -> "\n\nOther holes:\n\n" ++ L.intercalate "\n" ["    " ++ maybe "" ((++ ": ") . showLoc) ol ++ ox ++ " :: " ++ pretty (named ot) | (ol, ox, ot) <- others']
+    atLoc l $ throw ("hole: " ++ x ++ " :: " ++ pretty (named t') ++ inScope ++ fitting ++ more)
+
+-- | The types left unknown in some types, and the type variables the
+-- compiler names, as type variables a, b, c... apart from those written.
+nameMetas :: [Type] -> Type -> Type
+nameMetas ts = go
+  where
+    internal v = "_" `L.isPrefixOf` v || '#' `elem` v
+    used = S.fromList (filter (not . internal) (concatMap tyVarsOf ts))
+    pool = [v | v <- map pure ['a' .. 'z'] ++ ["t" ++ show i | i <- [1 :: Int ..]], not (S.member v used)]
+    names = M.fromList (zip (L.nub (concatMap unknowns ts)) pool)
+    unknowns = \case
+      TMeta m -> [Left m]
+      TVar v | internal v -> [Right v]
+      TCon _ as -> concatMap unknowns as
+      TFun a b -> unknowns a ++ unknowns b
+      TApp f a -> unknowns f ++ unknowns a
+      _ -> []
+    go = \case
+      TMeta m -> maybe (TMeta m) TVar (M.lookup (Left m) names)
+      TVar v | internal v -> maybe (TVar v) TVar (M.lookup (Right v) names)
+      TCon c as -> TCon c (map go as)
+      TFun a b -> TFun (go a) (go b)
+      TApp f a -> TApp (go f) (go a)
+      other -> other
+
+-- | What has a hole's type: local variables, then the definitions of the
+-- module and of the Prelude that can be written as they are, the shortest
+-- first. Each is tried, and what trying it changed undone. A hole whose
+-- type is not known at all is not given any.
+fitsFor :: Env -> [Name] -> Type -> [(Name, Scheme)] -> TC [String]
+fitsFor env defining t locals
+  | not (known t) = pure []
+  | otherwise = do
+    spelt <- gets (S.fromList . fst . stSpellings)
+    m <- gets stModule
+    -- not the definition being checked, nor the Prelude's own helpers
+    -- (prim..., goPi), nor what has every type (undefined)
+    let globals = [ (unqual n, sc) | (n, (sc@(Forall _ ps st), self)) <- M.toList (envVars env), not self, n `notElem` defining, not (S.member n (envLocal env))
+                  , let u = unqual n, S.member u spelt, n == u || n == m ++ "." ++ u
+                  , shownLocal u, not ("prim" `L.isPrefixOf` u), not (helper u), not (null ps && bare st) ]
+    localFits <- filterM (fits . snd) locals
+    globalFits <- filterM (fits . snd) (L.sortOn (\(n, _) -> (length n, n)) globals)
+    pure (take 8 (L.nub [operatorName v | (v, _) <- localFits ++ globalFits]))
+  where
+    helper u = case u of
+      'g' : 'o' : c : _ -> isUpper c
+      _ -> False
+    bare = \case
+      TVar _ -> True
+      _ -> False
+    operatorName v = if all (`elem` ("!#$%&*+./<=>?@\\^|-~:" :: String)) v then "(" ++ v ++ ")" else v
+    fits sc = do
+      saved <- get
+      ok <- (do
+        before <- gets (length . stWanted)
+        (it, _, _) <- instantiate sc
+        unify it t
+        -- what fits is as general as the hole: it fixes none of what the
+        -- hole's type leaves open
+        open <- mapM (zonkT . TMeta) (metas t)
+        let general = all isMeta open && length (L.nub open) == length open
+        wanted <- gets stWanted
+        let new = take (length wanted - before) wanted
+        -- its constraints at known types must have instances
+        (general &&) . and <$> forM [p | (_, p, _) <- new] (\(IsIn c ts) -> do
+          ts' <- mapM zonkT ts
+          let p = IsIn c ts'
+          pure (if any isRigid ts' then any ((== p) . fst) (envGivens env)
+                else case keyOf env p of
+                  TMeta _ -> True
+                  _ -> not (null (candidates env p)))))
+        `catchError` \_ -> pure False
+      put saved
+      pure ok
+    isRigid = \case
+      TVar _ -> True
+      _ -> False
+    isMeta = \case
+      TMeta _ -> True
+      _ -> False
+    -- something of the type is known: a constructor or a function
+    known = \case
+      TCon _ _ -> True
+      TFun _ _ -> True
+      TVar _ -> True
+      TApp f a -> known f || known a
+      _ -> False
+
+-- | Debug.Trace's todo, which says where it is written, as error does.
+todoName :: Name
+todoName = "Debug.Trace.todo"
 
 -- | runST, from Control.Monad.ST, and ST, which its argument has.
 runSTName, stName :: Name
@@ -982,7 +1120,7 @@ instance Monoid Checked where
 -- the module's file.
 typecheckModule :: FilePath -> Name -> ([Name], [Name]) -> Checked -> [Decl] -> Either String Checked
 typecheckModule file m spelt before ds =
-  first (formatErr file) (evalStateT (tcModule (file == "<interactive>") m before ds) (St 0 IM.empty [] IM.empty Nothing [] m spelt))
+  first (formatErr file) (evalStateT (tcModule (file == "<interactive>") m before ds) (St 0 IM.empty [] IM.empty Nothing [] m spelt []))
 
 -- | The whole program, from what every module gives.
 programOf :: Checked -> Program
@@ -1199,6 +1337,7 @@ tcModule interactive modName' before ds = do
     t <- fromSType env0 (rigid st) st
     let envG = withGivens env2 preds
     (ar, body) <- tcClauses envG cs t
+    reportHoles envG [n]
     _ <- solve envG M.empty
     pure (topBind n vs preds t ar body)
   -- default methods, as ordinary constrained functions
@@ -1208,6 +1347,7 @@ tcModule interactive modName' before ds = do
       let Forall vs preds t = M.fromList (clsMethods ci) M.! m
           envG = withGivens env2 preds
       body' <- tcClauses envG cs t >>= etaTo t
+      reportHoles envG []
       _ <- solve envG M.empty
       pure ((topBind (defaultName c m) vs preds t (arrows t) body') {tbShared = False})
   -- instance bodies
@@ -1225,6 +1365,7 @@ tcModule interactive modName' before ds = do
       case M.lookup m defined of
         Just cs -> do
           body' <- tcClauses envG cs t >>= etaTo t
+          reportHoles envG []
           _ <- solve envG M.empty
           pure (m, Just body')
         Nothing
@@ -1336,6 +1477,7 @@ tcModule interactive modName' before ds = do
       tys <- mapM (const fresh) members
       let envG = env {envVars = foldr (\((n, _), t) -> M.insert n (Forall [] [] t, True)) (envVars env) (zip members tys), envMono = tys ++ envMono env}
       results <- forM (zip members tys) $ \((n, cs), t) -> withCtx n (tcClauses envG cs t)
+      reportHoles envG (map fst members)
       -- the monomorphism restriction: a group of plain values is not
       -- generalised over its constraints, which are defaulted instead
       let restricted = all ((== 0) . fst) results && not (interactive && map (unqual . fst) members == ["it"])

@@ -1,0 +1,34 @@
+-- Messages from pure code, to see what a program does while it runs: each
+-- is written on standard error when the value it is attached to is
+-- computed. Hago is strict, so they come out in the order of the code,
+-- the message before what its value computes. And todo, for what is not
+-- written yet: it type checks as anything, and fails, saying where, if it
+-- is reached. Neither is meant to stay in a finished program.
+module Debug.Trace (trace, traceShow, traceId, traceShowId, traceM, traceShowM, todo) where
+
+-- | The message, then the value.
+foreign import go "rt_trace" trace :: String -> Lazy a -> a
+
+-- | What show gives for the first, then the second.
+traceShow :: Show s => s -> Lazy a -> a
+traceShow s x = trace (show s) x
+
+-- | The string, which is the message too.
+traceId :: String -> String
+traceId s = trace s s
+
+-- | The value, shown as the message.
+traceShowId :: Show a => a -> a
+traceShowId x = trace (show x) x
+
+-- | A message as a step of a do block.
+traceM :: Applicative f => String -> f ()
+traceM s = trace s (pure ())
+
+traceShowM :: (Show s, Applicative f) => s -> f ()
+traceShowM s = traceM (show s)
+
+-- | What is not written yet: a failure, TODO: and the message, at the
+-- place it is written (as error, see the type checker).
+todo :: String -> a
+todo msg = error ("TODO: " ++ msg)

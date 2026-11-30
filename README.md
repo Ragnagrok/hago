@@ -95,6 +95,26 @@ which is Nothing when there is no value. Match it with case, or give a default w
 fromMaybe.
 ```
 
+A hole, `_` or a name that starts with `_` and is not defined, written where an expression
+goes, is an error that says what type goes there, what is in scope, and what fits: a local
+variable or a definition of the module or the Prelude with that type, as general as it.
+Every hole of the definition is reported together:
+
+```
+average.hgo:2:38: in average: hole: _ :: Double
+  |
+2 | average xs = fromIntegral (sum xs) / _
+  |                                      ^
+
+In scope here:
+
+    xs :: [Int]
+
+What fits:
+
+    pi
+```
+
 Where today's Haskell has improved on the Report, Hago follows today's Haskell (GHC2021 and
 GHC2024): `1_000_000`, `0b1010`, strings over several lines in `"""`, a `case` with no
 alternatives, and `f !x = ...`, which GHC reads as a bang pattern and the Report as a
@@ -329,6 +349,7 @@ every name each one exports, with its type and what it does:
 | `System.Exit` | `exitWith`, `exitSuccess`, `exitFailure`, which run the cleanups first |
 | `Numeric` | `showHex`, `showOct`, `showBin`, `showIntAtBase`, `showSigned`, `showFFloat`, `showEFloat`, `showGFloat` (what GHC gives, digit for digit), and `readHex`, `readOct`, `readDec`, `readSigned`, `readFloat`, which give a `Maybe` where Haskell gives a list |
 | `Control.Exception` | `try`, `evaluate`, `bracket`, `bracket_`, `finally`, `onException`: see [Failures and cleanup](#failures-and-cleanup) |
+| `Debug.Trace` | `trace`, `traceShow`, `traceId`, `traceShowId`, `traceM`, `traceShowM`: a message on standard error when a value is computed, in the order of the code (Hago is strict, and the message comes before what its value computes); and `todo`, which type checks as anything and, reached, fails with `TODO:` and its place, as Elm's `Debug.todo` |
 | `System.Random` | `StdGen` (SplitMix64), `mkStdGen`, `randomR`, `random`, `randomRs`, `randoms`, `split`; in IO `newStdGen`, `randomRIO`, seeded by the clock or by `HAGO_RANDOM_SEED` |
 | `Control.Concurrent` | `forkIO`, `threadDelay`, `yield`, `getNumCapabilities`; `MVar` with `takeMVar`, `putMVar`, `readMVar`, the `try` versions, `modifyMVar_`, `modifyMVar`, `withMVar` |
 | `Control.Concurrent.Channel` | Go's channels: `newChannel` (with the size of its buffer), `send`, `receive` (`Nothing` once closed), `close`, `receiveAll`, and `select` over `onReceive`, `onSend` and `after` |

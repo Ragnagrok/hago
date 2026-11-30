@@ -618,6 +618,8 @@ aExpr = do
   l <- here
   a <- locE $ choice
     [ EVar <$> varId
+    -- a hole: the type checker says what goes there
+    , (EVar "_" <$ key "_") <?> "identifier"
     , ECon <$> conId
     , ELit <$> literal
     , special "[" *> listExpr

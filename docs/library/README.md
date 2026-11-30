@@ -50,6 +50,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Data.Vector](Data.Vector.md) | Vectors: sequences of a fixed length, each element reached in constant time. |
 | [Data.Vector.Mutable](Data.Vector.Mutable.md) | Mutable vectors: a fixed number of elements, each read and written in constant time. |
 | [Data.Word](Data.Word.md) | Unsigned integers of fixed sizes, as Haskell's Data.Word: Go's uint8, uint16, uint32, uint64 and uint. |
+| [Debug.Trace](Debug.Trace.md) | Messages from pure code, to see what a program does while it runs: each is written on standard error when the value it is attached to is computed. |
 | [Network.HTTP](Network.HTTP.md) | Asking web servers for pages, with Go's net/http: get and post, with the whole answer read. |
 | [Numeric](Numeric.md) | Numbers as text in other bases and with a given number of decimals, and text read back as numbers: Haskell's Numeric. |
 | [System.Environment](System.Environment.md) | The command line. |

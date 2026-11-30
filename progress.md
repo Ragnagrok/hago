@@ -566,6 +566,19 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
       `(!!)`, `lookup` and `read`), `Int` and `Double`, a value where a `String` is, an action
       and its result, a missing or extra argument; a list, tuple or `String` used as a number,
       `/` on `Int`s, a function shown or compared. `rejected/typo-*.hgo`, `rejected/hint-*.hgo`.
+- [x] **Typed holes, Debug.Trace and todo.** `_`, or a name that starts with `_` and is not
+      defined, is a hole: once the top-level definition it is in is checked, an error gives its
+      type, the local variables in scope with theirs, and what fits (locals, then the module's
+      and the Prelude's definitions, shortest first: each is tried and the state put back; it
+      must not fix what the hole leaves open, and its constraints must have an instance, or be
+      given at a rigid type), then the definition's other holes (`rejected/hole*.hgo`).
+      `Debug.Trace` (`trace :: String -> Lazy a -> a`, so the message comes before what its
+      value computes, and recursion traces in order; `traceShow`, `traceId`, `traceShowId`,
+      `traceM`, `traceShowM`) is a runtime part of its own, `runtime/lib_debug.go`; no
+      optimisation moves a call (statics are constructors only, and fusion keeps a call
+      where it may fail). `todo msg` is `error ("TODO: " ++ msg)` at its own place
+      (`examples/trace.hgo`, `failing/todo.hgo`). Not done: the holes of the definitions
+      after the first one with holes; a count of the `todo`s and `trace`s left when compiling.
 - [ ] **Errors as Elm writes them, what is left:** a `no instance` that arises later than its
       argument is checked (`map (+ 1) 5`) does not say which argument it is; a mismatch reports
       the innermost types that differ, not the whole ones, when they are long; no colour.

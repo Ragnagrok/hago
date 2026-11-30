@@ -1,0 +1,13 @@
+-- expects: error: TODO: what half of an odd number is
+-- at: 10:17
+-- todo type checks as anything, so the rest of the program compiles and
+-- runs; reached, it fails where it is written.
+import Debug.Trace
+
+half :: Int -> Int
+half n
+  | even n = n `div` 2
+  | otherwise = todo "what half of an odd number is"
+
+main :: IO ()
+main = print (half 10 + half 7)
