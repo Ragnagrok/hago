@@ -1,8 +1,9 @@
--- expects: runST's argument must work for a state of its own
+-- expects: This is the argument of runST:
 import Control.Monad.ST
 import Data.STRef
 
--- the inner runST uses a reference of the outer one
+-- the inner runST uses a reference of the outer one: the error is in the
+-- argument of the inner runST, not in that of pure around it
 twice :: Int
 twice = runST $ do
   r <- newSTRef 1

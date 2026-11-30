@@ -431,8 +431,12 @@ inferApp env expected e = do
       cmsg <- check env (if n == todoName then EApp (EApp (EVar "++") (ELit (LStr "TODO: "))) msg else msg) tString
       let c = CApp (CVar "errorAt" (Inst [r] []) (tString ~> tString ~> r)) [CLit (LStr (file ++ ":" ++ show line ++ ":" ++ show col)), cmsg]
       if null rest then pure (c, r) else applyTo c r rest
+    -- runST's argument is its own: an error inside it says so, and not
+    -- which argument of the function around it the runST is
     (EVar n, a : rest) | n == runSTName, not (S.member n (envLocal env)) -> do
-      (c, t) <- atLoc (firstLoc f) (inferRunST env a)
+      let note = "\n\nThis is the argument of runST:\n\n    runST :: (forall s. ST s a) -> a"
+      (c, t) <- atLoc (firstLoc f) $ withArg (Just note) (inferRunST env a) `catchError` \(TcErr l cs m) ->
+        throwError (TcErr l cs (if "type mismatch" `L.isPrefixOf` m then inArgument note m else m))
       if null rest then pure (c, t) else applyTo c t rest
     _ -> do
       (cf, tf) <- infer env f
