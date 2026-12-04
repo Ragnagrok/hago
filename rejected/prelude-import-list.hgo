@@ -1,0 +1,7 @@
+-- expects: not in scope: filter, which the import of Prelude leaves out; write Prelude.filter, or import it
+-- An import list of the Prelude brings only what it names, the compiler's
+-- built-in names included.
+import Prelude (IO, Int, print, even)
+
+main :: IO ()
+main = print (filter even [1, 2, 3, 4 :: Int])

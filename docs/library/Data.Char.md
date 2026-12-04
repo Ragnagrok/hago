@@ -15,17 +15,6 @@ isControl :: Char -> Bool
 isPrint :: Char -> Bool
 isMark :: Char -> Bool
 isNumber :: Char -> Bool
-```
-
-```haskell
-ord :: Char -> Int
-```
-
-The code point of a character, and the character of a code point; they
-are also always in scope, as the compiler's own.
-
-```haskell
-chr :: Int -> Char
 isLetter :: Char -> Bool
 isAscii :: Char -> Bool
 isOctDigit :: Char -> Bool
@@ -46,4 +35,4 @@ The digit for a value from 0 to 15.
 
 ## Re-exported
 
-- From [Prelude](Prelude.md): `isAlpha`, `isAlphaNum`, `isDigit`, `isLower`, `isSpace`, `isUpper`.
+- From [Prelude](Prelude.md): `chr`, `isAlpha`, `isAlphaNum`, `isDigit`, `isLower`, `isSpace`, `isUpper`, `ord`.

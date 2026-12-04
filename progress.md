@@ -117,9 +117,12 @@ From easiest to hardest, which is the order we take them in.
       session, which alone passes; the compiler before the REPL work above does the same. The
       shared compile cache is the first suspect. The book also lags the compiler's newer error
       messages (its `--update` rewrites them).
-- [ ] **A name hidden from the Prelude is still found:** the Prelude's names are unqualified
-      inside the compiler, and a name not in scope resolves to itself, so `import Prelude hiding
-      (Just)` then `Just 3` compiles (found while doing `hiding (C)` above).
+- [x] **A name hidden from the Prelude was still found:** the Prelude's names are unqualified
+      inside the compiler, and a name not in scope resolved to itself, so `import Prelude hiding
+      (Just)` then `Just 3` compiled, and an import list of the Prelude limited nothing. Now a
+      name the Prelude exports and its import leaves out is not in scope, and the Prelude exports
+      the compiler's own names (`Int`, `True`, `putStrLn`, `error`, `ord`...) too, documented in
+      its reference; `Data.Char` re-exports its `ord` and `chr`.
 
 - [x] **`Integer`, and what the book's first chapters use.** Any size, a `*big.Int` never
       modified; literals past `Int` are read from their digits; `toInteger` is a method of

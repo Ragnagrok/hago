@@ -17,10 +17,10 @@ import Data.Maybe (fromMaybe)
 import Hago.Cache (Iface (..))
 import Hago.Core (ClassInfo (..), ConInfo (..), DataInfo (..), Pred (..), Scheme (..))
 import Hago.Lexer (Tok (..), Token (..), lexer)
-import Hago.Rename (Renamed (..), Table (..), moduleQualify)
+import Hago.Rename (Renamed (..), Table (..), builtins, moduleQualify)
 import Hago.Syntax
 import Hago.TcMonad (InstHead (..), Record (..), contextText, pretty, prettyAtom)
-import Hago.Typecheck (Checked (..))
+import Hago.Typecheck (Checked (..), primSchemes)
 
 -- | A module of the library: its name, file, source, and what compiling it
 -- gave.
@@ -74,6 +74,7 @@ moduleDoc allChecked origins (name, path, src, iface) =
     , paragraph (header src)
     , ["Its source is [`" ++ path ++ "`](../../" ++ path ++ ")."] ++ [""]
     , body
+    , builtinValues
     , reexports
     , builtinInstances
     ]
@@ -101,7 +102,12 @@ moduleDoc allChecked origins (name, path, src, iface) =
       KOther -> []
     -- names exported but declared where the source scan does not see them
     unplaced =
-      [valueEntry [] n i | (n, i) <- M.toList ownVals, not (M.member n placed), not (isChild i)]
+      [valueEntry [] n i | (n, i) <- M.toList ownVals, not (M.member n placed), not (isChild i), not (builtin n)]
+    -- the compiler's own, which the Prelude exports
+    builtin n = name == "Prelude" && M.member n (tVals builtins)
+    builtinValues = case [n ++ " :: " ++ scheme sc | n <- M.keys (tVals builtins), builtin n, Just sc <- [M.lookup n primSchemes]] of
+      [] -> []
+      ls -> ["## The compiler's own", "", "Defined by the compiler, not in Hago, and exported as the rest.", "", "```haskell"] ++ ls ++ ["```", ""]
     body = render (entries ++ [Left "Other definitions" | not (null unplaced)] ++ [Right unplaced])
 
     isClass i = M.member i (ckClasses allChecked)

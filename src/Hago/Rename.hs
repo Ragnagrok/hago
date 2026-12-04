@@ -8,7 +8,7 @@
 -- Scoping: locals shadow everything, a module's own definitions shadow what
 -- it imports, and a name imported from two modules with different meanings
 -- is ambiguous. Instances are global, as in Haskell.
-module Hago.Rename (Table (..), Renamed (..), renameModule, moduleQualify) where
+module Hago.Rename (Table (..), Renamed (..), builtins, renameModule, moduleQualify) where
 
 import Control.Monad
 import Data.Char (isAlphaNum)
@@ -37,6 +37,7 @@ data Scope = Scope
   , scLocals :: S.Set Name
   , scLoc :: Maybe Loc
   , scModule :: Name
+  , scPrelude :: Table                     -- ^ what the Prelude exports, for a name an import of it leaves out
   }
 
 type Rn = Either String
@@ -156,9 +157,22 @@ renameModule before m = do
       children = M.union (rnChildren before) ownChildren
       fields = M.unionWith (++) (rnFields before) ownFields
   brought <- importsOf (rnExports before) m
-  exports <- exportsOf children brought ownTable m
+  exports <- (if modName m == "Prelude" then withBuiltins else id) <$> exportsOf children brought ownTable m
   (ds, spelt, visibleFields) <- renameDecls (M.insert (modName m) exports (rnExports before)) brought fields ownTable m
-  pure (ds, Renamed (M.singleton (modName m) exports) ownChildren ownFields, spelt, visibleFields)
+  let given = if modName m == "Prelude" then M.union ownChildren (tChildren builtins) else ownChildren
+  pure (ds, Renamed (M.singleton (modName m) exports) given ownFields, spelt, visibleFields)
+
+-- | What the Prelude exports besides what it defines: the compiler's own
+-- types, Bool's constructors, and the primitives a program calls. Their
+-- internal names are their names, as the Prelude's are.
+builtins :: Table
+builtins = Table (same ["True", "False", "putStrLn", "putStr", "getLine", "error", "pack", "unpack", "ord", "chr"])
+  (same ["Int", "Integer", "Double", "Float", "Bool", "Char", "String", "IO"]) (M.singleton "Bool" ["False", "True"])
+  where
+    same ns = M.fromList [(n, n) | n <- ns]
+
+withBuiltins :: Table -> Table
+withBuiltins t = Table (M.union (tVals t) (tVals builtins)) (M.union (tTypes t) (tTypes builtins)) (M.union (tChildren t) (tChildren builtins))
 
 -- | Each import of a module, with what it brings.
 importsOf :: M.Map Name Table -> Module -> Rn [(Import, (M.Map Name Name, M.Map Name Name))]
@@ -202,6 +216,7 @@ renameDecls exportTables brought fields ownTable m = do
         , scLocals = S.empty
         , scLoc = Nothing
         , scModule = modName m
+        , scPrelude = prelude
         }
       visible = S.fromList (M.elems (tVals ownTable) ++ concat (M.elems (unq fst)) ++ M.elems (qual fst))
   ds <- mapM (topDecl scope) (modDecls m)
@@ -236,6 +251,9 @@ resolveVal sc x
       -- a field used as a function, as Haskell's are
       [] | Just (_ : _) <- M.lookup n (scFields sc) ->
         failAt sc (n ++ " is a field, not a function: write r." ++ n ++ " to read it, or (." ++ n ++ ") for the function")
+      -- the Prelude's, left out by its import: the name is the Prelude's
+      -- internal one, so the type checker would find it
+      [] | Just _ <- leftOut sc tVals n -> failAt sc (notImported n)
       [] -> pure n   -- unknown: the type checker reports it
       is -> case nub is of
         [i] -> pure i
@@ -247,6 +265,7 @@ resolveType sc x = case splitQual x of
   (Nothing, n) -> case M.lookup n (scOwnTypes sc) of
     Just i -> pure i
     Nothing -> case nub (M.findWithDefault [] n (scTypes sc)) of
+      [] | Just _ <- leftOut sc tTypes n -> failAt sc (notImported n)
       [] -> pure n
       [i] -> pure i
       is -> failAt sc ("ambiguous type " ++ n ++ ": it could be " ++ intercalate " or " (sort is))
@@ -254,6 +273,15 @@ resolveType sc x = case splitQual x of
     Just i -> pure i
     Nothing | q == "Prelude" -> pure n
     Nothing -> failAt sc ("not in scope: " ++ x ++ didYouMean x [q' ++ "." ++ n' | (q', n') <- M.keys (scQTypes sc), q' == q])
+
+-- | A name the Prelude exports, in a module whose import of it leaves it out.
+leftOut :: Scope -> (Table -> M.Map Name Name) -> Name -> Maybe Name
+leftOut sc f n
+  | scModule sc == "Prelude" = Nothing
+  | otherwise = M.lookup n (f (scPrelude sc))
+
+notImported :: Name -> String
+notImported n = "not in scope: " ++ n ++ ", which the import of Prelude leaves out; write Prelude." ++ n ++ ", or import it"
 
 own :: Scope -> Name -> Name
 own sc = moduleQualify (scModule sc)

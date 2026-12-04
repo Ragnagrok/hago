@@ -308,7 +308,8 @@ module Geometry (module Geometry.Shapes, scale) where   -- re-exports Geometry.S
   directories of `HAGO_PATH`, separated as `PATH`'s are: `hago run -i engine/lib game/Main.hgo`.
 - **Export and import lists, `qualified`, `as` and `hiding`** work as in Haskell. A type
   exported without `(..)` is abstract, and `hiding (C)` hides a type, a class or a constructor
-  named `C`.
+  named `C`. The Prelude too: `import Prelude (map, putStrLn)` brings only those, and what the
+  compiler defines itself (`Int`, `True`, `putStrLn`, `error`, `ord`) is among what it exports.
 - **A module can re-export** names it imports, one by one or a whole module with `module M`.
   Two different things with the same name in one export list are an error.
 - **Your own definitions shadow imported ones,** so a module can define its own `toList`. Two

@@ -16,14 +16,6 @@ foreign import go "unicode.IsPrint" isPrint :: Char -> Bool
 foreign import go "unicode.IsMark" isMark :: Char -> Bool
 foreign import go "unicode.IsNumber" isNumber :: Char -> Bool
 
--- The code point of a character, and the character of a code point; they
--- are also always in scope, as the compiler's own.
-ord :: Char -> Int
-ord c = Prelude.ord c
-
-chr :: Int -> Char
-chr n = Prelude.chr n
-
 isLetter :: Char -> Bool
 isLetter c = isAlpha c
 

@@ -1,0 +1,7 @@
+-- expects: not in scope: Just, which the import of Prelude leaves out; write Prelude.Just, or import it
+-- A name hidden from the Prelude is out of scope, though the compiler knows
+-- the Prelude's names unqualified.
+import Prelude hiding (Just)
+
+main :: IO ()
+main = print (Just 3)

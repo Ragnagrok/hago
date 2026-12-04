@@ -860,6 +860,21 @@ interact :: (String -> String) -> IO ()
 The whole of standard input, given to f, and what f gives printed. The
 input is read in full first: Hago is strict.
 
+## The compiler's own
+
+Defined by the compiler, not in Hago, and exported as the rest.
+
+```haskell
+chr :: Int -> Char
+error :: String -> a
+getLine :: IO String
+ord :: Char -> Int
+pack :: [Char] -> String
+putStr :: String -> IO ()
+putStrLn :: String -> IO ()
+unpack :: String -> [Char]
+```
+
 ## Instances for the types the language has
 
 Also for every tuple up to fifteen elements, as for pairs.
