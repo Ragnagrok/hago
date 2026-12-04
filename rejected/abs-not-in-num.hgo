@@ -1,4 +1,5 @@
--- expects: abs is not a method of Num
+-- expects: they are functions on every type with Ord and Num
+-- Num is a ring in Hago: abs and signum are functions on Ord and Num, not methods.
 data N = N Int
 
 instance Num N where

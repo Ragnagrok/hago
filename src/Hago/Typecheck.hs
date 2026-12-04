@@ -1478,7 +1478,7 @@ tcModule interactive modName' before ds = do
         headMap = M.fromList (zip (clsVars ci) heads)
         defined = M.fromListWith (flip (++)) [(m, cs) | DBind m cs <- body]
         self = DInst (ihId ih) (map TVar (ihVars ih)) (map (DParam . dictName) (ihCtx ih))
-    forM_ (M.keys defined) $ \m -> unless (m `elem` map fst (clsMethods ci)) (throw (m ++ " is not a method of " ++ c))
+    forM_ (M.keys defined) $ \m -> unless (m `elem` map fst (clsMethods ci)) (throw (m ++ " is not a method of " ++ c ++ notMethodHint c m))
     methods <- forM (clsMethods ci) $ \(m, Forall mvs mps mt) -> withCtx m $ do
       let own = drop (length (clsVars ci)) mvs
           mpreds = drop 1 mps
@@ -1675,6 +1675,15 @@ coveredOr env what suggestion rows n = do
             | null ws = ""
             | otherwise = "\n" ++ suggestion
        in throw (what' ++ value ++ hint)
+
+-- | Why a method Haskell has is not one in Hago, and what to write instead.
+notMethodHint :: Name -> Name -> String
+notMethodHint "Num" m
+  | m `elem` ["abs", "signum"] =
+      "\n\nHint: in Hago Num is a ring, without abs and signum, which only make sense with an order: \
+      \they are functions on every type with Ord and Num. For a type without an order, such as an \
+      \expression tree, define a function of its own."
+notMethodHint _ _ = ""
 
 -- | The constructors of a constructor's type, in order, with their arities.
 siblingsIn :: Env -> Name -> [(Name, Int)]

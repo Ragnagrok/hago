@@ -961,8 +961,15 @@ decided or ordered yet:
       was `0.0`, `1.0 / 0.0` and an `Int` that overflows did not compile); the first operand now
       goes through `rt_val`, which Go inlines and still folds, at the type's own arithmetic.
       `examples/doubles.hgo` is checked against GHC's output.
-- [ ] **`abs` and `signum` are not methods of `Num`** (a ring here, on purpose), so a type such
+- [x] **`abs` and `signum` are not methods of `Num`** (a ring here, on purpose), so a type such
       as an expression tree cannot overload them; Hugen's became functions of their own.
+      Decided to keep it so (2026-12-04), as PureScript does. Every other way costs more where
+      numbers are common: methods of `Num` make a vector invent a `signum` and every instance
+      write both (without an order there is no default); a class over `(Ord a, Num a)` asks an
+      expression tree for a made-up order and every ordered type for an empty instance; a
+      default that asks for `Ord` is GHC's `DefaultSignatures`, and one instance for every
+      ordered type beside the tree's overlaps. An instance of `Num` that defines `abs` or
+      `signum` now gets a hint saying so (`rejected/abs-not-in-num.hgo`).
 - [ ] **What of Haskell 2010 is missing:** an audit against the Report's language and its library
       chapters (`Data.Array`/`Data.Ix`, `Numeric`, `Data.Complex`, `Data.Char`'s rest); offered,
       not done.

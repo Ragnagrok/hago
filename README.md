@@ -228,8 +228,10 @@ still lives with:
   `mapM` is just `traverse`. `mapM_` and `forM_` use `>>=`, as in base, which keeps the rest of
   a loop suspended until it runs.
 - **`Num` is a ring:** `+`, `-`, `*`, `negate` and `fromInteger`. `abs` and `signum` only make
-  sense with an order, so they are functions on `(Ord a, Num a)`. `Num` does not require `Eq`
-  or `Show`. `Integral` requires `Ord`, and `Floating` has `sqrt`, `pi` and the rest.
+  sense with an order, so they are functions on `(Ord a, Num a)`, as in PureScript: a vector
+  needs no `signum`, and a number with an order gets both for free. A type without an order,
+  such as an expression tree, defines functions of its own, and an instance that defines `abs`
+  is told so. `Num` does not require `Eq` or `Show`. `Integral` requires `Ord`, and `Floating` has `sqrt`, `pi` and the rest.
 - **No partial functions in the Prelude.** `head`, `tail`, `!!`, `maximum` and `minimum` return
   `Maybe`, and so does `read`: `read "4x" :: Maybe Int` is `Nothing`, not a crash. Dividing
   by zero still fails, and `divMaybe` and its kind are for a divisor from outside (see
