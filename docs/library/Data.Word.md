@@ -18,6 +18,7 @@ instance Eq Word8
 instance Integral Word8
 instance Num Word8
 instance Ord Word8
+instance Read Word8
 instance Show Word8
 ```
 
@@ -32,6 +33,7 @@ instance Eq Word16
 instance Integral Word16
 instance Num Word16
 instance Ord Word16
+instance Read Word16
 instance Show Word16
 ```
 
@@ -46,6 +48,7 @@ instance Eq Word32
 instance Integral Word32
 instance Num Word32
 instance Ord Word32
+instance Read Word32
 instance Show Word32
 ```
 
@@ -60,6 +63,7 @@ instance Eq Word64
 instance Integral Word64
 instance Num Word64
 instance Ord Word64
+instance Read Word64
 instance Show Word64
 ```
 
@@ -74,5 +78,6 @@ instance Eq Word
 instance Integral Word
 instance Num Word
 instance Ord Word
+instance Read Word
 instance Show Word
 ```

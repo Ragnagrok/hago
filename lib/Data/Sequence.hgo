@@ -209,6 +209,10 @@ instance Eq a => Eq (Seq a) where
 instance Ord a => Ord (Seq a) where
   compare a b = compare (toListS a) (toListS b)
 
+-- | fromList [...], as show writes it.
+instance Read a => Read (Seq a) where
+  readsPrec = readParens (\d s -> readArg (readApply "fromList" fromList d s))
+
 instance Show a => Show (Seq a) where
   show s = "fromList " ++ show (toListS s)
   showsPrec d s = showParenString (d > 10) ("fromList " ++ show (toListS s))

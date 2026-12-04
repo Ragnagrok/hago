@@ -15,6 +15,7 @@ newtype Down a = Down a
 
 instance Eq a => Eq (Down a)
 instance Ord a => Ord (Down a)
+instance Read a => Read (Down a)
 instance Show a => Show (Down a)
 ```
 

@@ -14,6 +14,9 @@ instance Eq a => Eq (Down a) where
 instance Ord a => Ord (Down a) where
   compare (Down x) (Down y) = compare y x
 
+instance Read a => Read (Down a) where
+  readsPrec = readParens (\d s -> readArg (readApply "Down" Down d s))
+
 instance Show a => Show (Down a) where
   show (Down x) = "Down " ++ showsPrec 11 x
 

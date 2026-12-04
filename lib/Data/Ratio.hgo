@@ -35,6 +35,14 @@ instance Eq Rational where
 instance Ord Rational where
   compare x y = compare (compareRat x y) 0
 
+-- | n % d, as show writes it; a zero denominator is not read.
+instance Read Rational where
+  readsPrec = readParens (\d s -> if d > 7 then Nothing else do
+    (n, r1) <- readsPrec 7 s
+    r2 <- expectToken "%" r1
+    (m, r3) <- readsPrec 8 r2
+    if m == 0 then Nothing else Just (n % m, r3))
+
 instance Show Rational where
   show x = showsPrec 0 x
   showsPrec d x =

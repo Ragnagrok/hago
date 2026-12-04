@@ -72,12 +72,9 @@ hago> color <- pure Green
 hago> color == Green
 True
 hago> data Color = Blue deriving (Show, Read)
-<interactive>: color is forgotten: its type Color is defined again
+<interactive>: color keeps the Color defined before, now Interactive1.Color
 hago> color
-<interactive>:1:1: not in scope: color
-  |
-1 | color
-  | ^^^^^
+Green
 hago> r <- pure (div 1 0)
 error: runtime error: integer divide by zero
 hago> r
@@ -96,3 +93,7 @@ hago> area * 2
 4.0
 hago> :t area
 area :: Double
+hago> import qualified Data.Map as Map
+hago> ages <- pure (Map.fromList [("Ada", 36), ("Alan", 41)]) :: IO (Map.Map String Int)
+hago> Map.lookup "Ada" ages
+Just 36

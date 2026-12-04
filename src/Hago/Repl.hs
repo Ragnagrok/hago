@@ -10,6 +10,14 @@ module Hago.Repl (repl) where
 
 import Control.Exception (IOException, finally, try)
 import Control.Monad (void)
+import Control.Monad.IO.Class (liftIO)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Foreign (allocaBytes, castPtr, peek, withArrayLen)
+import qualified GHC.Foreign as GF
+import qualified GHC.IO.Device as Dev
+import qualified GHC.IO.FD as FD
+import qualified System.Console.Haskeline as H
+import System.Environment (setEnv)
 import Data.Char (isAlphaNum, isDigit, isSpace, toUpper)
 import Data.List (intercalate, isPrefixOf, nub, sortOn, stripPrefix)
 import qualified Data.Map as M
@@ -19,22 +27,29 @@ import Hago.Driver (Virtual, checkProgram, checkProgramExports, generateProgram,
 import Hago.Parser (parseModule)
 import Hago.Rename (Renamed (..), Table (..))
 import Hago.Syntax
-import Hago.TcMonad (contextText, prettyAtom, pretty, prettyScheme)
-import Hago.Typecheck (Checked (..))
-import System.Directory (createDirectoryIfMissing, getTemporaryDirectory, removeDirectoryRecursive, removeFile)
+import Hago.TcMonad (contextText, prettyAtom, pretty, prettyScheme, prettySchemeWith, prettyWith)
+import Hago.Typecheck (Checked (..), primSchemes)
+import System.Directory (XdgDirectory (..), createDirectoryIfMissing, getTemporaryDirectory, getXdgDirectory, removeDirectoryRecursive, removeFile)
 import System.FilePath (takeBaseName, takeDirectory, (</>))
 import System.IO
 import System.Exit (ExitCode (..))
 import System.Process (CreateProcess (..), StdStream (..), createProcess, getCurrentPid, proc, waitForProcess)
 
 -- | What a line typed at the prompt defined, kept as its text, and the types
--- a value kept from an action has (it is forgotten when one is defined again).
+-- a value kept from an action has: it keeps them when they are defined again.
 data Chunk = Chunk {chText :: String, chValues :: [Name], chTypes :: [Name], chUses :: [Name]}
+
+-- | The definitions made before a type was defined again that do not fit
+-- the new one: they keep the old one in a module of their own, Interactive1,
+-- Interactive2..., which the next ones import hiding what was defined again,
+-- as GHCi does.
+data Generation = Generation {gImports :: [String], gChunks :: [Chunk]}
 
 data Session = Session
   { sImports :: [String]
   , sLoaded :: Maybe FilePath
   , sTarget :: Maybe FilePath   -- ^ the file :reload loads, even if it failed to load
+  , sFrozen :: [Generation]     -- ^ oldest first
   , sChunks :: [Chunk]   -- ^ oldest first
   , sDir :: FilePath     -- ^ where the programs are written
   , sPath :: [FilePath]  -- ^ where else modules are looked for (hago's -i and HAGO_PATH)
@@ -53,35 +68,121 @@ repl path file = do
   pid <- getCurrentPid
   let dir = tmp </> ("hago-repl-" ++ show pid)
   createDirectoryIfMissing True dir
-  let s0 = Session [] Nothing Nothing [] dir path
-  (maybe (pure s0) (load s0) file >>= loop tty) `finally` removeDirectoryRecursive dir
+  let s0 = Session [] Nothing Nothing [] [] dir path
+      start = maybe (pure s0) (load s0) file
+  (if tty then interactive start else transcript start) `finally` removeDirectoryRecursive dir
+
+-- | With a terminal: line editing, a history kept between sessions, Tab to
+-- complete, and Ctrl-C to stop what runs or what is being typed.
+interactive :: IO Session -> IO ()
+interactive start = do
+  stateDir <- getXdgDirectory XdgState "hago"
+  createDirectoryIfMissing True stateDir
+  s0 <- start
+  current <- newIORef s0
+  names <- newIORef Nothing
+  let settings = H.setComplete (complete current names) H.defaultSettings {H.historyFile = Just (stateDir </> "history")}
+      readLine prompt = H.handleInterrupt (pure Interrupted) (maybe End Typed <$> H.getInputLine prompt)
+      run s i = H.handleInterrupt (Just s <$ liftIO (putStrLn "Interrupted.")) $ do
+        r <- liftIO (step s i)
+        -- what Tab completes is found again when the session changes
+        liftIO (mapM_ (\s' -> writeIORef current s' >> writeIORef names Nothing) r)
+        pure r
+  H.runInputT settings (H.withInterrupt (loop readLine run s0))
+
+-- | Without a terminal, every line read is echoed after the prompt, so the
+-- output is a transcript. A line is read a byte at a time, as the program an
+-- action runs in reads the lines after it from the same input (see
+-- rt_replInput in the runtime, which HAGO_REPL_INPUT turns on).
+transcript :: IO Session -> IO ()
+transcript start = do
+  setEnv "HAGO_REPL_INPUT" "1"
+  s0 <- start
+  let readLine prompt = do
+        l <- rawLine
+        mapM_ (putStrLn . (prompt ++)) l
+        pure (maybe End Typed l)
+  loop readLine step s0
+
+data Line = Typed String | Interrupted | End
+
+-- | Reads what is typed, a line or a block between :{ and :}, and runs it,
+-- until :quit or the end of the input.
+loop :: Monad m => (String -> m Line) -> (Session -> String -> m (Maybe Session)) -> Session -> m ()
+loop readLine run s = readLine "hago> " >>= \case
+  End -> pure ()
+  Interrupted -> loop readLine run s
+  Typed l
+    | trim l == ":{" -> block [] >>= \case
+        End -> pure ()
+        Interrupted -> loop readLine run s
+        Typed b -> next b
+    | otherwise -> next l
   where
-    -- with a terminal the prompt is shown; without one, the line read follows it
-    loop tty s = readLine tty "hago> " >>= \case
-      Nothing -> pure ()
-      Just l -> do
-        input <- if trim l == ":{" then block tty [] else pure (Just l)
-        case input of
-          Nothing -> pure ()
-          Just i -> step s i >>= maybe (pure ()) (loop tty)
-    block tty acc = readLine tty "hago| " >>= \case
-      Nothing -> pure Nothing
-      Just l
-        | trim l == ":}" -> pure (Just (intercalate "\n" (reverse acc)))
-        | otherwise -> block tty (l : acc)
-    readLine tty prompt = do
-      if tty then putStr prompt >> hFlush stdout else pure ()
-      l <- next
-      if tty then pure () else mapM_ (putStrLn . (prompt ++)) l
-      pure l
-    next = do
-      eof <- isEOF
-      if eof then pure Nothing else Just <$> getLine
+    next i = run s i >>= maybe (pure ()) (loop readLine run)
+    block acc = readLine "hago| " >>= \case
+      Typed l
+        | trim l == ":}" -> pure (Typed (intercalate "\n" (reverse acc)))
+        | otherwise -> block (l : acc)
+      other -> pure other
+
+-- | A line of standard input, read from its file descriptor a byte at a
+-- time: a Handle would read ahead, and take what a program run next should
+-- read.
+rawLine :: IO (Maybe String)
+rawLine = allocaBytes 1 (\p -> go p [])
+  where
+    go p acc = do
+      n <- Dev.read FD.stdin p 0 1
+      if n == 0
+        then if null acc then pure Nothing else Just <$> decode (reverse acc)
+        else do
+          b <- peek p
+          if b == 10 then Just <$> decode (reverse acc) else go p (b : acc)
+    decode bytes = withArrayLen bytes (\len q -> GF.peekCStringLen utf8 (castPtr q, len))
+
+-- | Tab: a command after the prompt, a file after :load, otherwise a name
+-- the session can see (found when Tab is first pressed after a change).
+complete :: IORef Session -> IORef (Maybe [String]) -> H.CompletionFunc IO
+complete current names = H.completeWordWithPrev Nothing " \t()[],;`" $ \before word -> case words (reverse before) of
+  [] | ":" `isPrefixOf` word -> pure (matching word commands)
+  [c] | c `elem` [":l", ":load"] -> H.listFiles word
+  _ -> do
+    cached <- readIORef names
+    known <- case cached of
+      Just ns -> pure ns
+      Nothing -> do
+        ns <- readIORef current >>= namesInScope
+        ns <$ writeIORef names (Just ns)
+    pure (matching word known)
+  where
+    matching w = map H.simpleCompletion . filter (w `isPrefixOf`)
+    commands = [":type", ":kind", ":info", ":browse", ":load", ":reload", ":help", ":quit"]
+
+-- | The names a line typed at the prompt can use: the session's, and what
+-- its modules export, qualified as they are imported.
+namesInScope :: Session -> IO [String]
+namesInScope s = do
+  r <- sessionExports s [] []
+  lm <- loadedModule s
+  let loaded = either (const []) (maybe [] (\(n, _, _, _) -> [n])) lm
+  pure $ case r of
+    Left _ -> concatMap chValues (sChunks s)
+    Right (_, _, rn, _, _) ->
+      let table m = maybe [] (\t -> M.keys (tVals t) ++ M.keys (tTypes t)) (M.lookup m (rnExports rn))
+          imports = [i | imp <- sImports s, Right m <- [parseModule "<interactive>" imp], i <- modImports m]
+          imported i = [q ++ n | n <- table (impModule i), q <- ["" | not (impQualified i)] ++ [fromMaybe (impModule i) (impAs i) ++ "."]]
+       in nub (concatMap chValues (sChunks s) ++ table "Interactive" ++ table "Prelude" ++ builtin ++ concatMap imported imports ++ concatMap table loaded)
+  where
+    -- what the compiler defines itself, putStrLn among them
+    builtin = filter (not . ("prim" `isPrefixOf`)) (M.keys primSchemes)
+      ++ ["Int", "Integer", "Double", "Float", "Bool", "Char", "String", "IO", "True", "False"]
 
 -- | Runs what was typed; Nothing to quit.
 step :: Session -> String -> IO (Maybe Session)
 step s input = case words input of
   [] -> pure (Just s)
+  _ | comment (trim input) -> pure (Just s)
   (cmd : args)
     | cmd `elem` [":q", ":quit"] -> pure Nothing
     | cmd `elem` [":t", ":type"] -> Just s <$ typeOf s (dropCommand input)
@@ -97,6 +198,9 @@ step s input = case words input of
     | otherwise -> Just <$> entry s input
   where
     dropCommand = dropWhile isSpace . dropWhile (not . isSpace) . dropWhile isSpace
+    -- two dashes or more, not the start of an operator such as -->
+    comment l = case span (== '-') l of
+      (ds, rest) -> length ds >= 2 && take 1 rest `notElem` map pure "!#$%&*+./<=>?@\\^|~:"
 
 help :: String
 help = unlines
@@ -116,22 +220,49 @@ help = unlines
 -- may need the same names.
 load :: Session -> FilePath -> IO Session
 load s f = do
-  let s' = s {sLoaded = Just f, sTarget = Just f, sChunks = []}
+  let s' = s {sLoaded = Just f, sTarget = Just f, sFrozen = [], sChunks = []}
   r <- checkSession s' []
   case r of
     Left err -> do
       putStrLn =<< report s' 0 0 "" err
-      pure s {sLoaded = Nothing, sTarget = Just f, sChunks = []}
+      pure s {sLoaded = Nothing, sTarget = Just f, sFrozen = [], sChunks = []}
     Right _ -> s' <$ putStrLn ("loaded " ++ f)
 
 -- | The prompt's module: its imports, the loaded file's, an import of the
 -- loaded file without what the prompt redefined, the definitions typed,
 -- then the lines given. A module Main of its own runs it.
 sessionSource :: Session -> Maybe (Name, Module) -> [String] -> String
-sessionSource s loaded extra =
-  unlines (["module Interactive where"] ++ sImports s ++ loadedImports ++ concatMap (lines . chText) (sChunks s) ++ extra)
+sessionSource s loaded = generationSource s loaded (length (generations s))
+
+-- | A type's name as the prompt shows it: qualified if it is one defined
+-- again since, Interactive1.T.
+shownName :: Session -> Name -> String
+shownName s n = case splitQual n of
+  (Just m, t) | Just k <- lookup m [(generationName s j, j) | j <- [1 .. length (sFrozen s)]]
+              , t `elem` concat [chTypes c | g <- drop k (generations s), c <- gChunks g] -> n
+  (_, t) -> t
+
+-- | The frozen generations, then the one being typed.
+generations :: Session -> [Generation]
+generations s = sFrozen s ++ [Generation (sImports s) (sChunks s)]
+
+generationName :: Session -> Int -> Name
+generationName s k = if k == length (generations s) then "Interactive" else "Interactive" ++ show k
+
+-- | The module of the k-th generation, counting from 1: the last is the one
+-- being typed. Each imports the ones before it, hiding what was defined again
+-- since.
+generationSource :: Session -> Maybe (Name, Module) -> Int -> [String] -> String
+generationSource s loaded k extra =
+  unlines (["module " ++ generationName s k ++ " where"] ++ gImports g ++ loadedImports ++ earlier ++ concatMap (lines . chText) (gChunks g) ++ extra)
   where
-    defined = concatMap chValues (sChunks s)
+    gens = take k (generations s)
+    g = last gens
+    defined = concatMap chValues (concatMap gChunks gens)
+    namesOf gs = concat [chValues c ++ chTypes c | c <- concatMap gChunks gs]
+    earlier =
+      [ "import " ++ generationName s j ++ hiding (nub (namesOf [gj] `common` namesOf (drop j gens)))
+      | (j, gj) <- zip [1 ..] (init gens) ]
     loadedImports = case loaded of
       Nothing -> []
       Just (name, m) ->
@@ -208,9 +339,10 @@ sessionExports s extra runner = do
       let named = fmap (\(n, _, _, m) -> (n, m)) loaded
           src = sessionSource s named extra
           mainSrc = unlines (["import Interactive"] ++ if null runner then ["main :: IO ()", "main = pure ()"] else runner)
+          frozen = [(generationName s k, ("<interactive" ++ show k ++ ">", generationSource s named k [])) | k <- [1 .. length (sFrozen s)]]
           virtual = M.fromList
             ([("Main", ("<main>", mainSrc)), ("Interactive", ("<interactive>", src))]
-              ++ [(n, (f, text)) | Just (n, f, text, _) <- [loaded]])
+              ++ frozen ++ [(n, (f, text)) | Just (n, f, text, _) <- [loaded]])
       r <- checkProgramExports (sessionDirs s) virtual "<main>"
       pure $ case r of
         Left e -> Left e
@@ -246,26 +378,51 @@ expressionLines input = case lines input of
   [] -> "it = ()"
   l : ls -> intercalate "\n" (("it = " ++ l) : map ("     " ++) ls)
 
+-- | A definition replaces the one of the same name, and what uses it is
+-- checked again with the new one, as editing a file would. When a type is
+-- defined again and something before does not fit the new one, everything
+-- before keeps the old type instead, in a generation of its own.
 define :: Session -> String -> Int -> Module -> IO Session
 define s body offset m = do
   let chunk = Chunk body (concatMap declValues (modDecls m)) (concatMap declTypes (modDecls m)) []
-      s' = withChunks s [chunk]
-      forgotten = [(v, t) | c <- sChunks s, t : _ <- [chUses c `common` chTypes chunk], v <- chValues c, v `notElem` chValues chunk]
-  r <- checkSession s' []
+      replaced = withChunks s [chunk]
+      again = chTypes chunk `common` concat [chTypes c | g <- generations s, c <- gChunks g]
+      frozen = s {sFrozen = sFrozen s ++ [Generation (sImports s) (sChunks s)], sChunks = [chunk]}
+      failed s' err = do
+        end <- endLine s'
+        s <$ (putStrLn =<< report s (end - length (lines body)) offset body err)
+  -- a value kept from an action was read at the old type, and keeps it
+  let keeps = not (null (chTypes chunk `common` concatMap chUses (sChunks s)))
+  r <- if keeps then pure (Left "") else checkSession replaced []
   case r of
-    Left err -> do
-      end <- endLine s'
-      s <$ (putStrLn =<< report s (end - length (lines body)) offset body err)
-    Right _ -> do
-      mapM_ (\(v, t) -> putStrLn ("<interactive>: " ++ v ++ " is forgotten: its type " ++ t ++ " is defined again")) forgotten
-      pure s'
+    Right _ -> pure replaced
+    Left err
+      | null again || null (sChunks s) -> failed replaced err
+      | otherwise -> checkSession frozen [] >>= \case
+          Left err' -> failed frozen err'
+          Right (_, everything, _) -> do
+            let k = length (sFrozen frozen)
+                -- the generation the old type was defined in, the last to define it
+                old t = last [generationName frozen j ++ "." ++ t | (j, g) <- zip [1 :: Int ..] (sFrozen frozen), t `elem` concatMap chTypes (gChunks g)]
+                keeping =
+                  [ unqual v | (v, Forall _ _ ty) <- M.toList (ckVars everything)
+                  , fst (splitQual v) == Just (generationName frozen k), not (isConName (unqual v))
+                  , any (`elem` map old again) (typeCons ty) ]
+                what = if null keeping then "the definitions before" else joinNames (nub keeping)
+            putStrLn ("<interactive>: " ++ what ++ (if length keeping == 1 then " keeps" else " keep") ++ " the " ++ joinNames again ++ " defined before, now " ++ joinNames (map old again))
+            pure frozen
+  where
+    joinNames ns = case reverse ns of
+      [] -> ""
+      [n] -> n
+      l : rest -> intercalate ", " (reverse rest) ++ " and " ++ l
 
 -- | The session with these chunks added, and without those that define the
--- same names, or keep a value of a type they define.
+-- same names.
 withChunks :: Session -> [Chunk] -> Session
 withChunks s new = s {sChunks = filter keep (sChunks s) ++ new}
   where
-    keep c = and [null (chValues c `common` chValues n) && null (chTypes c `common` chTypes n) && null (chUses c `common` chTypes n) | n <- new]
+    keep c = and [null (chValues c `common` chValues n) && null (chTypes c `common` chTypes n) | n <- new]
 
 common :: Eq a => [a] -> [a] -> [a]
 common a b = filter (`elem` b) a
@@ -389,7 +546,7 @@ typeOf s input = do
       putStrLn =<< report s line0 5 input err
     Right (ck, everything, _) -> case schemeOf ck of
       Nothing -> putStrLn "hago: the expression's type was lost (a bug in hago)"
-      Just sc -> putStrLn (trim input ++ " :: " ++ prettyScheme (ckClasses everything) sc)
+      Just sc -> putStrLn (trim input ++ " :: " ++ prettySchemeWith (shownName s) (ckClasses everything) sc)
 
 -- | The kind of a type constructor applied to some arguments, or of a class:
 -- Maybe :: * -> *, Either String :: * -> *, Functor :: (* -> *) -> Constraint.
@@ -572,10 +729,12 @@ bindAction s input patText p blanked = do
     typeLines = [prefix i ++ patText ++ " <- hagoIO it; Prelude.pure " ++ v ++ " })" | (i, v) <- zip [0 :: Int ..] (if null vars then ["()"] else vars)]
     wholeLine = "hagoWhole = hagoResult (hagoIO it)"
     typed tLine = do
-      r <- checkSession s (exprL ++ typeLines ++ [wholeLine] ++ bindHelpers)
+      r <- sessionExports s (exprL ++ typeLines ++ [wholeLine] ++ bindHelpers) []
+      lm <- loadedModule s
       case r of
         Left err -> s <$ (putStrLn =<< patternError tLine err)
-        Right (ck, everything, virtual) -> do
+        Right (ck, everything, rn, _, virtual) -> do
+          let spell = spelling s (either (const Nothing) id lm) rn
           let typeIn n = case M.lookup ("Interactive." ++ n) (ckVars ck) of
                 Just (Forall _ _ (TCon _ [ty])) -> ty
                 _ -> TCon "()" []
@@ -599,7 +758,7 @@ bindAction s input patText p blanked = do
               (v, ty) : _ -> say
                 [ "<interactive>: the type of " ++ v ++ ", " ++ showType ty ++ ", is not fixed by the action; give it one, as in "
                     ++ trim patText ++ " <- (" ++ exprText ++ " :: IO " ++ prettyAtom (fixed whole) ++ ")" ]
-              [] -> declared [(v, ty) | (_, v, ty) <- vts]
+              [] -> declared spell [(v, ty) | (_, v, ty) <- vts]
     patternError tLine err = case errorAt err of
       Just ("<interactive>", l, c, rest)
         | l >= tLine, l < tLine + length typeLines, c > width ->
@@ -628,18 +787,18 @@ bindAction s input patText p blanked = do
             if shows' && reads' then first more else pure (Just (v, ty, shows'))
       if every then pure Nothing else first vws
     -- the definitions, checked with an empty text before the action runs
-    declared vts = do
-      let s' = withChunks s [keptChunk v ty "" | (v, ty) <- vts]
+    declared spell vts = do
+      let s' = withChunks s [keptChunk spell v ty "" | (v, ty) <- vts]
       r <- checkSession s' []
       case r of
         Left err -> do
           msg <- report s 0 0 "" err
           say [msg, "so " ++ intercalate ", " vars ++ " cannot be kept; the action was not run"]
-        Right _ -> run vts
+        Right _ -> run spell vts
     files = [sDir s </> ("kept" ++ num i) | i <- indices]
     runLine = "hagoRun = do { " ++ patText ++ " <- hagoIO it; "
       ++ intercalate "; " (["hagoKeep " ++ hagoString f ++ " " ++ v | (f, v) <- zip files vars] ++ ["Prelude.pure ()"]) ++ " }"
-    run vts = do
+    run spell vts = do
       mapM_ (\f -> try (removeFile f) :: IO (Either IOException ())) files
       r <- runSession s (exprL ++ [runLine] ++ bindHelpers) ["main = hagoRun"]
       case r of
@@ -657,7 +816,7 @@ bindAction s input patText p blanked = do
               case (code, sequence texts) of
                 (ExitSuccess, Just ts) -> case [v | (v, "") <- zip vars ts] of
                   v : _ -> say ["<interactive>: " ++ v ++ " cannot be kept: Read does not read back what Show gives for its value (the action did run)"]
-                  [] -> pure (withChunks s [keptChunk v ty txt | ((v, ty), txt) <- zip vts ts])
+                  [] -> pure (withChunks s [keptChunk spell v ty txt | ((v, ty), txt) <- zip vts ts])
                 _ -> pure s
 
 -- | The result's type, if this is the type of an action run at the prompt.
@@ -702,13 +861,33 @@ derivable everything virtual ty = noFunctions ty && any own cons && all ordinary
       _ -> True
 
 -- | A definition that gives back a value kept as text.
-keptChunk :: Name -> Type -> String -> Chunk
-keptChunk v ty text = Chunk src [v] [] (nub (map unqual (typeCons ty)))
+keptChunk :: (Name -> String) -> Name -> Type -> String -> Chunk
+keptChunk spell v ty text = Chunk src [v] [] (nub (map unqual (typeCons ty)))
   where
     src = unlines
-      [ v ++ " :: " ++ pretty ty
+      [ v ++ " :: " ++ prettyWith spell ty
       , v ++ " = case Prelude.read " ++ hagoString text ++ " of { Prelude.Just hagoValue -> hagoValue; Prelude.Nothing -> Prelude.error "
           ++ hagoString (v ++ ": its value could not be read back") ++ " }" ]
+
+-- | How a type is written in the prompt's module: Map.Map when Data.Map is
+-- imported qualified as Map, T when it is the prompt's own or imported
+-- whole.
+spelling :: Session -> Maybe (Name, FilePath, String, Module) -> Renamed -> Name -> String
+spelling s loaded rn n = case splitQual n of
+  (Just "Interactive", t) -> t
+  (Just _, t) ->
+    let found = [(i, k) | i <- imports, Just table <- [M.lookup (impModule i) (rnExports rn)], (k, n') <- M.toList (tTypes table), n' == n]
+     in head' ([k | (i, k) <- found, not (impQualified i)] ++ [fromMaybe (impModule i) (impAs i) ++ "." ++ k | (i, k) <- found] ++ [t])
+  (Nothing, t) -> t
+  where
+    whole m = Import m False Nothing Nothing [] ("", 0, 0)
+    imports =
+      [i | imp <- sImports s, Right m <- [parseModule "<interactive>" imp], i <- modImports m]
+        ++ concat [modImports m ++ [whole name] | Just (name, _, _, m) <- [loaded]]
+        ++ [whole (generationName s k) | k <- [1 .. length (sFrozen s)]] ++ [whole "Prelude"]
+    head' xs = case xs of
+      x : _ -> x
+      [] -> unqual n
 
 -- | What the program writes for a value kept, read whole, as UTF-8.
 readKept :: FilePath -> IO (Maybe String)
@@ -788,7 +967,7 @@ info s typed = do
           v <- checkSession s ["it = " ++ (if isOperatorName base then "(" ++ name ++ ")" else name)]
           pure $ case v of
             Right (ck, _, _) | Just sc <- schemeOf ck ->
-              [ [(if isOperatorName base then "(" ++ base ++ ")" else base) ++ " :: " ++ prettyScheme (ckClasses everything) sc]
+              [ [(if isOperatorName base then "(" ++ base ++ ")" else base) ++ " :: " ++ prettySchemeWith (shownName s) (ckClasses everything) sc]
                   ++ [ "  -- a method of class " ++ unqual c | (c, ci) <- M.toList (ckClasses everything), (mn, _) <- clsMethods ci, unqual mn == base, not (isConName base) ]
                   ++ take 1 [ "  -- a constructor of " ++ unqual (ciType ci) | (k, ci) <- ordered virtual fst (M.toList (ckCons everything)), unqual k == base, isConName base ] ]
             _ -> []

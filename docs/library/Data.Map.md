@@ -24,6 +24,7 @@ instance Foldable (Map k)
 instance Functor (Map k)
 instance Ord k => Monoid (Map k v)
 instance (Ord k, Ord v) => Ord (Map k v)
+instance (Ord k, Read k, Read v) => Read (Map k v)
 instance Ord k => Semigroup (Map k v)
 instance (Show k, Show v) => Show (Map k v)
 ```

@@ -19,6 +19,7 @@ instance Foldable Vector
 instance Functor Vector
 instance Monoid (Vector a)
 instance Ord a => Ord (Vector a)
+instance Read a => Read (Vector a)
 instance Semigroup (Vector a)
 instance Show a => Show (Vector a)
 ```

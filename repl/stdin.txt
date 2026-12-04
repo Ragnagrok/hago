@@ -1,0 +1,22 @@
+hago> name <- getLine
+stdin> Ada
+hago> "hello, " ++ name
+"hello, Ada"
+hago> n <- fmap (fromMaybe 0 . read) getLine :: IO Int
+stdin> 41
+hago> n + 1
+42
+hago> :{
+hago| do
+hago|   a <- getLine
+hago|   b <- getLine
+hago|   putStrLn (b ++ " " ++ a)
+hago| :}
+stdin> world
+stdin> hello
+hello world
+hago> getContents >>= print . length . lines
+stdin> one
+stdin> two
+stdin> three
+3

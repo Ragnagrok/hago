@@ -119,7 +119,8 @@ imported imp t = (M.filterWithKey keepV (tVals t), M.filterWithKey keepT (tTypes
       IType _ SubNone -> []
       IModule _ -> []
     (onlyV, onlyT) = maybe (S.empty, S.empty) named (impOnly imp)
-    (hideV, hideT) = named (impHiding imp)
+    -- as the Report says, hiding (C) hides a constructor named C too
+    (hideV, hideT) = let (vs, ts) = named (impHiding imp) in (S.union vs (S.fromList [x | IType x SubNone <- impHiding imp]), ts)
     keepV k _ = maybe True (const (S.member k onlyV)) (impOnly imp) && not (S.member k hideV)
     keepT k _ = maybe True (const (S.member k onlyT)) (impOnly imp) && not (S.member k hideT)
 

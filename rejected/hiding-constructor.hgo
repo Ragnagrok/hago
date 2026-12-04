@@ -1,0 +1,6 @@
+-- expects: unknown constructor: Down
+-- As the Report says, hiding (C) hides a constructor named C, not only a type.
+import Data.Ord hiding (Down)
+
+main :: IO ()
+main = print (Down 3 < Down 4)

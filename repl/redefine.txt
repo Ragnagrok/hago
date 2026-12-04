@@ -1,0 +1,41 @@
+hago> -- a type defined again replaces the old one, and what uses it is checked again
+hago> data Size = Small | Big deriving Show
+hago> describe s = show s ++ "!"
+hago> data Size = Small | Medium | Big deriving Show
+hago> describe Medium
+"Medium!"
+hago> -- what does not fit the new one keeps the old type, under a name of its own
+hago> data Shape = Circle Double deriving Show
+hago> area (Circle r) = 3 * r * r
+hago> data Shape = Circle Double | Square Double deriving Show
+<interactive>: area keeps the Shape defined before, now Interactive1.Shape
+hago> :{
+hago| area s = case s of
+hago|   Circle r -> 3 * r * r
+hago|   Square a -> a * a
+hago| :}
+hago> area (Square 2)
+4.0
+hago> -- and so does a value kept from an action, read at the type it had
+hago> data Point = Point Int Int deriving (Show, Read, Eq)
+hago> p <- pure (Point 1 2)
+hago> norm (Point x y) = abs x + abs y
+hago> data Point = Point Double Double deriving Show
+<interactive>: norm and p keep the Point defined before, now Interactive2.Point
+hago> norm p
+3
+hago> :t norm
+norm :: Interactive2.Point -> Int
+hago> :t p
+p :: Interactive2.Point
+hago> norm (Point 1.5 2)
+<interactive>:1:7: type mismatch: expected Interactive2.Point, got Interactive.Point
+  |
+1 | norm (Point 1.5 2)
+  |       ^^^^^
+
+This is the first argument of norm:
+
+    norm :: Point -> Int
+hago> :t Point
+Point :: Double -> Double -> Point

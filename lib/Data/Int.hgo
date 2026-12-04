@@ -12,6 +12,11 @@ foreign import go type "int32" Int32
 foreign import go type "int64" Int64
 
 foreign import go "rt_fromInt" fromIntOf :: Int -> a
+foreign import go "strconv.ParseInt" parseInt :: String -> Int -> Int -> Either String Int64
+
+-- | A number of the given size in bits, as show writes it.
+readSized :: Int -> (Int -> a) -> Int -> [Char] -> Maybe (a, [Char])
+readSized bits from = readParens (readNumber (\t -> fmap (\w -> from (toIntOf w)) (fromRight (parseInt t 10 bits))))
 foreign import go "rt_toInt" toIntOf :: a -> Int
 foreign import go "rt_quotOf" quotOf :: a -> a -> a
 foreign import go "rt_remOf" remOf :: a -> a -> a
@@ -41,6 +46,9 @@ instance Ord Int8 where
   x > y = primGt x y
   x >= y = primGe x y
   compare x y = if primLt x y then LT else if primEq x y then EQ else GT
+
+instance Read Int8 where
+  readsPrec = readSized 8 fromIntOf
 
 instance Show Int8 where
   show x = primShow x
@@ -98,6 +106,9 @@ instance Ord Int16 where
   x >= y = primGe x y
   compare x y = if primLt x y then LT else if primEq x y then EQ else GT
 
+instance Read Int16 where
+  readsPrec = readSized 16 fromIntOf
+
 instance Show Int16 where
   show x = primShow x
   showsPrec d x = if d > 6 && primLt x (fromIntOf 0) then "(" ++ primShow x ++ ")" else primShow x
@@ -154,6 +165,9 @@ instance Ord Int32 where
   x >= y = primGe x y
   compare x y = if primLt x y then LT else if primEq x y then EQ else GT
 
+instance Read Int32 where
+  readsPrec = readSized 32 fromIntOf
+
 instance Show Int32 where
   show x = primShow x
   showsPrec d x = if d > 6 && primLt x (fromIntOf 0) then "(" ++ primShow x ++ ")" else primShow x
@@ -209,6 +223,9 @@ instance Ord Int64 where
   x > y = primGt x y
   x >= y = primGe x y
   compare x y = if primLt x y then LT else if primEq x y then EQ else GT
+
+instance Read Int64 where
+  readsPrec = readSized 64 fromIntOf
 
 instance Show Int64 where
   show x = primShow x

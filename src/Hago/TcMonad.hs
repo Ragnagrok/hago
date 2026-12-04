@@ -177,8 +177,10 @@ unifyIn whole x y = do
       wy <- zonkT (snd whole)
       let wholeTypes
             | (wx, wy) == (x', y') = ""
-            | otherwise = "\n\nThe whole types:\n\n    expected: " ++ pretty wy ++ "\n         got: " ++ pretty wx
-      throw ("type mismatch: expected " ++ pretty y' ++ ", got " ++ pretty x' ++ wholeTypes ++ mismatchHint x' y')
+            | otherwise = "\n\nThe whole types:\n\n    expected: " ++ shown wy wx ++ "\n         got: " ++ shown wx wy
+          -- two types of the same name, from different modules, are told apart
+          shown a b = if pretty a == pretty b then prettyWith id a else pretty a
+      throw ("type mismatch: expected " ++ shown y' x' ++ ", got " ++ shown x' y' ++ wholeTypes ++ mismatchHint x' y')
     -- what turns one into the other, for mixes common enough to name
     mismatchHint got want = case hint of
       "" -> ""
@@ -539,7 +541,13 @@ defaultFor cs
   | otherwise = Nothing
 
 pretty :: Type -> String
-pretty = go (0 :: Int)
+pretty = prettyWith unqual
+
+-- | A type with its constructors' names written as the function gives
+-- them: id writes them qualified, as two types of the same name in
+-- different modules need.
+prettyWith :: (Name -> String) -> Type -> String
+prettyWith named = go (0 :: Int)
   where
     go _ (TVar v) = v
     go _ (TMeta _) = "_"
@@ -547,8 +555,8 @@ pretty = go (0 :: Int)
     go _ (TCon c ts) | take 2 c == "(,", length ts == length c - 1 = "(" ++ intercalate ", " (map (go 0) ts) ++ ")"
     go p (TCon "->" [a]) = paren (p > 1) ("(->) " ++ go 2 a)
     go p (TCon c ts) | take 2 c == "(,", not (null ts) = paren (p > 1) (unwords (c : map (go 2) ts))
-    go _ (TCon c []) = unqual c
-    go p (TCon c ts) = paren (p > 1) (unwords (unqual c : map (go 2) ts))
+    go _ (TCon c []) = named c
+    go p (TCon c ts) = paren (p > 1) (unwords (named c : map (go 2) ts))
     go p (TFun a b) = paren (p > 0) (go 1 a ++ " -> " ++ go 0 b)
     go p (TApp f x) = paren (p > 1) (go 1 f ++ " " ++ go 2 x)
     paren True s = "(" ++ s ++ ")"
@@ -567,7 +575,10 @@ prettyAtom t = case t of
 -- the order they appear, a, b, c... for types and f, g, h... for type
 -- constructors (m for a monad), and no constraint a superclass of another.
 prettyScheme :: M.Map Name ClassInfo -> Scheme -> String
-prettyScheme classes (Forall _ ps t) = context ++ pretty (rename t)
+prettyScheme = prettySchemeWith unqual
+
+prettySchemeWith :: (Name -> String) -> M.Map Name ClassInfo -> Scheme -> String
+prettySchemeWith shown classes (Forall _ ps t) = context ++ prettyWith shown (rename t)
   where
     order = nub (varsOf t ++ concat [concatMap varsOf ts | IsIn _ ts <- ps])
     applied = nub (heads t ++ concat [concatMap heads ts | IsIn _ ts <- ps])

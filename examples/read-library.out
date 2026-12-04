@@ -1,0 +1,20 @@
+-5 -> -5
+127 -> 127
+-2000000000 -> -2000000000
+-9223372036854775808 -> -9223372036854775808
+255 -> 255
+18446744073709551615 -> 18446744073709551615
+18446744073709551615 -> 18446744073709551615
+3 % 4 -> 3 % 4
+(-3) % 4 -> (-3) % 4
+fromList [(1,"one"),(2,"two")] -> fromList [(1,"one"),(2,"two")]
+fromList ['a','g','h','o'] -> fromList ['a','g','h','o']
+fromList [1.5,2.0] -> fromList [1.5,2.0]
+fromList [Just True,Nothing] -> fromList [Just True,Nothing]
+Down (Just (-3)) -> Down (Just (-3))
+[fromList [(Down 'a',1 % 2)]] -> [fromList [(Down 'a',1 % 2)]]
+Nothing
+Nothing
+Nothing
+Nothing
+Just (fromList [(1,3)])

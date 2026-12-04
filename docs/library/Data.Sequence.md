@@ -21,6 +21,7 @@ instance Foldable Seq
 instance Functor Seq
 instance Monoid (Seq a)
 instance Ord a => Ord (Seq a)
+instance Read a => Read (Seq a)
 instance Semigroup (Seq a)
 instance Show a => Show (Seq a)
 ```

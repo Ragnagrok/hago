@@ -385,6 +385,10 @@ instance (Eq k, Eq v) => Eq (Map k v) where
 instance (Ord k, Ord v) => Ord (Map k v) where
   compare a b = compare (toAscList a) (toAscList b)
 
+-- | fromList [...], as show writes it.
+instance (Ord k, Read k, Read v) => Read (Map k v) where
+  readsPrec = readParens (\d s -> readArg (readApply "fromList" fromList d s))
+
 instance (Show k, Show v) => Show (Map k v) where
   show m = "fromList " ++ show (toAscList m)
   showsPrec d m = showParenString (d > 10) ("fromList " ++ show (toAscList m))

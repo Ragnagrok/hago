@@ -294,8 +294,40 @@ func rt_then[A, B any](m IO[A], n *rt_thunk[IO[B]]) IO[B] {
 }
 
 // Standard input is read through one buffer, which goroutines take turns at.
-var rt_stdin = rt_bufio.NewReader(rt_os.Stdin)
+var rt_stdin = rt_newStdin()
 var rt_stdinMu rt_sync.Mutex
+
+// Under hago repl without a terminal (HAGO_REPL_INPUT is set), the lines
+// typed at the prompt come after what the program reads, on the same input:
+// it is read a byte at a time, so that nothing the program does not ask for
+// is taken from the REPL, and each line read is written out after "stdin> ",
+// so that the transcript shows it.
+func rt_newStdin() *rt_bufio.Reader {
+	if rt_os.Getenv("HAGO_REPL_INPUT") == "" {
+		return rt_bufio.NewReader(rt_os.Stdin)
+	}
+	return rt_bufio.NewReaderSize(&rt_replInput{}, 16)
+}
+
+type rt_replInput struct{ line []byte }
+
+func (r *rt_replInput) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	n, err := rt_os.Stdin.Read(p[:1])
+	switch {
+	case n == 1 && p[0] == '\n':
+		rt_fmt.Print("stdin> " + string(r.line) + "\n")
+		r.line = r.line[:0]
+	case n == 1:
+		r.line = append(r.line, p[0])
+	case err != nil && len(r.line) > 0:
+		rt_fmt.Print("stdin> " + string(r.line) + "\n")
+		r.line = r.line[:0]
+	}
+	return n, err
+}
 
 var rt_getLine IO[string] = func() IOStep[string] {
 	rt_stdinMu.Lock()

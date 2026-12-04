@@ -13,6 +13,11 @@ foreign import go type "uint64" Word64
 foreign import go type "uint" Word
 
 foreign import go "rt_fromInt" fromIntOf :: Int -> a
+foreign import go "strconv.ParseUint" parseUint :: String -> Int -> Int -> Either String Word64
+
+-- | A number of the given size in bits, as show writes it.
+readSized :: Int -> (Int -> a) -> Int -> [Char] -> Maybe (a, [Char])
+readSized bits from = readParens (readNumber (\t -> fmap (\w -> from (toIntOf w)) (fromRight (parseUint t 10 bits))))
 foreign import go "rt_toInt" toIntOf :: a -> Int
 foreign import go "rt_quotOf" quotOf :: a -> a -> a
 foreign import go "rt_remOf" remOf :: a -> a -> a
@@ -44,6 +49,9 @@ instance Ord Word8 where
   x > y = primGt x y
   x >= y = primGe x y
   compare x y = if primLt x y then LT else if primEq x y then EQ else GT
+
+instance Read Word8 where
+  readsPrec = readSized 8 fromIntOf
 
 instance Show Word8 where
   show x = primShow x
@@ -101,6 +109,9 @@ instance Ord Word16 where
   x >= y = primGe x y
   compare x y = if primLt x y then LT else if primEq x y then EQ else GT
 
+instance Read Word16 where
+  readsPrec = readSized 16 fromIntOf
+
 instance Show Word16 where
   show x = primShow x
   showsPrec _ x = primShow x
@@ -156,6 +167,9 @@ instance Ord Word32 where
   x > y = primGt x y
   x >= y = primGe x y
   compare x y = if primLt x y then LT else if primEq x y then EQ else GT
+
+instance Read Word32 where
+  readsPrec = readSized 32 fromIntOf
 
 instance Show Word32 where
   show x = primShow x
@@ -213,6 +227,9 @@ instance Ord Word64 where
   x >= y = primGe x y
   compare x y = if primLt x y then LT else if primEq x y then EQ else GT
 
+instance Read Word64 where
+  readsPrec = readSized 64 fromIntOf
+
 instance Show Word64 where
   show x = primShow x
   showsPrec _ x = primShow x
@@ -269,6 +286,9 @@ instance Ord Word where
   x > y = primGt x y
   x >= y = primGe x y
   compare x y = if primLt x y then LT else if primEq x y then EQ else GT
+
+instance Read Word where
+  readsPrec = readSized 64 fromIntOf
 
 instance Show Word where
   show x = primShow x

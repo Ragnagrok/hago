@@ -1,0 +1,5 @@
+packages: .
+
+-- haskeline without terminfo, built from source: hago repl edits lines with
+-- no C library to install (the copy that comes with GHC links libtinfo).
+constraints: haskeline source, haskeline -terminfo

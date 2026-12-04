@@ -1,0 +1,40 @@
+-- Read for the library's types: what show writes is read back, in range.
+import Data.Int
+import Data.Word
+import Data.Ratio
+import qualified Data.Map as Map
+import qualified Data.Set as Set
+import qualified Data.Vector as Vector
+import qualified Data.Sequence as Seq
+import Data.Ord (Down (..))
+
+roundTrip :: (Show a, Read a) => a -> String
+roundTrip x = case read (show x) of
+  Just y -> show x ++ " -> " ++ show (same y x)
+  Nothing -> show x ++ " -> not read"
+  where
+    same :: a -> a -> a
+    same y _ = y
+
+main :: IO ()
+main = do
+  putStrLn (roundTrip (-5 :: Int8))
+  putStrLn (roundTrip (127 :: Int8))
+  putStrLn (roundTrip (-2000000000 :: Int32))
+  putStrLn (roundTrip (minBound :: Int64))
+  putStrLn (roundTrip (255 :: Word8))
+  putStrLn (roundTrip (maxBound :: Word64))
+  putStrLn (roundTrip (maxBound :: Word))
+  putStrLn (roundTrip (3 % 4 :: Rational))
+  putStrLn (roundTrip (negate 3 % 4 :: Rational))
+  putStrLn (roundTrip (Map.fromList [(1 :: Int, "one"), (2, "two")]))
+  putStrLn (roundTrip (Set.fromList (unpack "hago")))
+  putStrLn (roundTrip (Vector.fromList [1.5 :: Double, 2]))
+  putStrLn (roundTrip (Seq.fromList [Just True, Nothing]))
+  putStrLn (roundTrip (Down (Just (-3 :: Int))))
+  putStrLn (roundTrip [Map.fromList [(Down 'a', 1 % 2 :: Rational)]])
+  print (read "300" :: Maybe Word8)
+  print (read "-1" :: Maybe Word16)
+  print (read "128" :: Maybe Int8)
+  print (read "1 % 0" :: Maybe Rational)
+  print (read "fromList [(1,2),(1,3)]" :: Maybe (Map.Map Int Int))

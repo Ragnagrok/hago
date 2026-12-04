@@ -17,6 +17,7 @@ instance Eq a => Eq (Set a)
 instance Foldable Set
 instance Ord a => Monoid (Set a)
 instance Ord a => Ord (Set a)
+instance (Ord a, Read a) => Read (Set a)
 instance Ord a => Semigroup (Set a)
 instance Show a => Show (Set a)
 ```

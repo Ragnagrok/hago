@@ -133,9 +133,10 @@ done
 [ $formatted == 1 ] && echo "ok   hago fmt keeps every file's syntax tree and comments, and gives the same file again"
 
 # a session at the prompt: the lines after "hago> " and "hago| " are typed,
-# and the transcript must come out the same
+# and those after "stdin> " are what an action reads; the transcript must
+# come out the same
 for t in repl/*.txt; do
-  if actual=$(sed -n 's/^hago[>|] //p' "$t" | "$hago" repl 2>&1) && [ "$actual" == "$(cat "$t")" ]; then
+  if actual=$(sed -n 's/^\(hago[>|]\|stdin>\) //p' "$t" | "$hago" repl 2>&1) && [ "$actual" == "$(cat "$t")" ]; then
     echo "ok   $t"
   else
     echo "FAIL $t gave:"; diff <(echo "$actual") "$t" || true; failures=1

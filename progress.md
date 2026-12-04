@@ -81,10 +81,45 @@ From easiest to hardest, which is the order we take them in.
       goroutines) and needs a decoder for every type. Show and Read is the text the language
       already round-trips. `:info` gives a value's type, or a type's or class's declaration
       and instances; `:browse M` what M exports; `:help` lists them.
-- [ ] **What the REPL still cannot do.** Keep a value without Show and Read; give an action
-      that reads standard input anything without a terminal (the REPL reads all of it);
-      redefining a type forgets the values kept of it instead of shadowing it, as GHCi does.
-      Line editing: libtinfo is now installed, so haskeline could replace `rlwrap`.
+- [x] **What the REPL still cannot do** (2026-12-04). Four things, three done:
+      - **Line editing,** with haskeline instead of `rlwrap`: the history kept in
+        `~/.local/state/hago/history` (Ctrl-R searches it), Tab completing a command, a file
+        after `:load` or a name in scope (the Prelude's, the compiler's own such as `putStrLn`,
+        each import's as it is imported, the session's), Ctrl-C stopping what runs or what is
+        typed without leaving. Only the shared `libtinfo.so.6` is installed here, not the one
+        GHC's haskeline links against, so `cabal.project` builds haskeline without terminfo:
+        nothing to install anywhere, and a line longer than the terminal scrolls instead of
+        wrapping. A line that is only a comment is skipped.
+      - **Standard input without a terminal.** The REPL read its input through a Handle, which
+        reads ahead (even with `NoBuffering`), so an action found nothing. Now the REPL reads its
+        lines from file descriptor 0 a byte at a time, and the program, told by
+        `HAGO_REPL_INPUT`, reads its own the same way (`rt_replInput`) and writes each one after
+        `stdin> `, so the transcript shows it and `check.sh` feeds it back (`repl/stdin.txt`).
+        The book's checker needs the same: `stdin> ` among the prefixes it types.
+      - **A type defined again.** It did not forget the values kept of it: it refused the new
+        type when anything before used a constructor the new one lacks. Now the new definition
+        replaces the old one when everything still type checks, as editing a file would;
+        otherwise (or when a value kept from an action has the type, read at the old one)
+        everything typed before goes to a module of its own, `Interactive1`, `Interactive2`...,
+        which the next ones import hiding what was defined again, as GHCi's `Ghci1`. The prompt
+        says what keeps the old type and shows it as `Interactive1.Point`; a type mismatch
+        between two types of the same name writes them qualified, in any program. For this,
+        `hiding (C)` now hides a constructor `C` too, as the Report says
+        (`rejected/hiding-constructor.hgo`). `repl/redefine.txt`.
+      - **A value without Show and Read** still cannot be kept: every line is a program of its
+        own (see the item above for why). What can be kept grew instead: `Read` for `Map`,
+        `Set`, `Seq`, `Vector`, `Rational`, `Int8` to `Word64` and `Down`, reading what `show`
+        writes and refusing what is out of range (`examples/read-library.hgo`); and a kept
+        value's type is written as the session spells it (`Map.Map` when imported qualified),
+        which failed before.
+- [ ] **Several `hago repl` at once can crash** with `Map.!: given key is not an element in
+      the map`: the book's checker, which runs its chapters in parallel, stops in chapter 2's
+      session, which alone passes; the compiler before the REPL work above does the same. The
+      shared compile cache is the first suspect. The book also lags the compiler's newer error
+      messages (its `--update` rewrites them).
+- [ ] **A name hidden from the Prelude is still found:** the Prelude's names are unqualified
+      inside the compiler, and a name not in scope resolves to itself, so `import Prelude hiding
+      (Just)` then `Just 3` compiles (found while doing `hiding (C)` above).
 
 - [x] **`Integer`, and what the book's first chapters use.** Any size, a `*big.Int` never
       modified; literals past `Int` are read from their digits; `toInteger` is a method of

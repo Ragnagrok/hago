@@ -109,6 +109,10 @@ zip a b = zipWith (\x y -> (x, y)) a b
 foreign import go "rt_vecToIter" toIter :: Vector a -> Iter a
 foreign import go "rt_vecFromIter" fromIter :: Iter a -> Vector a
 
+-- | fromList [...], as show writes it.
+instance Read a => Read (Vector a) where
+  readsPrec = readParens (\d s -> readArg (readApply "fromList" fromList d s))
+
 instance Show a => Show (Vector a) where
   show v = "fromList " ++ show (toList v)
   showsPrec d v = showParenString (d > 10) ("fromList " ++ show (toList v))

@@ -307,7 +307,8 @@ module Geometry (module Geometry.Shapes, scale) where   -- re-exports Geometry.S
   search path is each `-i DIR` given to `hago` (`build`, `run`, `check`, `repl`), then the
   directories of `HAGO_PATH`, separated as `PATH`'s are: `hago run -i engine/lib game/Main.hgo`.
 - **Export and import lists, `qualified`, `as` and `hiding`** work as in Haskell. A type
-  exported without `(..)` is abstract.
+  exported without `(..)` is abstract, and `hiding (C)` hides a type, a class or a constructor
+  named `C`.
 - **A module can re-export** names it imports, one by one or a whole module with `module M`.
   Two different things with the same name in one export list are an error.
 - **Your own definitions shadow imported ones,** so a module can define its own `toList`. Two
@@ -1078,6 +1079,8 @@ combinators, reply and pretty printer ported line by line onto `Data.Text`.
 ## Using it
 
 You need GHC (9.12 is tested) with cabal, and Go 1.25 or later (CI tests 1.25 and the newest).
+Nothing else: `cabal.project` builds haskeline, which edits the REPL's lines, without terminfo,
+so no C library has to be installed.
 
 ```sh
 cabal build
@@ -1150,18 +1153,48 @@ that prints it, or runs it if it is an action, and Go runs it: about a third of 
 `:type` shows the type with its constraints, `:load` brings in a file's definitions (and its
 `main`), which a definition at the prompt replaces, and `:{ ... :}` spans several lines.
 `:info` says what a name is (a type and its instances, a class and its methods), `:browse`
-lists what a module exports, and `:help` lists the commands. There is no line editing;
-`rlwrap hago repl` adds it. Without a terminal on its input it echoes each line after the
-prompt, so its output is a transcript: `check.sh` replays the sessions in `repl/`.
+lists what a module exports, and `:help` lists the commands. A line can be edited, the
+history is kept between sessions (in `~/.local/state/hago/history`, searched with Ctrl-R), Tab
+completes a command, a file after `:load` or a name in scope, and Ctrl-C stops what runs
+without leaving the REPL. A line that is only a comment is skipped.
+
+Without a terminal on its input, the REPL echoes each line after the prompt, so its output is a
+transcript: `check.sh` replays the sessions in `repl/`. An action that reads standard input
+reads the lines after it, which the transcript shows after `stdin> ` (and which a session in
+`repl/` gives the same way):
+
+```
+hago> name <- getLine
+stdin> Ada
+hago> "hello, " ++ name
+"hello, Ada"
+```
+
+The REPL and the program it runs read that input a byte at a time, so neither takes a line
+meant for the other.
+
+A definition typed again replaces the old one, and what uses it is checked again with the new
+one, as editing a file would. When a type is defined again and something before it does not fit
+the new one (a function whose `case` lacks the new constructor, a value kept from an action),
+everything before keeps the old type, as GHCi does: it goes to a module of its own, and the
+prompt shows the old type by that module's name.
+
+```
+hago> data Point = Point Int Int deriving (Show, Read)
+hago> norm (Point x y) = abs x + abs y
+hago> data Point = Point Double Double deriving Show
+<interactive>: norm keeps the Point defined before, now Interactive1.Point
+hago> :t norm
+norm :: Interactive1.Point -> Int
+```
 
 `pattern <- action` runs the action once and keeps what the pattern binds for the next lines.
 Every line is a program of its own, so a value cannot stay in memory: it is kept as the text
 `show` gives, in a definition that reads it back with `read` at the type it had. That needs Show
-and Read; an MVar, a function, an action or a Go value cannot be kept, and the REPL says so
-before running anything. The action is never run again: the next lines see the value, not the
-action. A type the action leaves open (`xs <- pure []`) has to be given, and defining a type
-again forgets the values kept of it. Without a terminal, an action that reads standard input
-finds nothing: the REPL reads all of it.
+and Read, which the library's types have (`Map`, `Set`, `Seq`, `Vector`, `Rational`, `Int8` to
+`Word64`, `Down`); an MVar, a function, an action or a Go value cannot be kept, and the REPL says
+so before running anything. The action is never run again: the next lines see the value, not
+the action. A type the action leaves open (`xs <- pure []`) has to be given.
 
 The `examples/` folder has lazy lists, ADTs with pattern matching and guards, type classes,
 monads (State, Maybe, Either, lists, reader, writer, Traversable), monad transformers, modules,
