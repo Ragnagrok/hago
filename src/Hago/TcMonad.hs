@@ -403,14 +403,22 @@ overlap a b = case go M.empty (rename "l" a) (rename "r" b) of
 improve :: Env -> TC ()
 improve env = do
   ws <- gets stWanted
-  forM_ [(p, l) | (_, p@(IsIn _ (_ : _ : _)), l) <- ws] $ \(IsIn c ts, l) -> atLoc l $ do
-    p <- IsIn c <$> mapM zonkT ts
-    let k = keyOf env p
-    case [g | (g@(IsIn gc _), _) <- envGivens env, gc == c, keyOf env g == k] of
-      g : _ -> zipWithM_ unify (dependents env p) (dependents env g)
-      [] -> case candidates env p of
-        [ih] -> void (instanceFor env ih p)
-        _ -> pure ()
+  forM_ [(p, l) | (_, p@(IsIn _ (_ : _ : _)), l) <- ws] $ \(p, l) -> atLoc l (go (8 :: Int) p)
+  where
+    -- the one instance a constraint can be fixes what its context's
+    -- dependencies fix too: PrimMonad p (StateT Int (ST s)) is PrimMonad p
+    -- (ST s), so p is s (the depth only stops an instance that leads back
+    -- to itself)
+    go fuel (IsIn c ts) = when (fuel > 0) $ do
+      p <- IsIn c <$> mapM zonkT ts
+      let k = keyOf env p
+      case [g | (g@(IsIn gc _), _) <- envGivens env, gc == c, keyOf env g == k] of
+        g : _ -> zipWithM_ unify (dependents env p) (dependents env g)
+        [] -> case candidates env p of
+          [ih] -> do
+            s <- instanceFor env ih p
+            forM_ [IsIn c' (map (substT s) pts) | IsIn c' pts@(_ : _ : _) <- ihCtx ih] (go (fuel - 1))
+          _ -> pure ()
 
 -- | Solves every waiting constraint. Constraints on a type constructor are
 -- reduced with instances; those on a variable come from the givens; those

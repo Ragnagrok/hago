@@ -373,7 +373,7 @@ every name each one exports, with its type and what it does:
 | `Control.Concurrent.Async` | `async`, `wait`, `poll`, `concurrently`, `race`, `mapConcurrently`, `forConcurrently` and their `_` versions, and `Concurrently`, whose `<*>` runs both sides at once and `<\|>` races them |
 | `Control.Parallel` | `parMap`: `map` with the elements computed on every processor |
 | `Data.IORef` | `IORef`, a reference threads can share: `newIORef`, `readIORef`, `writeIORef`, `modifyIORef'` and `atomicModifyIORef'` (atomic) |
-| `Control.Monad.ST`, `Data.STRef` | `ST s`, `runST` (pure), `STRef` with `newSTRef`, `readSTRef`, `writeSTRef`, `modifySTRef'`; `PrimMonad`, the class of IO and `ST s` |
+| `Control.Monad.ST`, `Data.STRef` | `ST s`, `runST` (pure), `STRef` with `newSTRef`, `readSTRef`, `writeSTRef`, `modifySTRef'`; `PrimMonad`, the class of IO, `ST s` and the transformers over them |
 | `Data.Vector.Mutable` | `MVector s a` (`IOVector a`, `STVector s a`), a Go slice changed in place: `replicate`, `generate`, `read`, `readMaybe`, `write`, `modify`, `swap`, `set`, `length`, `freeze` and `thaw` (copying to and from a `Vector`); import it qualified |
 | `Data.HashTable` | `HashTable s k v` (`IOHashTable k v`), a Go map: `new`, `fromList`, `insert`, `insertWith`, `alter`, `lookup` (with `Maybe`), `member`, `delete`, `size`, `toList`; keys are the types Go compares by value (`Key`), and types of one field over them; import it qualified |
 
@@ -897,8 +897,10 @@ main = do
   rather than passed around.
 - **The same functions in both.** A vector is an `MVector s a` and a table a `HashTable s k v`,
   as in Haskell's vector (`IOVector = MVector RealWorld`), and their operations run in any
-  `PrimMonad s m`: IO, whose state is `RealWorld`, and `ST s`. A function written once runs in
-  both (`histogram` in `examples/mutable.hgo`). References have a type each, as in Haskell,
+  `PrimMonad s m`: IO, whose state is `RealWorld`, `ST s`, and `StateT`, `ReaderT`, `ExceptT`
+  and `WriterT` over either, with its state, so that no `lift` is needed
+  (`examples/mutable-transformers.hgo`). A function written once runs in all of them
+  (`histogram` in `examples/mutable.hgo`). References have a type each, as in Haskell,
   because an `IORef` is atomic and an `STRef` does not need to be. At run time an ST action is an
   IO action (newtypes are free), which `runST` runs.
 - **An index out of range ends the program,** with `error: index out of range: 10, in a vector of

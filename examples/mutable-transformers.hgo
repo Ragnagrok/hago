@@ -1,0 +1,60 @@
+-- Mutable vectors and hash tables in a monad transformer over IO or ST,
+-- without lift: StateT, ReaderT, ExceptT and WriterT are PrimMonad when the
+-- monad under them is, with its state.
+import Control.Monad.ST
+import Control.Monad.State
+import Control.Monad.Reader
+import Control.Monad.Except
+import Control.Monad.Writer
+import qualified Data.Vector.Mutable as MV
+import qualified Data.HashTable as HashTable
+
+-- a counter in the state, a vector and a table in IO, without lift
+tally :: [String] -> StateT Int IO [(String, Int)]
+tally ws = do
+  t <- HashTable.new
+  mapM_ (\w -> do
+    HashTable.insertWith (+) t w 1
+    modify (+ 1)) ws
+  v <- MV.replicate 3 0
+  MV.write v 1 (length ws)
+  x <- MV.read v 1
+  put x
+  HashTable.toList t
+
+-- a state over ST, under runST: the local go works for any state s, so
+-- runST can give it one of its own
+sumST :: [Int] -> Int
+sumST xs = runST (evalStateT go 0)
+  where
+    go :: StateT Int (ST s) Int
+    go = do
+      v <- MV.fromList xs
+      mapM_ (\i -> MV.read v i >>= \x -> modify (+ x)) [0 .. length xs - 1]
+      get
+
+-- several transformers over IO, the state at the bottom
+stacked :: ReaderT Int (ExceptT String (StateT [String] IO)) Int
+stacked = do
+  k <- ask
+  v <- MV.replicate 2 k
+  MV.modify v (* 10) 0
+  a <- MV.read v 0
+  modify (("read " ++ show a) :)
+  if a > 100 then throwError "too big" else pure a
+
+-- a table under a writer
+logged :: WriterT [String] IO Int
+logged = do
+  t <- HashTable.fromList [(1 :: Int, "one")]
+  HashTable.lookup t 1 >>= \x -> tell [show x]
+  HashTable.size t
+
+main :: IO ()
+main = do
+  (pairs, n) <- runStateT (tally ["a", "b", "a"]) 0
+  print (lookup "a" pairs, lookup "b" pairs, n)
+  print (sumST [1 .. 100])
+  runStateT (runExceptT (runReaderT stacked 7)) [] >>= print
+  runStateT (runExceptT (runReaderT stacked 70)) [] >>= print
+  runWriterT logged >>= print

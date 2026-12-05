@@ -12,6 +12,7 @@ newtype StateT s m a = StateT (s -> m (a, s))
 instance Monad m => Applicative (StateT s m)
 instance MonadError e m => MonadError e (StateT s m)  -- in Control.Monad.Except
 instance MonadReader r m => MonadReader r (StateT s m)  -- in Control.Monad.Reader
+instance PrimMonad p m => PrimMonad p (StateT s m)
 instance Monad m => MonadState s (StateT s m)
 instance MonadIO m => MonadIO (StateT s m)
 instance MonadTrans (StateT s)

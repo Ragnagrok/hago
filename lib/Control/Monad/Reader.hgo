@@ -6,6 +6,7 @@ module Control.Monad.Reader
   ) where
 
 import Control.Monad.Trans
+import Control.Monad.ST.Unsafe (PrimMonad (..))
 import Control.Monad.State
 import Control.Monad.Except
 import Data.Functor.Identity
@@ -36,6 +37,11 @@ instance MonadTrans (ReaderT r) where
 
 instance MonadIO m => MonadIO (ReaderT r m) where
   liftIO m = lift (liftIO m)
+
+-- mutable vectors and hash tables of m's state, without lift
+instance PrimMonad p m => PrimMonad p (ReaderT r m) where
+  unsafePrimIO io = lift (unsafePrimIO io)
+  primShared = lift primShared
 
 instance MonadRec m => MonadRec (ReaderT r m) where
   tailRecM f a = ReaderT (\r -> tailRecM (\x -> runReaderT (f x) r) a)

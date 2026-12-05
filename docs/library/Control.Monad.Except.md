@@ -10,6 +10,7 @@ newtype ExceptT e m a = ExceptT (m (Either e a))
 instance Monad m => Applicative (ExceptT e m)
 instance Monad m => MonadError e (ExceptT e m)
 instance MonadReader r m => MonadReader r (ExceptT e m)  -- in Control.Monad.Reader
+instance PrimMonad p m => PrimMonad p (ExceptT e m)
 instance MonadState s m => MonadState s (ExceptT e m)
 instance MonadIO m => MonadIO (ExceptT e m)
 instance MonadTrans (ExceptT e)

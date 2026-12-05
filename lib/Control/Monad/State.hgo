@@ -10,6 +10,7 @@ module Control.Monad.State
   ) where
 
 import Control.Monad.Trans
+import Control.Monad.ST.Unsafe (PrimMonad (..))
 import Data.Functor.Identity
 
 newtype StateT s m a = StateT (s -> m (a, s))
@@ -50,6 +51,11 @@ instance MonadTrans (StateT s) where
 
 instance MonadIO m => MonadIO (StateT s m) where
   liftIO m = lift (liftIO m)
+
+-- mutable vectors and hash tables of m's state, without lift
+instance PrimMonad p m => PrimMonad p (StateT s m) where
+  unsafePrimIO io = lift (unsafePrimIO io)
+  primShared = lift primShared
 
 instance MonadRec m => MonadRec (StateT s m) where
   tailRecM f a = StateT (\s0 -> tailRecM (\(x, s) -> fmap next (runStateT (f x) s)) (a, s0))

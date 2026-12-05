@@ -9,6 +9,7 @@ Its source is [`lib/Control/Monad/Writer.hgo`](../../lib/Control/Monad/Writer.hg
 newtype WriterT w m a = WriterT (m (a, w))
 
 instance (Monoid w, Monad m) => Applicative (WriterT w m)
+instance (Monoid w, PrimMonad p m) => PrimMonad p (WriterT w m)
 instance (Monoid w, MonadState s m) => MonadState s (WriterT w m)
 instance (Monoid w, MonadIO m) => MonadIO (WriterT w m)
 instance Monoid w => MonadTrans (WriterT w)

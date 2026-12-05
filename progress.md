@@ -385,7 +385,16 @@ Next, more of Go's library (decided 2026-11-18), the easy ones first:
       `rejected/hashtable-lazy-wrapper.hgo`).
 - [ ] **`Integer` as a key,** by its digits: a `*big.Int` is compared by identity, so the table
       would have to key it by its text, a conversion at each operation; `Data.Map` takes one now.
-- [ ] **`PrimMonad` through the transformers** (`StateT s IO`), which now have to `lift`.
+- [x] **`PrimMonad` through the transformers.** `StateT`, `ReaderT`, `ExceptT` and `WriterT`
+      are `PrimMonad p` when the monad under them is, so vectors and tables are used in
+      `StateT Int IO` or `StateT Int (ST s)` without `lift` (`examples/mutable-transformers.hgo`;
+      the Go is as fast as with `lift`). Two fixes in the checker on the way, both shown by a
+      local `go :: StateT Int (ST s) Int` under `runST`: the improvement by dependencies follows
+      the one instance a constraint can be into its context (`PrimMonad p (StateT Int (ST s))`
+      fixes `p` to `s` only through `ST`'s instance), and runs before a local group is
+      generalised; and generalising binds the variable each one stands for after solving, not
+      the one before, which solving may have joined to an instance's fresh one (a variable was
+      left that the specialiser called an ambiguous type constructor).
 - [x] **Cheaper mutable loops.** Each read or write was an IO action allocated and run by the
       trampoline. Done by the compiler instead of the runtime: see "Actions run where they are
       made" below.

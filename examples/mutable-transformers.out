@@ -1,0 +1,5 @@
+(Just 2,Just 1,3)
+5050
+(Right 70,["read 70"])
+(Left "too big",["read 700"])
+(1,["Just \"one\""])

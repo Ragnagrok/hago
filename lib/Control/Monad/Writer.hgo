@@ -6,6 +6,7 @@ module Control.Monad.Writer
   ) where
 
 import Control.Monad.Trans
+import Control.Monad.ST.Unsafe (PrimMonad (..))
 import Control.Monad.State
 import Data.Functor.Identity
 
@@ -41,6 +42,11 @@ instance Monoid w => MonadTrans (WriterT w) where
 
 instance (Monoid w, MonadIO m) => MonadIO (WriterT w m) where
   liftIO m = lift (liftIO m)
+
+-- mutable vectors and hash tables of m's state, without lift
+instance (Monoid w, PrimMonad p m) => PrimMonad p (WriterT w m) where
+  unsafePrimIO io = lift (unsafePrimIO io)
+  primShared = lift primShared
 
 class (Monoid w, Monad m) => MonadWriter w m | m -> w where
   -- Adds w to what has been written.

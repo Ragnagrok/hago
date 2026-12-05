@@ -6,6 +6,7 @@ module Control.Monad.Except
   ) where
 
 import Control.Monad.Trans
+import Control.Monad.ST.Unsafe (PrimMonad (..))
 import Control.Monad.State
 import Data.Functor.Identity
 
@@ -37,6 +38,11 @@ instance MonadTrans (ExceptT e) where
 
 instance MonadIO m => MonadIO (ExceptT e m) where
   liftIO m = lift (liftIO m)
+
+-- mutable vectors and hash tables of m's state, without lift
+instance PrimMonad p m => PrimMonad p (ExceptT e m) where
+  unsafePrimIO io = lift (unsafePrimIO io)
+  primShared = lift primShared
 
 instance MonadRec m => MonadRec (ExceptT e m) where
   tailRecM f a = ExceptT (tailRecM (\x -> fmap next (runExceptT (f x))) a)

@@ -1038,6 +1038,9 @@ localBinds env0 ds = do
       let envG = extend env (zip ns tys)
       before <- gets (S.fromList . map (\(h, _, _) -> h) . stWanted)
       results <- forM (zip members tys) $ \((n, cs), t) -> withCtx n (tcClauses envG cs t)
+      -- what the dependencies fix is known before deciding what to
+      -- generalise: the p of PrimMonad p (StateT Int (ST s)) is s
+      improve env
       (wantedNew, wantedOld) <- gets (L.partition (\(h, _, _) -> not (S.member h before)) . stWanted)
       let wanted = [p | (_, p, _) <- wantedNew]
       zts <- mapM zonkT tys
@@ -1065,7 +1068,11 @@ localBinds env0 ds = do
         (preds, extra) <- withCtx (unwords ns) (solveGen env (M.fromList (zip gen vs0)))
         modify (\st -> st {stWanted = wantedOld ++ stWanted st})
         let vs = vs0 ++ map snd extra
-        zipWithM_ (\m v -> bindMeta m (TVar v)) (gen ++ map fst extra) vs
+        -- solving may have joined a variable to another (an instance's
+        -- fresh one), so the one to bind is what it stands for now
+        zipWithM_ (\m v -> zonkT (TMeta m) >>= \case
+          TMeta m' -> bindMeta m' (TVar v)
+          _ -> pure ()) (gen ++ map fst extra) vs
         let dicts = map (DParam . dictName) preds
         zts' <- mapM zonkT tys
         modName' <- gets stModule
