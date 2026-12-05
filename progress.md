@@ -985,35 +985,24 @@ Next, tools around the language, in this order:
       otherwise; that check found its first bug, a block comment rebuilt backwards.
       `--check` for CI. `check.sh` runs it on a copy of every `.hgo` but `rejected/`'s. The
       repository's own files are not reformatted (two have a double blank line).
-- [ ] **`hago fmt` that lays code out,** as gofmt or ormolu do. Not done: keeping comments needs
-      the lexer and the parser to carry them, and the parser's tree is not a concrete one, so it
-      is a large change. The plan:
-      1. **The lexer keeps trivia.** A `lexTrivia` that gives every token its end column, and the
-         comments as tokens of their own (line or block, text, start and end); `lexer` drops
-         them, so the parser does not change. Small: the lexer already finds both.
-      2. **A concrete syntax tree.** Today's tree cannot be printed back as the source: the
-         parser desugars list literals into `:`, ranges into `enumFrom*`, comprehensions into
-         `concatMap` and `if`, sections and `(.name)` into lambdas, `-x` into `negate`, and
-         `p <- e` in `do` into a bind and a `case`, and it forgets parentheses, backquotes and
-         explicit braces. A printer from it would rewrite the forms, not only the layout. So the
-         Parsec grammar builds a `Hago.Cst` that keeps every form, each node with its first and
-         last token, and today's `Module` becomes `desugar :: Cst -> Module`, so the two cannot
-         drift apart. This is the large part: every production of `Parser.hs` (740 lines)
-         changes, and `rejected/syntax.hgo` and the `examples/syntax-*.hgo` must keep their
-         behaviour and messages.
-      3. **Comments attached to nodes,** by position, as ormolu does: a comment on lines of its own
-         goes with the declaration, statement, alternative, guard, field or element that follows
-         it, and one at the end of a line with the node that ends on that line.
-      4. **A printer** from the tree with comments to text, with Wadler's documents (the
-         algorithm of `examples/Text/Pretty.hgo`): blocks indented by two, `do`, `let`,
-         `where`, `case` and guards with their items aligned as the layout rule needs, breaking
-         applications, operator chains and lists that do not fit in 100 columns, and one blank
-         line between top-level declarations. To decide first: whether to keep the author's
-         alignment of `=`, `->` and end-of-line comments (the README's examples align them), and
-         how export lists and records break.
-      5. **The same checks as now,** over every `.hgo` of the repository: the tree desugared from
-         the printed text is the original's but for locations, the comments are the same and
-         attached to the same nodes, and printing again gives the same text.
+- [x] **`hago fmt` that lays code out** (2026-12-05), as gofmt does, not as ormolu: it keeps
+      the author's lines, so it needs no syntax tree that keeps every form and comment (the
+      plan written here before, a large change to the parser), only the tokens and the blocks
+      the layout rule finds (`Hago.Format`). Each code line gets its indentation from its
+      place: an item of a block at the block's column, a line that goes on with an item moved
+      as far as its block; a block whose items start on the line after its keyword two in from
+      that line (or from the item the keyword is in, for `let f = do`) when it was up to four
+      in, and where it was, moved with that line, when the author aligned it further; always
+      right of the block it is in and of the lines that end it, so the layout reads the same
+      blocks. Tokens get one space or none by what they are (`x : xs`, `[1 .. n]`, `-x`,
+      `\x`, `f (x, y)`), but inside braces and brackets that go over lines the author's spaces
+      stay; where consecutive lines had `=`, `->`, `<-`, `::` or the end-of-line comment in one
+      column, they stay in one. Decided with the user: gofmt's way, and alignment kept where
+      the author made it but never made. A file with a string or a comment over lines that
+      shares a line with code only gets the whitespace changes. The checks are as before (the
+      syntax tree, the comments, formatting again), with the names the parser gives pattern
+      bindings, which say their column, numbered by order instead. Every `.hgo` of the
+      repository and of Hög formats.
 
 Next, the language: what building real programs found missing, and what was talked about on
 2026-11-26. Not decided or ordered yet:

@@ -9,7 +9,8 @@
 # the library. Modules
 # are compiled with an empty cache, and every example again with the cache
 # full, which must give the same Go. The reference in docs/library must be
-# what hago doc makes, and hago fmt must keep every file's meaning and comments.
+# what hago doc makes, hago fmt must keep every file's meaning and comments, and
+# every file must be as hago fmt lays it out.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -115,8 +116,7 @@ fi
 
 # hago fmt on a copy of every .hgo file but rejected/'s. It checks itself that
 # the syntax tree and the comments stay the same, and fails otherwise; here,
-# that only blank lines and whitespace at the ends of lines changed, and that
-# running it again changes nothing
+# that running it again changes nothing
 mkdir -p "$out/fmt"
 formatted=1
 for f in $(find examples lib prelude -name '*.hgo' | sort); do
@@ -124,13 +124,18 @@ for f in $(find examples lib prelude -name '*.hgo' | sort); do
   cp "$f" "$copy"
   if ! output=$("$hago" fmt "$copy" 2>&1); then
     echo "FAIL hago fmt $f:"; echo "$output"; failures=1; formatted=0
-  elif ! cmp -s <(sed 's/[[:space:]]*$//' "$f" | grep -v '^$') <(grep -v '^$' "$copy"); then
-    echo "FAIL hago fmt $f changed more than blank lines and trailing whitespace"; failures=1; formatted=0
   elif ! "$hago" fmt --check "$copy" >/dev/null; then
     echo "FAIL hago fmt $f is not the same when run again"; failures=1; formatted=0
   fi
 done
 [ $formatted == 1 ] && echo "ok   hago fmt keeps every file's syntax tree and comments, and gives the same file again"
+
+# and the repository's own files are as hago fmt lays them out
+if unformatted=$("$hago" fmt --check $(find examples lib prelude -name '*.hgo' | sort) 2>&1); then
+  echo "ok   every .hgo file is formatted"
+else
+  echo "FAIL not formatted (run hago fmt on them):"; echo "$unformatted"; failures=1
+fi
 
 # a session at the prompt: the lines after "hago> " and "hago| " are typed,
 # and those after "stdin> " are what an action reads; the transcript must

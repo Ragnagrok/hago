@@ -1134,15 +1134,32 @@ type checker's, so they are exact (a synonym appears expanded, as `StateT s Iden
 is the comment block right above each declaration, and the comment at the top of the file
 introduces the module. `check.sh` fails if the committed pages are not what `hago doc` makes.
 
-`hago fmt FILE...` changes the whitespace of files in place, and `hago fmt --check FILE...`
-names the files it would change and exits with 1, for CI. It does only what cannot move a token
-or a comment: a tab in code becomes the spaces up to the column the layout rule gives it,
-whitespace at the end of a line goes, blank lines in a row become one, and the file ends with
-one newline. String and character literals and comments are left as they are (but for spaces at
-the end of a line). It does not lay code out anew, which needs a syntax tree that keeps comments
-and the forms the parser desugars (see `progress.md`). Before writing, it parses the result and
-checks that the syntax tree and the comments are the same and that formatting it again changes
-nothing, and refuses otherwise. `check.sh` runs it over every `.hgo` file of the repository.
+`hago fmt FILE...` lays out files in place, and `hago fmt --check FILE...` names the files it
+would change and exits with 1, for CI. It works as gofmt does: it keeps the author's lines and
+lays out what is on them.
+
+- **Indentation from the layout's blocks.** An item of a block (a declaration, a statement of a
+  `do`, an alternative of a `case`) starts at its block's column, and the lines that go on with
+  an item move as far as its block moved, so what the author aligned inside an item stays
+  aligned. A block whose items start on the line after its keyword goes two columns in from
+  that line; one the author aligned further right, with something on the line above, keeps its
+  place. A block always stays to the right of the lines that end it, so the layout rule reads
+  the same program.
+- **Spaces between tokens.** One between words and around operators (`x : xs`, `[1 .. n]`),
+  none inside brackets that close on the line, none before a comma and one after it, none
+  after a unary minus (`-x`), a lambda's backslash or a bang, nor around an as-pattern's `@`.
+  Inside braces, and inside brackets that go over lines, the author's choice stays.
+- **Alignment kept, not made.** Where consecutive lines have their `=`, `->`, `<-`, `::` or
+  end-of-line comment in one column, they keep it in one column; nothing else is aligned.
+- **Whitespace:** tabs become spaces, whitespace at the end of a line goes, blank lines in a row
+  become one, and the file ends with one newline.
+
+A comment on a line of its own goes to the indentation of the code line after it. String and
+character literals and the text of comments are left as they are; a file with a string or a
+comment that goes over lines and shares a line with code only gets the whitespace changes.
+Before writing, it parses the result and checks that the syntax tree and the comments are the
+same and that formatting it again changes nothing, and refuses otherwise. `check.sh` runs it
+over every `.hgo` file of the repository.
 
 ### Editors
 
@@ -1324,7 +1341,7 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
 | `src/Hago/Cache.hs` | separate compilation: what each module gives, kept on disk |
 | `src/Hago/Driver.hs` | finding modules, compiling each, then the whole program |
 | `src/Hago/Doc.hs` | `hago doc`: the library's reference, from the type checker and the comments |
-| `src/Hago/Format.hs` | `hago fmt`: whitespace only, checked to keep the syntax tree and the comments |
+| `src/Hago/Format.hs` | `hago fmt`: lays code out as gofmt does, checked to keep the syntax tree and the comments |
 | `runtime/runtime.go` | lists and trampolined IO, copied into every program |
 | `runtime/thunk_sequential.go` | thunks for a program on one goroutine |
 | `runtime/concurrent.go` | thunks any goroutine can force, threads, MVars, channels, `select`, `parMap`, for a program that uses them |
