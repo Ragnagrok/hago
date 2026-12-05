@@ -295,11 +295,11 @@ glueT _ Tip r = r
 glueT _ l Tip = l
 glueT o l r
   | size l > size r = case lookupMax l of
-      Just (k, v) -> balanceT o Tip k v (deleteMaxT o l) r
-      Nothing -> r
+    Just (k, v) -> balanceT o Tip k v (deleteMaxT o l) r
+    Nothing -> r
   | otherwise = case lookupMin r of
-      Just (k, v) -> balanceT o Tip k v l (deleteMinT o r)
-      Nothing -> l
+    Just (k, v) -> balanceT o Tip k v l (deleteMinT o r)
+    Nothing -> l
 
 -- k, v, l and r as a node, rebalanced: t itself if o made it and no
 -- rotation is needed.

@@ -18,12 +18,12 @@ primesST n = runST $ do
       count p found
         | p > n = pure found
         | otherwise = do
-            crossed <- MV.read composite p
-            if crossed
-              then count (p + 1) found
-              else do
-                when (p * p <= n) (cross p (p * p))
-                count (p + 1) (found + 1)
+          crossed <- MV.read composite p
+          if crossed
+            then count (p + 1) found
+            else do
+              when (p * p <= n) (cross p (p * p))
+              count (p + 1) (found + 1)
   count 2 0
 
 -- The same, keeping for each prime found the next multiple to cross out.
@@ -34,8 +34,8 @@ sieveFrom :: Int -> Int -> Map.Map Int [Int] -> Int -> Int
 sieveFrom n i next found
   | i > n = found
   | otherwise = case Map.lookup i next of
-      Nothing -> sieveFrom n (i + 1) (Map.insert (i * i) [i] next) (found + 1)
-      Just ps -> sieveFrom n (i + 1) (foldl (\m p -> Map.insertWith (++) (i + p) [p] m) (Map.delete i next) ps) found
+    Nothing -> sieveFrom n (i + 1) (Map.insert (i * i) [i] next) (found + 1)
+    Just ps -> sieveFrom n (i + 1) (foldl (\m p -> Map.insertWith (++) (i + p) [p] m) (Map.delete i next) ps) found
 
 main :: IO ()
 main = do

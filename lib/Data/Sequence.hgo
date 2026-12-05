@@ -311,11 +311,11 @@ glue Tip r = r
 glue l Tip = l
 glue l r
   | size l > size r = case lastOf l of
-      Just x -> balance x (deleteAt (size l - 1) l) r
-      Nothing -> r
+    Just x -> balance x (deleteAt (size l - 1) l) r
+    Nothing -> r
   | otherwise = case lookup 0 r of
-      Just x -> balance x l (deleteAt 0 r)
-      Nothing -> l
+    Just x -> balance x l (deleteAt 0 r)
+    Nothing -> l
 
 lastOf :: Seq a -> Maybe a
 lastOf s = lookup (size s - 1) s

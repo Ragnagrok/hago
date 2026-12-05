@@ -76,7 +76,6 @@ instance FiniteBits Int where
   countLeadingZeros a = bitLeading a
   countTrailingZeros a = bitTrailing a
 
-
 foreign import go "rt_integerAnd" integerAnd :: Integer -> Integer -> Integer
 foreign import go "rt_integerOr" integerOr :: Integer -> Integer -> Integer
 foreign import go "rt_integerXor" integerXor :: Integer -> Integer -> Integer

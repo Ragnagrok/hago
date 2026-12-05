@@ -50,9 +50,9 @@ position s rest = go 1 1 s
     go l c t
       | t == rest = Pos l c
       | otherwise = case S.uncons t of
-          Just ('\n', t') -> go (l + 1) 1 t'
-          Just (_, t') -> go l (c + 1) t'
-          Nothing -> Pos l c
+        Just ('\n', t') -> go (l + 1) 1 t'
+        Just (_, t') -> go l (c + 1) t'
+        Nothing -> Pos l c
 
 showError :: ParseError -> String
 showError e =

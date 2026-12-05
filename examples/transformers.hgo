@@ -101,9 +101,9 @@ pop = do
   st <- get
   case st of
     [] -> throwError "stack underflow"
-    (x:rest) -> do
-      put rest
-      pure x
+    (x : rest) -> do
+       put rest
+       pure x
 
 push :: MonadState [Int] m => Int -> m ()
 push x = modify (\st -> x : st)
@@ -153,7 +153,7 @@ safePop = pop `catchError` \_ -> pure 0
 
 -- A million steps of StateT over IO stay flat, because IO is trampolined.
 countUp :: Int -> StateT Int IO ()
-countUp n = mapM_ (\i -> modify (\s -> s + i)) [1..n]
+countUp n = mapM_ (\i -> modify (\s -> s + i)) [1 .. n]
 
 main :: IO ()
 main = do

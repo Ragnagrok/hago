@@ -15,14 +15,14 @@ step (s, xs, ok) (op, a, b) =
   let n = length xs
       i = if n == 0 then 0 else a `mod` (n + 1)
       (s', xs') = case op `mod` 8 of
-        0 -> (b <| s, b : xs)
-        1 -> (s |> b, xs ++ [b])
-        2 -> (Seq.insertAt i b s, take i xs ++ [b] ++ drop i xs)
-        3 -> (Seq.deleteAt i s, take i xs ++ drop (i + 1) xs)
-        4 -> (Seq.update i b s, take i xs ++ (if i < n then b : drop (i + 1) xs else drop (i + 1) xs))
-        5 -> let (l, r) = Seq.splitAt i s in (r >< l, drop i xs ++ take i xs)
-        6 -> (Seq.reverse s, reverse xs)
-        _ -> (s >< Seq.fromList [b, b + 1], xs ++ [b, b + 1])
+         0 -> (b <| s, b : xs)
+         1 -> (s |> b, xs ++ [b])
+         2 -> (Seq.insertAt i b s, take i xs ++ [b] ++ drop i xs)
+         3 -> (Seq.deleteAt i s, take i xs ++ drop (i + 1) xs)
+         4 -> (Seq.update i b s, take i xs ++ (if i < n then b : drop (i + 1) xs else drop (i + 1) xs))
+         5 -> let (l, r) = Seq.splitAt i s in (r >< l, drop i xs ++ take i xs)
+         6 -> (Seq.reverse s, reverse xs)
+         _ -> (s >< Seq.fromList [b, b + 1], xs ++ [b, b + 1])
    in (s', xs', ok && toList s' == xs' && Seq.valid s' && Seq.length s' == length xs')
 
 model :: IO ()

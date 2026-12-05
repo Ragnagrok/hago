@@ -97,10 +97,10 @@ assocs a = zip (indices a) (elems a)
 -- The array with the elements given replaced.
 (//) :: Ix i => Array i e -> [(i, e)] -> Array i e
 (Array b n v) // ies = runST $ do
-  mv <- MV.thaw v
-  mapM_ (\(i, e) -> MV.write mv (index b i) (Cell e)) ies
-  v' <- MV.freeze mv
-  pure (Array b n v')
+   mv <- MV.thaw v
+   mapM_ (\(i, e) -> MV.write mv (index b i) (Cell e)) ies
+   v' <- MV.freeze mv
+   pure (Array b n v')
 
 -- accumArray's combining, on an array that has its elements already.
 accum :: Ix i => (e -> a -> e) -> Array i e -> [(i, a)] -> Array i e

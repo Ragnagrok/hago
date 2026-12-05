@@ -1,5 +1,5 @@
 -- A module with an export list: helper stays private.
-module Geometry.Shapes (Shape(..), area, perimeter) where
+module Geometry.Shapes (Shape (..), area, perimeter) where
 
 data Shape = Circle Double | Rect Double Double deriving (Show)
 

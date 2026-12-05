@@ -35,4 +35,3 @@ main = do
         let loop k = hIsEOF h2 >>= \done -> if done then pure k else hGetLine h2 >> loop (k + 1)
          in loop (0 :: Int)
       print n
-    

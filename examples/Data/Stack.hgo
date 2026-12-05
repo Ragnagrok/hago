@@ -12,7 +12,7 @@ push x (Stack xs) = Stack (x : xs)
 
 pop :: Stack a -> Maybe (a, Stack a)
 pop (Stack []) = Nothing
-pop (Stack (x:xs)) = Just (x, Stack xs)
+pop (Stack (x : xs)) = Just (x, Stack xs)
 
 toList :: Stack a -> [a]
 toList (Stack xs) = xs

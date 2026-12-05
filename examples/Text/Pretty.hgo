@@ -8,7 +8,6 @@ module Text.Pretty
 
 import qualified Data.String as S
 
-
 -- Line s is a line break, or s where its group is printed flat.
 data Doc = Nil | Text String | Line String | Cat Doc Doc | Nest Int Doc | Group Doc
 
@@ -60,16 +59,16 @@ fits :: Int -> Int -> Mode -> Doc -> Stack -> Bool
 fits w i m d z
   | w < 0 = False
   | otherwise = case d of
-      Nil -> case z of
-        Done -> True
-        Push i' m' d' z' -> fits w i' m' d' z'
-      Text s -> fits (w - S.length s) i m Nil z
-      Line s -> case m of
-        Flat -> fits (w - S.length s) i m Nil z
-        Break -> True
-      Cat a b -> fits w i m a (Push i m b z)
-      Nest j x -> fits w (i + j) m x z
-      Group x -> fits w i Flat x z
+    Nil -> case z of
+      Done -> True
+      Push i' m' d' z' -> fits w i' m' d' z'
+    Text s -> fits (w - S.length s) i m Nil z
+    Line s -> case m of
+      Flat -> fits (w - S.length s) i m Nil z
+      Break -> True
+    Cat a b -> fits w i m a (Push i m b z)
+    Nest j x -> fits w (i + j) m x z
+    Group x -> fits w i Flat x z
 
 -- The pieces of the text, in order; the list is built as it is consumed.
 layout :: Int -> Doc -> [String]

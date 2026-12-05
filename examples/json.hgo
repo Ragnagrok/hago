@@ -30,8 +30,8 @@ main = do
   args <- getArgs
   case args of
     [file] -> do
-      s <- readFile file
-      putStrLn (either (\e -> e.message) (either id (pretty 80) . decode) s)
+       s <- readFile file
+       putStrLn (either (\e -> e.message) (either id (pretty 80) . decode) s)
     _ -> examples
 
 examples :: IO ()

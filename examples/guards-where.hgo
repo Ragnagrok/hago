@@ -1,6 +1,5 @@
 -- A binding that only a later guard uses is computed after the guards before it fail.
 
-
 safeRatio :: Int -> Int -> Int
 safeRatio a b
   | b == 0 = 0

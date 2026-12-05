@@ -153,8 +153,8 @@ formatFloat fmt decs alt x
 -- more digit in front (9.99 to 10.0).
 roundTo :: Int -> [Int] -> (Int, [Int])
 roundTo n is = case go n True is of
-    (0, ds) -> (0, ds)
-    (_, ds) -> (1, 1 : ds)
+  (0, ds) -> (0, ds)
+  (_, ds) -> (1, 1 : ds)
   where
     go k _ [] = (0, replicate k 0)
     go 0 evenBefore (x : xs) = (if x == 5 && evenBefore && all (== 0) xs then 0 else if x >= 5 then 1 else 0, [])
@@ -211,13 +211,13 @@ readFloat s = do
           Just ('.', r) | (ds, r') <- S.span isDigit r, not (S.null ds) -> ("." ++ ds, r')
           _ -> ("", r1)
         (ex, r3) = case S.uncons r2 of
-          Just (e, r) | e == 'e' || e == 'E' ->
-            let (sign, r') = case S.uncons r of
-                  Just (c, r'') | c == '-' || c == '+' -> (pack [c], r'')
-                  _ -> ("", r)
-                (ds, r'') = S.span isDigit r'
-             in if S.null ds then ("", r2) else ("e" ++ sign ++ ds, r'')
-          _ -> ("", r2)
+           Just (e, r) | e == 'e' || e == 'E' ->
+             let (sign, r') = case S.uncons r of
+                   Just (c, r'') | c == '-' || c == '+' -> (pack [c], r'')
+                   _ -> ("", r)
+                 (ds, r'') = S.span isDigit r'
+              in if S.null ds then ("", r2) else ("e" ++ sign ++ ds, r'')
+           _ -> ("", r2)
     case goParseFloat (whole ++ frac ++ ex) 64 of
       Right d -> Just (fromDouble d, r3)
       Left _ -> Nothing

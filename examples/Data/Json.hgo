@@ -163,8 +163,8 @@ quoteThen s after
   where
     pieces t = case S.break needsEscape t of
       (run, rest) -> run : case S.uncons rest of
-        Nothing -> ["\"", after]
-        Just (c, rest') -> escape c : pieces rest'
+         Nothing -> ["\"", after]
+         Just (c, rest') -> escape c : pieces rest'
     escape c = case c of
       '"' -> "\\\""
       '\\' -> "\\\\"

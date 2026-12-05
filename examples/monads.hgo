@@ -84,9 +84,9 @@ checkAge n
 -- The list monad, with guard from Alternative.
 triples :: Int -> [(Int, Int, Int)]
 triples n = do
-  a <- [1..n]
-  b <- [a..n]
-  c <- [b..n]
+  a <- [1 .. n]
+  b <- [a .. n]
+  c <- [b .. n]
   guard (a * a + b * b == c * c)
   pure (a, b, c)
 
@@ -100,7 +100,7 @@ main = do
   let tree = Node (Node (Leaf 'a') (Leaf 'b')) (Leaf 'c')
   print (fst (runState (label tree) 100))
   print (sum (fmap (\_ -> 1) tree), length tree, toList tree)
-  print (maximum tree, foldMap (\x -> [x, x]) [1, 2, 3], getSum (foldMap Sum [1..10]))
+  print (maximum tree, foldMap (\x -> [x, x]) [1, 2, 3], getSum (foldMap Sum [1 .. 10]))
   print (((+) <$> (* 2) <*> (+ 10)) 3)
   print (("log1 ", 1) >>= \x -> ("log2", x + 1))
   mapM_ print (Just "Foldable Maybe")

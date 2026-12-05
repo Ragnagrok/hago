@@ -2,7 +2,7 @@
 -- a name of our own that shadows the Prelude's.
 module Main where
 
-import Geometry (Shape(..), area, perimeter, scale)
+import Geometry (Shape (..), area, perimeter, scale)
 import qualified Data.Stack as S
 import Data.Stack (Stack)
 
