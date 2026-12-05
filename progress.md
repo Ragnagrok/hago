@@ -1260,46 +1260,38 @@ Bugs, each reproduced, and fixed (2026-12-05):
 - [x] Sections the Report refuses are refused (`(+ 1 + 2)`, `(1 + 2 *)`), with what they are
       not; an operand in parentheses is one operand (`rejected/section-*.hgo`).
 
-Language, missing:
+What is left, decided one by one (2026-12-05); what Hago leaves out is under "Out of scope,
+on purpose":
 
-- [ ] Irrefutable patterns `~p` (could be `f v = let p = v in e`, as local bindings are lazy).
-- [ ] Negative fractional literal patterns (`-1.5`); negative integers work.
-- [ ] Unicode symbols in operators (`⊕`); Unicode identifiers work.
-- [ ] An expression signature with a context (`(3 :: Num a => a)`).
-- [ ] `main :: IO t` for any `t`.
-- [ ] A clear message for `default (...)` declarations and datatype contexts (`data Ord a =>`),
-      now a bare syntax error; and say that modules cannot import each other in a cycle.
-- Smaller: a backquoted constructor in a `data` declaration; defaulting wider than the
-  Report's (`print []`, a class of one's own); `module Main (foo)` without `main` accepted.
-
-Library, missing (the Report's modules):
-
+- [ ] **Language, small:** negative fractional literal patterns (`-1.5`); Unicode symbols in
+      operators (`⊕`); `main :: IO t` for any `t`, its result dropped; `module Main (foo)`
+      without `main` refused; a clear message for `~p` (suggesting `let (a, b) = p in ...`),
+      for a signature with a context in an expression, for `default (...)` and for a datatype
+      context (`data Ord a =>`), now bare syntax errors.
 - [ ] **Prelude:** `Floating`'s `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `asinh`,
-      `acosh`, `atanh`; `RealFloat`'s `atan2` and the float decomposition (`decodeFloat`,
-      `significand`, `exponent`, `scaleFloat`, `isDenormalized`, `isIEEE`, `floatRadix`, ...);
-      `recip`, `properFraction`, `(^^)`, `asTypeOf`, `seq`, `($!)`, `foldl1`/`foldr1` (with a
-      `Maybe`), `putChar`, `getChar`, `readLn`, `readIO`, `FilePath`; `ReadS`, `reads`, `lex`,
-      `readParen`. `fromInteger` takes an `Int`, not an `Integer`.
-- [ ] **Control.Monad:** `MonadPlus`, `mzero`, `mplus`, `msum` (and `asum`), `liftM3`–`liftM5`,
-      `mapAndUnzipM`.
-- [ ] **Data.List:** `mapAccumL`, `mapAccumR`, `deleteFirstsBy`, `unionBy`, `intersectBy`,
-      `genericTake` and the other `generic*`, `zip5`–`zip7`, `zipWith5`–`zipWith7`,
-      `unzip4`–`unzip7`; and it does not re-export the Prelude's list functions, so
-      `L.map` and `L.foldr` are not in scope.
-- [ ] **Data.Char:** `isSeparator`, `isLatin1`, `isAsciiUpper`, `isAsciiLower`,
-      `GeneralCategory` and `generalCategory`, `showLitChar`, `lexLitChar`, `readLitChar`.
-- [ ] **Data.Bits:** `rotate`, `rotateL`, `rotateR`, `isSigned`, `instance Bits Integer`.
-- [ ] **Data.Int, Data.Word:** `Real` instances (`realToFrac (3 :: Int8)` fails).
-- [ ] **Data.Ratio:** `RealFrac` and `Enum` for `Rational`, `approxRational`; `Ratio a` is
-      only `Rational`.
-- [ ] **Numeric:** `floatToDigits`, `lexDigits`, `fromRat`.
-- [ ] **System.Environment:** `getEnv` (as `lookupEnv`, with a `Maybe`).
-- [ ] **System.Exit:** `exitWith`, `exitFailure` and `exitSuccess` give `IO ()`, not `IO a`;
-      `ExitCode` has no `Ord` or `Read`.
-- [ ] **System.IO:** files only whole; no `Handle` on a file (`openFile`, `withFile`,
-      `hGetLine` on it, `hSeek`, `hFileSize`, `hIsEOF` ...), no `hGetChar`, `hPutChar`.
-- [ ] **Data.Ix** (with `deriving Ix`), **Data.Array** (over `Vector`; the Report's elements are
-      lazy, which a table defined in terms of itself needs) and **Data.Complex**: absent.
+      `acosh`, `atanh`, and `atan2`; `recip`, `properFraction`, `(^^)`, `asTypeOf`, `FilePath`;
+      `seq` and `($!)`, documented as what they are in a strict language (`seq` forces a `Lazy`
+      value); `foldl1` and `foldr1` with a `Maybe`, as `maximum`; `putChar`, and `getChar` and
+      `readLn` with a `Maybe` at the end of input or for bad input. Document that
+      `fromInteger` takes an `Int` (a literal too big for one goes the `Integer` way) and that
+      `quotRem` and `divMod` are functions.
+- [ ] **Control.Monad:** `asum`, `msum`, and `MonadPlus` with `mzero` and `mplus` as
+      `Alternative`'s `empty` and `<|>`.
+- [ ] **Data.List:** `mapAccumL`, `mapAccumR`, `unionBy`, `intersectBy`, `deleteFirstsBy`; and
+      it re-exports the Prelude's list functions, so `L.map` and `L.foldr` work.
+- [ ] **Data.Char:** `isSeparator`, `isAsciiUpper`, `isAsciiLower`, `isLatin1`; later
+      `GeneralCategory` and `generalCategory`, from Go's tables.
+- [ ] **Data.Bits:** `rotate`, `rotateL`, `rotateR`, `instance Bits Integer`.
+- [ ] **Data.Int, Data.Word:** `Real` instances. **Data.Ratio:** `RealFrac Rational`.
+- [ ] **System.Environment:** `lookupEnv`, with a `Maybe`. **System.Exit:** `exitWith`,
+      `exitFailure` and `exitSuccess` at `IO a`.
+- [ ] **Data.Ix and Data.Array,** with `deriving Ix`: immutable arrays over a vector, whose
+      elements are `Lazy`, as in Haskell, so that a table defined in terms of itself works
+      (dynamic programming).
+- [ ] **Files through a `Handle`:** `openFile`, `withFile` (which always closes), `hGetLine`,
+      `hIsEOF`, `hClose` and the rest on a file, over `*os.File` and `bufio`, with errors as
+      values (`Either IOError`), as `readFile`; for files read a line at a time.
+- [ ] **Data.Complex,** once `Floating` is complete.
 
 ## Syntax: where Hago parts from the Haskell 2010 Report
 
@@ -1334,6 +1326,16 @@ L); `examples/syntax-*.hgo` hold the tricky cases. Where it differs:
 - **Exceptions with types, and from other threads.** A failure is a bug and has a message; an
   error with a type is a value. Go cannot stop a goroutine from outside, so there is no
   `killThread`, `timeout` or `mask`.
+- **What of Haskell 2010 Hago leaves out** (decided 2026-12-05, after the audit):
+  irrefutable patterns `~p` (laziness is `Lazy`); `default (...)` declarations (the defaults
+  are `Int` and `Double`); datatype contexts (deprecated in Haskell too); modules that import
+  each other (Go refuses cycles of packages too); a backquoted constructor in a `data`
+  declaration; `RealFloat`'s decomposition (`decodeFloat`, `significand`, `scaleFloat` ...);
+  `ReadS`, `reads`, `lex` and `readParen` (`Read` gives a `Maybe`); `liftM3`–`liftM5`,
+  `mapAndUnzipM`; the `generic*` list functions, `zip5`–`zip7` and `unzip4`–`unzip7`;
+  `showLitChar` and its kin; `Enum Rational`, `approxRational` and a `Ratio a` of any `a`
+  (`Rational` is Go's `*big.Rat`); `floatToDigits`, `lexDigits`, `fromRat`; a `getEnv` that
+  fails (`lookupEnv` instead); `fromInteger` at `Integer` (it takes an `Int`).
 - **`Integer` as a hash table's key** (decided 2026-12-05). A `*big.Int` is compared by identity,
   so the table would key it by its bytes, allocating at each operation and rebuilding each
   number in `toList`, and `Key`, which has no methods, would need a conversion or the runtime
