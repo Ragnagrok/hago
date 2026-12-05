@@ -1,0 +1,8 @@
+-- expects: main is not in it, and the program starts at main
+module Main (foo) where
+
+foo :: Int
+foo = 1
+
+main :: IO ()
+main = print foo

@@ -1,0 +1,7 @@
+-- expects: a lazy pattern (~p) is not Hago's
+-- Hago is strict: a pattern is matched when the function is called
+f :: (Int, Int) -> Int
+f ~(a, b) = 1
+
+main :: IO ()
+main = print (f (1, 2))

@@ -72,6 +72,9 @@ exportsOf children brought ownT m = case modExports m of
   Just items -> do
     picked <- mapM pick items
     vals <- merge (concatMap fst picked)
+    -- the program starts at Main's main, which its export list must have
+    when (modName m == "Main" && not (M.member "main" vals)) $
+      failExport "main is not in it, and the program starts at main: add it, as in module Main (main) where"
     types <- merge (concatMap snd picked)
     pure (Table vals types (M.map (\i -> M.findWithDefault [] i children) types))
   where

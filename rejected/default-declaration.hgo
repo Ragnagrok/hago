@@ -1,0 +1,6 @@
+-- expects: a default declaration is not Hago's
+-- the defaults are Int, and Double for a number with a decimal point
+default (Integer, Double)
+
+main :: IO ()
+main = print 3

@@ -271,7 +271,8 @@ importDecl = do
 
 topDecl :: Parser [Decl]
 topDecl = choice
-  [ pure <$> try derivingDecl
+  [ defaultDecl
+  , pure <$> try derivingDecl
   , pure <$> dataDecl
   , pure <$> typeDecl
   , pure <$> foreignDecl
@@ -280,10 +281,32 @@ topDecl = choice
   , decl
   ]
 
+-- | What Haskell has and Hago does not, said where it is written rather
+-- than as a syntax error.
+refuse :: Parser a -> String -> Parser b
+refuse p msg = do
+  pos <- getPosition
+  _ <- try p
+  setPosition pos
+  fail msg
+
+refuseContext :: String -> Parser ()
+refuseContext msg = do
+  pos <- getPosition
+  ctx <- context
+  unless (null ctx) (setPosition pos >> fail msg)
+
+defaultDecl :: Parser [Decl]
+defaultDecl = refuse (tokEq (TVarId "default") >> special "(")
+  "a default declaration is not Hago's: a number nothing else fixes is an Int, or a Double if it has a decimal point; \
+  \give the type where it matters, as in (2 :: Integer)"
+
 dataDecl :: Parser Decl
 dataDecl = do
   l <- here
   nt <- (False <$ key "data") <|> (True <$ key "newtype")
+  refuseContext "a context on a data type (data Ord a => ...) is not Hago's, and Haskell has deprecated it: \
+    \put the constraint on the functions that need it"
   name <- conId <?> "the type's name"
   params <- many varId
   -- data Void, with no constructors (EmptyDataDecls); a newtype has one
@@ -298,6 +321,10 @@ typeDecl = do
   params <- many varId
   key "="
   DType name params <$> pType
+
+contextInExpr :: String
+contextInExpr = "a signature in an expression has no context in Hago: give the type itself, as in (3 :: Int), \
+  \or put the signature, context and all, on a definition"
 
 -- | An optional context, as in @(Eq a, Show b) =>@.
 context :: Parser Context
@@ -586,12 +613,16 @@ lPat :: Parser Pat
 lPat = (locP (try (PCon <$> conId <*> many1 aPat) <|> negLit) <|> aPat) <?> "a pattern"
   where negLit = do
           tokEq (TVarSym "-")
-          n <- satisfyT (\t -> case t of TInt i -> Just i; _ -> Nothing)
-          pure (PLit (LInt (negate n)))
+          satisfyT $ \case
+            TInt i -> Just (PLit (LInt (negate i)))
+            TFloat d -> Just (PLit (LDouble (negate d)))
+            _ -> Nothing
 
 aPat :: Parser Pat
 aPat = locP $ choice
   [ key "!" *> aPat -- a bang pattern: Hago is strict, so it changes nothing
+  , refuse (key "~") "a lazy pattern (~p) is not Hago's: Hago is strict, and a pattern is matched when the function \
+      \is called; to match later, take the value whole and match it with case or let where it is used"
   , try (PAs <$> varId <* key "@") <*> aPat
   , PVar <$> var
   , PWild <$ key "_"
@@ -631,7 +662,7 @@ expr = do
   -- what an error says was expected, which would list every token
   rest <- many ((,) <$> (try (opAt <* notFollowedBy (special ")" <?> "")) <?> "") <*> operand)
   let e = if null rest then unmarked e0 else EOpSeq e0 rest
-  option e (EAnn e <$> ((key "::" <?> "") *> pType))
+  option e (EAnn e <$> ((key "::" <?> "") *> refuseContext contextInExpr *> pType))
   where
     opAt = here >>= \l -> operator >>= \op -> pure (op, l)
     -- an operand, which a minus before it negates, at the start or after an

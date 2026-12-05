@@ -1,0 +1,5 @@
+-- expects: a context on a data type (data Ord a => ...) is not Hago's
+data Ord a => Set a = Set [a]
+
+main :: IO ()
+main = pure ()

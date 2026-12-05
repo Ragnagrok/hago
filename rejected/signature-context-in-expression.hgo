@@ -1,0 +1,3 @@
+-- expects: a signature in an expression has no context in Hago
+main :: IO ()
+main = print (3 :: Num a => a)

@@ -1473,7 +1473,11 @@ tcModule interactive modName' before ds = do
         _ -> []
   -- classes
   let classDecls = [(sup, c, vs, deps, body) | DClass sup c vs deps body <- ds]
-      kindOf body v = maximum (0 : [M.findWithDefault 0 v (stypeArities st) | DSig _ _ _ st <- body])
+      -- a variable's kind is what the methods apply it to, or, in a class
+      -- without methods that mention it (class (Alternative m, Monad m) =>
+      -- MonadPlus m), what its superclasses take
+      kindOf sup body v = maximum (0 : [M.findWithDefault 0 v (stypeArities st) | DSig _ _ _ st <- body]
+        ++ [k | (s, sts) <- sup, Just ci <- [M.lookup s (ckClasses before)], (STVar v', k) <- zip sts (clsKinds ci), v' == v])
   keys <- fmap M.fromList . forM classDecls $ \(_, c, vs, deps, _) -> withCtx c $ do
     forM_ (take 1 (vs \\ nub vs)) $ \v -> throw ("the class parameter " ++ v ++ " appears twice")
     k <- case (vs, deps) of
@@ -1481,9 +1485,9 @@ tcModule interactive modName' before ds = do
       (_, [([d], rest)]) | d `elem` vs, L.sort (d : rest) == L.sort vs -> pure (length (takeWhile (/= d) vs))
       _ -> throw "a class with several parameters needs one functional dependency, from one of them to all the others, as in | m -> s"
     pure (c, k)
-  let envK = envC {envClasses = M.union (ckClasses before) (M.fromList [(c, ClassInfo vs (map (kindOf body) vs) (keys M.! c) [] [] [] []) | (_, c, vs, _, body) <- classDecls])}
+  let envK = envC {envClasses = M.union (ckClasses before) (M.fromList [(c, ClassInfo vs (map (kindOf sup body) vs) (keys M.! c) [] [] [] []) | (sup, c, vs, _, body) <- classDecls])}
   classes <- fmap M.fromList . forM classDecls $ \(sup, c, vs, _, body) -> withCtx c $ do
-    let kinds = map (kindOf body) vs
+    let kinds = map (kindOf sup body) vs
         key = keys M.! c
         vmap = M.fromList [(v, TVar v) | v <- vs]
     supers <- contextPreds envK vmap sup
@@ -1683,7 +1687,8 @@ tcModule interactive modName' before ds = do
       _ <- solve envG M.empty
       pure (s, d)
     pure (InstInfo (ihId ih) c (ihVars ih) (ihCtx ih) heads methods supers l)
-  -- main must be an IO action
+  -- main must be an IO action, of any result, which is dropped (Haskell's
+  -- main :: IO t)
   let mainLoc = case [l | DBind "main" (Clause _ (Rhs ((_, ELoc l _) : _) _) : _) <- ds] of
         (l : _) -> Just l
         [] -> Nothing
@@ -1691,7 +1696,8 @@ tcModule interactive modName' before ds = do
     Nothing -> throw "no main defined"
     Just (sc, _) -> atLoc mainLoc $ withCtx "main" $ do
       (t, _, _) <- instantiate sc
-      unify t (tIO tUnit)
+      r <- fresh
+      unify t (tIO r)
       modify (\s -> s {stWanted = []})
   let allBinds = groupBinds ++ signedBinds ++ defaultBinds
       byName = M.fromList [(tbName b, b) | b <- allBinds]
@@ -1785,6 +1791,9 @@ tcModule interactive modName' before ds = do
     tcGroup (env, acc) (gi, scc) = do
       let members = flattenSCC scc
       tys <- mapM (const fresh) members
+      -- Main's main is an action, which fixes the monad of main = pure ()
+      forM_ (zip members tys) $ \((n, _), t) ->
+        when (modName' == "Main" && n == "main") (fresh >>= unify t . tIO)
       let envG = env {envVars = foldr (\((n, _), t) -> M.insert n (Forall [] [] t, True)) (envVars env) (zip members tys), envMono = tys ++ envMono env}
       results <- forM (zip members tys) $ \((n, cs), t) -> withCtx n (tcClauses envG cs t)
       reportHoles envG (map fst members)
@@ -1798,7 +1807,11 @@ tcModule interactive modName' before ds = do
           gen = M.fromList (zip ms vs)
       (preds, extra) <- if restricted then pure ([], []) else withCtx (unwords (map fst members)) (solveGen env gen)
       let vs' = vs ++ map snd extra
-      zipWithM_ (\m v -> bindMeta m (TVar v)) (ms ++ map fst extra) vs'
+      -- what each variable stands for after solving, which may have joined
+      -- it to another (see localBinds)
+      zipWithM_ (\m v -> zonkT (TMeta m) >>= \case
+        TMeta m' -> bindMeta m' (TVar v)
+        _ -> pure ()) (ms ++ map fst extra) vs'
       zts' <- mapM zonkT tys
       let env' = env {envVars = foldr (\((n, _), t) -> M.insert n (Forall vs' preds t, False)) (envVars env) (zip members zts')}
       pure (env', acc ++ [topBind n vs' preds t ar body | (((n, _), t), (ar, body)) <- zip (zip members zts') results])

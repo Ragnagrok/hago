@@ -39,8 +39,13 @@ keywords =
 reservedOps :: [String]
 reservedOps = ["..", "::", "=", "\\", "|", "<-", "->", "@", "~", "=>"]
 
+-- | A character of an operator: ASCII's, and any Unicode symbol or
+-- punctuation (⊕, ∘, ≤), as Haskell 2010's uniSymbol, but the brackets and
+-- quotes that are tokens of their own.
 symChar :: Char -> Bool
-symChar c = c `elem` "!#$%&*+./<=>?@\\^|-~:"
+symChar c
+  | isAscii c = c `elem` "!#$%&*+./<=>?@\\^|-~:"
+  | otherwise = isSymbol c || isPunctuation c
 
 lexer :: String -> Either String [Token]
 lexer src = filter ((/= TEnd) . tokVal) <$> lexerWithEnd src

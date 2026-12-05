@@ -1,0 +1,26 @@
+-- Haskell 2010's syntax that Hago took after the audit: negative fractional
+-- literals in patterns, operators of Unicode symbols, and main of any
+-- result, which is dropped.
+infixl 6 ⊕
+infixr 9 ∘
+
+(⊕) :: Int -> Int -> Int
+a ⊕ b = (a + b) `mod` 7
+
+(∘) :: (b -> c) -> (a -> b) -> a -> c
+f ∘ g = \x -> f (g x)
+
+data V = Int :⊗ Int
+  deriving (Show, Eq)
+
+sign :: Double -> String
+sign (-1.5) = "minus one and a half"
+sign 1.5 = "one and a half"
+sign _ = "other"
+
+main :: IO Int
+main = do
+  print (5 ⊕ 4 ⊕ 3, ((+ 1) ∘ (* 2)) 5, 2 :⊗ 3, (⊕ 1) 6)
+  mapM_ (putStrLn . sign) [-1.5, 1.5, 0]
+  putStrLn (case -2.5 :: Double of { -2.5 -> "minus two and a half"; _ -> "no" })
+  pure 0
