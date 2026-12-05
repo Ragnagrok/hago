@@ -119,9 +119,14 @@ From easiest to hardest, which is the order we take them in.
       renaming, and a reader could decode the zeros in it as an interface with things missing.
       Each writer has a temporary file of its own now. 40 compilations started together on an
       empty cache failed 5 times in 1,680 before, and none in 3,600 after.
-- [ ] **The book lags the compiler's newer error messages and syntax** (`3 * -2` is no longer
-      a syntax error, type errors show the function's signature and hints): its `--update`
-      rewrites the transcripts, and the text around them needs reading again.
+- [x] **The book caught up with the compiler's messages and syntax:** `3 * -2` is no longer a
+      syntax error (chapter 2's first error is now `2 + * 3`), a lazy field is `Lazy T` (chapter
+      7), files give an `Either IOError` (chapter 12), and the transcripts show the newer
+      messages. Reading them again found three faults of the compiler's, fixed: the REPL's
+      `print` showed in errors as "the first argument of print" (it is `hagoPrint` now, left
+      out as `hagoIO` is); `addThree 1 2 3.5` got the hint about `/`, and a literal with a
+      decimal point has a hint of its own now; and the hint on guards broke into a short line,
+      and is one sentence now, the advice first.
 - [x] **A name hidden from the Prelude was still found:** the Prelude's names are unqualified
       inside the compiler, and a name not in scope resolved to itself, so `import Prelude hiding
       (Just)` then `Just 3` compiled, and an import list of the Prelude limited nothing. Now a

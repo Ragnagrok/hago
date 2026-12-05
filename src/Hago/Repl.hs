@@ -463,12 +463,15 @@ evaluateExpr s input = do
       Nothing -> putStrLn "hago: the expression's type was lost (a bug in hago)"
       Just (Forall _ _ t) -> tryMains $ case t of
         TCon "IO" [TCon "()" []] -> [["main = it"]]
-        TCon "IO" [_] -> [["main = it >>= print"], ["main = it >> pure ()"]]
+        TCon "IO" [_] -> [["main = it >>= hagoPrint"] ++ printer, ["main = it >> pure ()"]]
         -- an action in any monad, as pure 3 is, is run in IO
         TApp (TVar _) (TCon "()" []) -> [["main = inIO it"] ++ inIO]
-        TApp (TVar _) _ -> [["main = inIO it >>= print"] ++ inIO, ["main = inIO it >> pure ()"] ++ inIO]
-        _ -> [["main = print it"]]
+        TApp (TVar _) _ -> [["main = inIO it >>= hagoPrint"] ++ printer ++ inIO, ["main = inIO it >> pure ()"] ++ inIO]
+        _ -> [["main = hagoPrint it"] ++ printer]
   where
+    -- print under a name of its own, which an error about it can leave out
+    -- (withoutWrapper) without leaving out one about a print typed
+    printer = ["hagoPrint :: Prelude.Show a => a -> IO ()", "hagoPrint hagoX = Prelude.print hagoX"]
     expr = lines (expressionLines input)
     inIO = ["inIO :: IO a -> IO a", "inIO x = x"]
     reportExpr err = do
@@ -629,9 +632,11 @@ report _ start offset input err = case location err of
   Nothing -> pure (clean' err)
   where
     clean r = withoutWrapper (fromMaybe r (stripPrefix " in it:" r))
-    -- PAT <- ACTION runs the action through hagoIO, which is not what was typed
+    -- PAT <- ACTION runs the action through hagoIO, and a value is printed
+    -- through hagoPrint, which are not what was typed
     withoutWrapper t = case t of
       _ | Just more <- stripPrefix "\n\nThis is the first argument of hagoIO:\n\n    hagoIO :: IO a -> IO a" t -> more
+      _ | Just more <- stripPrefix "\n\nThis is the first argument of hagoPrint:\n\n    hagoPrint :: Show a => a -> IO ()" t -> more
       ch : more -> ch : withoutWrapper more
       [] -> []
     clean' e = fromMaybe e (stripPrefix "<interactive>: in it:" e >>= Just . ("<interactive>:" ++))

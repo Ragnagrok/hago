@@ -433,7 +433,7 @@ infer env e = case e of
     pure (CNum n t d, t)
   ELit (LDouble x) -> do
     t <- fresh
-    d <- newHole (IsIn "Fractional" [t])
+    d <- literalHole (IsIn "Fractional" [t])
     pure (CFrac x t d, t)
   ELit l -> pure (CLit l, litType l)
   EApp {} -> inferApp env Nothing e
@@ -1671,7 +1671,9 @@ coveredOr env what suggestion rows n = do
             | otherwise = ": nothing matches " ++ unwords (map (showWitness (length ws > 1)) ws)
           what' = if onlyGuards then "the guards do not cover every case" else what
           hint
-            | guarded = "\nguards are known to cover everything only when one is otherwise, or when they complement each other\n(c and not c, even and odd, comparisons of the same values covering <, == and >); add an otherwise at the end"
+            | guarded = "\nadd an otherwise at the end: guards are known to cover everything only when one is otherwise, or when \
+                        \they complement each other, as c and not c, even and odd, or comparisons of the same values \
+                        \covering <, == and > do"
             | null ws = ""
             | otherwise = "\n" ++ suggestion
        in throw (what' ++ value ++ hint)

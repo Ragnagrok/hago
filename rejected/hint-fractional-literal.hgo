@@ -1,0 +1,8 @@
+-- expects: a number with a decimal point is fractional, and an Int is not
+-- A literal with a point where an Int goes: the hint is about the literal,
+-- as there is no / to speak of.
+half :: Int -> Int
+half n = n * 0.5
+
+main :: IO ()
+main = print (half 4)

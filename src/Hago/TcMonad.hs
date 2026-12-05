@@ -10,6 +10,7 @@ import Control.Monad.Except
 import Control.Monad.State
 import Data.Data (Data)
 import qualified Data.IntMap as IM
+import qualified Data.IntSet as IS
 import Data.List (intercalate, isInfixOf, isPrefixOf, nub, sortOn, (\\))
 import qualified Data.Map as M
 import Data.Maybe (isNothing)
@@ -56,6 +57,7 @@ data St = St
   , stHoles :: [Hole]                      -- ^ the holes of the definition being checked, last first
   , stArg :: Maybe String                  -- ^ which argument of which function is being checked, for an error to say
   , stArgOf :: IM.IntMap String            -- ^ that, for each waiting constraint that arose in an argument
+  , stLiterals :: IS.IntSet                -- ^ the constraints of the literals with a decimal point, for an error's hint
   , stIn :: [Name]                         -- ^ the definitions being checked, innermost first
   , stReports :: [TcErr]                   -- ^ the holes reported so far, last first: errors once the module is checked
   , stDebug :: [(Loc, Name)]               -- ^ the uses of Debug.Trace, last first, for a warning
@@ -67,7 +69,7 @@ data St = St
 initialSt :: Bool -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> St
 initialSt marks m spelt fields = St
   { stNext = 0, stSub = IM.empty, stWanted = [], stSolved = IM.empty, stLoc = Nothing, stLifted = []
-  , stModule = m, stSpellings = spelt, stHoles = [], stArg = Nothing, stArgOf = IM.empty, stIn = []
+  , stModule = m, stSpellings = spelt, stHoles = [], stArg = Nothing, stArgOf = IM.empty, stLiterals = IS.empty, stIn = []
   , stReports = [], stDebug = [], stFields = fields, stMarks = marks }
 
 -- | A hole, _ or _name where an expression goes: where, its name, its type,
@@ -237,6 +239,16 @@ newHole p = do
   h <- next
   modify (\s -> s {stWanted = (h, p, stLoc s) : stWanted s, stArgOf = maybe id (IM.insert h) (stArg s) (stArgOf s)})
   pure (DHole h)
+
+-- | The constraint of a literal with a decimal point, which an error about
+-- it says.
+literalHole :: Pred -> TC Dict
+literalHole p = do
+  d <- newHole p
+  case d of
+    DHole h -> modify (\s -> s {stLiterals = IS.insert h (stLiterals s)})
+    _ -> pure ()
+  pure d
 
 -- | Fresh type variables for the scheme, and a hole for each constraint.
 instantiate :: Scheme -> TC (Type, [Type], [Dict])
@@ -464,7 +476,9 @@ solveGen env gen0 = do
           _ | c == "Data.HashTable.Key" ->
                 throw ("no instance for " ++ showPred p ++ ": the keys of a hash table are the types Go compares \
                        \by value (Int, Char, String, Bool, () and tuples of them); use a Data.Map for other keys")
-          _ -> throw ("no instance for " ++ showPred p ++ instanceHint p)
+          _ -> do
+            literal <- gets (IS.member h . stLiterals)
+            throw ("no instance for " ++ showPred p ++ instanceHint literal p)
     finish gen deferred = do
       -- two waiting constraints of a class on the same type agree on the rest
       let tied = [(h, p) | (h, p@(IsIn _ (_ : _ : _)), _) <- deferred]
@@ -659,12 +673,15 @@ joinAnd = \case
   xs -> intercalate ", " (init xs) ++ " and " ++ last xs
 
 -- | Why a common class is missing for a type, and what was likely meant.
-instanceHint :: Pred -> String
-instanceHint (IsIn c ts) = case (unqual c, ts) of
+instanceHint :: Bool -> Pred -> String
+instanceHint literal (IsIn c ts) = case (unqual c, ts) of
   (cls, [t])
     | cls `elem` ["Num", "Fractional", "Integral", "Real", "RealFrac", "Floating"], nonNumber t ->
         hint (what t ++ " is used as a number here (a literal such as 3, or +, -, * or / on it), and it is not one. \
               \Is a number in the wrong place, or are the arguments in the wrong order?")
+    | cls == "Fractional", literal, t `elem` [tInt, TCon "Integer" []] ->
+        hint ("a number with a decimal point is fractional, and an " ++ pretty t ++ " is not: leave the point out, \
+              \or make the type a Double.")
     | cls `elem` ["Fractional", "Floating", "RealFrac"], t `elem` [tInt, TCon "Integer" []] ->
         hint ("/ divides fractional numbers: div divides " ++ pretty t ++ "s, and fromIntegral turns one into a Double.")
     | cls `elem` ["Show", "Eq", "Ord"], TFun _ _ <- t ->

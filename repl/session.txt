@@ -70,4 +70,21 @@ hago> 1 +
 unexpected operator +
 expecting field access, the start of a block, identifier, constructor, literal, "[", "(",
 "\\case", "\\", "let", "if", "case", "do", "::", "where", a new line or the end of a block
+hago> [0.1, 0.2 .. 1.0]
+<interactive>:1:1: no instance for Enum Double: a range of floating-point numbers is not exact; map over a range of Int instead, as in map (\i -> fromIntegral i / 10) [0 .. 10]
+  |
+1 | [0.1, 0.2 .. 1.0]
+  | ^
+hago> (1 :: Int) + 2.5
+<interactive>:1:14: no instance for Fractional Int
+  |
+1 | (1 :: Int) + 2.5
+  |              ^
+
+This is the right side of +:
+
+    (+) :: Num a => a -> a -> a
+
+Hint: a number with a decimal point is fractional, and an Int is not: leave the point out,
+or make the type a Double.
 hago> :quit
