@@ -232,12 +232,21 @@ coreRefs = \case
   CApp f as -> coreRefs f ++ concatMap coreRefs as
   CLam _ _ b -> coreRefs b
   CLet bs b _ -> concat [coreRefs x | CBind _ _ _ x <- bs] ++ coreRefs b
-  CMatch ss rows _ -> concatMap coreRefs ss ++ concat [concat [coreRefs x | CBind _ _ _ x <- bs] ++ concat [maybe [] coreRefs g ++ coreRefs e | (g, e) <- gs] | CRow _ bs gs <- rows]
+  CMatch ss rows _ -> concatMap coreRefs ss ++ concat [concatMap patRefs ps ++ concat [coreRefs x | CBind _ _ _ x <- bs] ++ concat [maybe [] coreRefs g ++ coreRefs e | (g, e) <- gs] | CRow ps bs gs <- rows]
   CIf a b c _ -> concatMap coreRefs [a, b, c]
   CDelay _ e -> coreRefs e
   CForce e -> coreRefs e
   CDo _ _ _ ss -> concat [case s of CSBind _ _ e -> coreRefs e; CSExpr _ e -> coreRefs e; CSLet bs -> concat [coreRefs x | CBind _ _ _ x <- bs] | s <- ss]
   _ -> []
+  where
+    -- a literal at a type of one's own is compared with its (==) and made
+    -- with its fromInteger, inside the pattern
+    patRefs = \case
+      CPEq f v -> coreRefs f ++ coreRefs v
+      CPCon _ _ ps -> concatMap patRefs ps
+      CPForce q -> patRefs q
+      CPAs _ _ q -> patRefs q
+      _ -> []
 
 -- | The top-level names computing the expression evaluates right away: not
 -- those under a lambda or a suspension. Every branch counts, which can only

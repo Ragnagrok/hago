@@ -58,6 +58,7 @@ data St = St
   , stArg :: Maybe String                  -- ^ which argument of which function is being checked, for an error to say
   , stArgOf :: IM.IntMap String            -- ^ that, for each waiting constraint that arose in an argument
   , stLiterals :: IS.IntSet                -- ^ the constraints of the literals with a decimal point, for an error's hint
+  , stBigLiterals :: [(Maybe Loc, Type, Integer)] -- ^ the integer literals too big for an Int, with their types, which must not be Int
   , stIn :: [Name]                         -- ^ the definitions being checked, innermost first
   , stReports :: [TcErr]                   -- ^ the holes reported so far, last first: errors once the module is checked
   , stDebug :: [(Loc, Name)]               -- ^ the uses of Debug.Trace, last first, for a warning
@@ -69,7 +70,7 @@ data St = St
 initialSt :: Bool -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> St
 initialSt marks m spelt fields = St
   { stNext = 0, stSub = IM.empty, stWanted = [], stSolved = IM.empty, stLoc = Nothing, stLifted = []
-  , stModule = m, stSpellings = spelt, stHoles = [], stArg = Nothing, stArgOf = IM.empty, stLiterals = IS.empty, stIn = []
+  , stModule = m, stSpellings = spelt, stHoles = [], stArg = Nothing, stArgOf = IM.empty, stLiterals = IS.empty, stBigLiterals = [], stIn = []
   , stReports = [], stDebug = [], stFields = fields, stMarks = marks }
 
 -- | A hole, _ or _name where an expression goes: where, its name, its type,

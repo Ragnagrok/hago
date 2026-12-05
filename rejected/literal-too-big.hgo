@@ -1,0 +1,4 @@
+-- expects: the literal 12345678901234567890123 does not fit in an Int, which goes from -9223372036854775808 to 9223372036854775807: give it the type Integer, as in (12345678901234567890123 :: Integer)
+-- an ambiguous literal is an Int; Go refused the constant before
+main :: IO ()
+main = print 12345678901234567890123

@@ -1,0 +1,10 @@
+-- expects: cannot mix `+++' [infixl 5] and `++' [infixr 5] in the same infix expression: add parentheses
+-- the fixity of a where is used to read the expressions in its scope
+f :: [Int]
+f = [1] +++ [2] ++ [3]
+  where
+    infixl 5 +++
+    a +++ b = a ++ b
+
+main :: IO ()
+main = print f

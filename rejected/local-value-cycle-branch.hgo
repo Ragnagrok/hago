@@ -1,0 +1,10 @@
+-- expects: x is defined in terms of itself, so computing it may never end; a local value can only refer to itself under a lambda or in a lazy field or argument, or if it is a function
+-- a local value has no cell to fail when the branch is taken, as a
+-- top-level one has: it would read x before x is set
+f :: Bool -> Int -> Int
+f b n = x
+  where
+    x = if b then x + 1 else n
+
+main :: IO ()
+main = print (f True 7)

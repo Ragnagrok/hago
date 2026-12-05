@@ -308,6 +308,8 @@ topDecl sc = \case
     body' <- forM body $ \case
       DSig l ns ctx t -> let sc' = sc {scLoc = Just l} in DSig l (map (own sc) ns) <$> rnContext sc' ctx <*> rnType sc' t
       DBind n cs -> DBind (own sc n) <$> mapM (rnClause sc) cs
+      -- a method's fixity, by the method's own name
+      DFixity a p ops -> pure (DFixity a p [M.findWithDefault op op (scOwnVals sc) | op <- ops])
       d -> pure d
     pure (DClass sup' (own sc c) vs deps body')
   DInstance l ctx c ts body -> do

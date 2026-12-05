@@ -1,0 +1,4 @@
+-- expects: in the section (... *), + does not bind tighter than *, so it is not (...) * x, as a section must be: put the operand in parentheses
+-- 1 + 2 * x is 1 + (2 * x): the section would have to be regrouped
+main :: IO ()
+main = print ((1 + 2 *) 3)

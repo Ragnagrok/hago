@@ -430,6 +430,11 @@ infer env e = case e of
   ELit (LInt n) -> do
     t <- fresh
     d <- newHole (IsIn "Num" [t])
+    -- one too big for an Int must turn out to be of another type (see
+    -- 'bigLiterals')
+    when (n > toInteger (maxBound :: Int) || n < toInteger (minBound :: Int)) $ do
+      l <- gets stLoc
+      modify (\s -> s {stBigLiterals = (l, t, n) : stBigLiterals s})
     pure (CNum n t d, t)
   ELit (LDouble x) -> do
     t <- fresh
@@ -1044,6 +1049,8 @@ localBinds env0 ds = do
       (wantedNew, wantedOld) <- gets (L.partition (\(h, _, _) -> not (S.member h before)) . stWanted)
       let wanted = [p | (_, p, _) <- wantedNew]
       zts <- mapM zonkT tys
+      noValueCycles env members results zts
+        [n | (n, (_, ctx, _)) <- M.toList sigs, not (null ctx)]
       envTs <- mapM zonkT (envMono env)
       newPreds <- mapM (\(IsIn c ts) -> IsIn c <$> mapM zonkT ts) wanted
       let bodies = map snd results
@@ -1108,6 +1115,87 @@ localBinds env0 ds = do
               , envCalls = foldr (\(n, ln) -> M.insert n (ln, map fst aliases)) (envCalls env) (zip ns lifted)
               , envMono = zts' ++ map (snd . fst) aliases ++ envMono env }
         pure (env', acc ++ map snd aliases)
+
+-- | Local values that may need each other to be computed are refused: a
+-- top-level one is read through a cell that fails when the cycle is taken,
+-- but a local one would read its Go variable before it is set. A value may
+-- need what it evaluates right away, in any branch (not under a lambda or
+-- in a lazy field: ones = 1 : ones is fine), and the functions it mentions,
+-- which may be called (memo = map fib [0 ..], with fib reading memo), with
+-- what they evaluate when called. Values of a function type (or a newtype
+-- over one, as a State action) are functions, and so are those with a
+-- context; cycles of functions only are recursion.
+noValueCycles :: Env -> [(Name, [Clause])] -> [(Int, CExpr)] -> [Type] -> [Name] -> TC ()
+noValueCycles env members results types constrained = do
+  let names = S.fromList [n | (n, _) <- members, n `notElem` constrained]
+      edgesOf (ar, body) t
+        | ar == 0 && funLike (0 :: Int) t = []
+        | ar == 0 = evaluated body
+        | CLam ps _ inner <- body = filter (`notElem` map fst ps) (evaluated inner)
+        | otherwise = []
+      evaluated = filter (`S.member` names) . nowRefs
+      graph = [(n, n, edgesOf r t) | ((n, _), r, t) <- zip3 members results types, S.member n names]
+  forM_ [ns | CyclicSCC ns <- stronglyConnComp graph] $ \ns -> do
+    let inCycle = [(n, cs, ar == 0 && not (funLike (0 :: Int) t)) | ((n, cs), (ar, _), t) <- zip3 members results types, n `elem` ns]
+        -- the names written in the program, not those of a pattern binding
+        written xs = case [x | x@(n, _, _) <- xs, not ("_" `isPrefixOf` n)] of
+          [] -> xs
+          ws -> ws
+        vals = written [x | x@(_, _, True) <- inCycle]
+        funs = [n | (n, _, False) <- inCycle, not ("_" `isPrefixOf` n)]
+        joined xs = intercalate ", " (init xs) ++ (if length xs > 1 then " and " else "") ++ last xs
+    case vals of
+      (v, cs, _) : _ -> atLoc (firstLoc cs) $ throw $
+        (case [n | (n, _, _) <- vals] of
+          [_] -> v ++ " is defined in terms of itself"
+          vs -> joined vs ++ " are defined in terms of each other")
+          ++ (if null funs then "" else " (through " ++ joined funs ++ ")")
+          ++ ", so computing " ++ (if length vals == 1 then "it" else "them") ++ " may never end; \
+             \a local value can only refer to itself under a lambda or in a lazy field or argument, \
+             \or if it is a function"
+      [] -> pure ()
+  where
+    funLike depth = \case
+      TFun _ _ -> True
+      TCon "IO" _ -> True
+      TCon c ts
+        | depth < 20
+        , [ci] <- [ci | ci <- M.elems (envCons env), ciType ci == c]
+        , [(False, ft)] <- ciFields ci ->
+            funLike (depth + 1) (substT (M.fromList (zip (ciParams ci) ts)) ft)
+      _ -> False
+
+-- | The names an expression evaluates right away, in any branch, not under a
+-- lambda or a suspension, leaving out those a binding inside shadows.
+nowRefs :: CExpr -> [Name]
+nowRefs = \case
+  CVar x _ _ -> [x]
+  CApp f as -> nowRefs f ++ concatMap nowRefs as
+  CLet bs b _ ->
+    let bound = [n | CBind n _ _ _ <- bs]
+     in filter (`notElem` bound) (concat [nowRefs x | CBind _ _ _ x <- bs] ++ nowRefs b)
+  CMatch ss rows _ -> concatMap nowRefs ss ++ concat
+    [ filter (`notElem` (concatMap patVarsC ps ++ [n | CBind n _ _ _ <- bs]))
+        (concat [nowRefs x | CBind _ _ _ x <- bs] ++ concat [maybe [] nowRefs g ++ nowRefs e | (g, e) <- gs])
+    | CRow ps bs gs <- rows ]
+  CIf a b c _ -> concatMap nowRefs [a, b, c]
+  CForce e -> nowRefs e
+  CDo _ _ _ ss -> stmts ss
+  _ -> []
+  where
+    stmts = \case
+      [] -> []
+      CSBind x _ e : rest -> nowRefs e ++ filter (/= x) (stmts rest)
+      CSExpr _ e : rest -> nowRefs e ++ stmts rest
+      CSLet bs : rest ->
+        let bound = [n | CBind n _ _ _ <- bs]
+         in filter (`notElem` bound) (concat [nowRefs x | CBind _ _ _ x <- bs] ++ stmts rest)
+    patVarsC = \case
+      CPVar n _ -> [n]
+      CPCon _ _ qs -> concatMap patVarsC qs
+      CPForce q -> patVarsC q
+      CPAs n _ q -> n : patVarsC q
+      _ -> []
 
 -- | Elaborates the clauses of one function against its type.
 tcClauses :: Env -> [Clause] -> Type -> TC (Int, CExpr)
@@ -1616,6 +1704,14 @@ tcModule interactive modName' before ds = do
         [(n, n, filter (`M.member` byName) (clausesRefs cs)) | (n, cs) <- binds])
       defaults = [tbName b | b <- defaultBinds]
   st <- get
+  -- an integer literal too big for an Int, once its type is known: Go
+  -- would refuse the constant, so Hago says so first
+  forM_ (reverse (stBigLiterals st)) $ \(l, t, n) -> case zonk (stSub st) t of
+    TCon c [] | c /= "Int" -> pure ()
+    TCon _ (_ : _) -> pure ()
+    _ -> atLoc l $ throw ("the literal " ++ show n ++ " does not fit in an Int, which goes from "
+      ++ show (minBound :: Int) ++ " to " ++ show (maxBound :: Int) ++ ": give it the type Integer, as in ("
+      ++ show n ++ " :: Integer)")
   -- Values are computed in order when the program starts, so values whose
   -- computations need each other cannot be. A function-typed value is
   -- exempt: it starts as a function that computes it on its first call.

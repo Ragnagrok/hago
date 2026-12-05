@@ -880,8 +880,14 @@ parenExpr = choice
       choice
         [ do op <- operator <?> ""
              special ")"
-             pure (EApp (opExpr op) e)
-        , special ")" >> pure e
+             -- marked, so that resolving fixities can check it (see
+             -- 'sectionIssue'), and then unmarked
+             pure (EApp leftSectionMark (EApp (opExpr op) e))
+        -- an operator expression in parentheses stays one operand, which a
+        -- section's check can tell from operators side by side: (+ (a + b))
+        , special ")" >> pure (case e of
+            EOpSeq {} -> EOpSeq e []
+            _ -> e)
         , do es <- many1 (special "," *> optionMaybe expr)
              special ")"
              tupleSection (Just e : es)
@@ -913,6 +919,10 @@ parenExpr = choice
 opExpr :: Name -> Expr
 opExpr op = if isConName op then ECon op else EVar op
 
+-- | What a left section (e op) is wrapped in until fixities are resolved.
+leftSectionMark :: Expr
+leftSectionMark = ELam [PVar "lsec'"] (EVar "lsec'")
+
 -- Fixity resolution --------------------------------------------------------
 
 type Fixities = M.Map Name (Assoc, Int)
@@ -931,20 +941,21 @@ fixitiesWith before ds = M.fromList ((":", (AssocR, 5)) : before ++ fixitiesOf d
 -- (a <| b) |> c or a <| (b |> c), and a == b == c means nothing; Haskell
 -- refuses both, and so does Hago, instead of guessing.
 fixityConflict :: [(Name, (Assoc, Int))] -> [Decl] -> Maybe String
-fixityConflict before ds = case concatMap seqConflicts (opSeqs ds) of
+fixityConflict before ds = case concatMap seqConflicts (scopedSeqs fx0 ds) ++ [m | (f, e) <- scopedExprs fx0 ds, Just m <- [sectionIssue f e]] of
   msg : _ -> Just msg
   [] -> Nothing
   where
-    fx = fixitiesWith before ds
-    fixOf op = fromMaybe (AssocL, 9) (M.lookup op fx)
-    seqConflicts ops =
+    fx0 = fixitiesWith before ds
+    seqConflicts (fx, ops) =
+      let fixOf op = fromMaybe (AssocL, 9) (M.lookup op fx)
+          shown op = "`" ++ unqualOp op ++ "' [" ++ assocName (fst (fixOf op)) ++ " " ++ show (snd (fixOf op)) ++ "]"
+       in
       [ showLoc l1 ++ ": cannot mix " ++ shown o1 ++ " and " ++ shown o2 ++ " in the same infix expression: add parentheses"
       | (i, (o1, l1)) <- zip [0 :: Int ..] ops
       , (o2, _) <- take 1 [x | (j, x) <- zip [0 ..] ops, j > i, snd (fixOf (fst x)) <= snd (fixOf o1)]
       , let (a1, p1) = fixOf o1
             (a2, p2) = fixOf o2
       , p1 == p2, a1 /= a2 || a1 == AssocN ]
-    shown op = "`" ++ unqualOp op ++ "' [" ++ assocName (fst (fixOf op)) ++ " " ++ show (snd (fixOf op)) ++ "]"
     assocName = \case
       AssocL -> "infixl"
       AssocR -> "infixr"
@@ -952,20 +963,65 @@ fixityConflict before ds = case concatMap seqConflicts (opSeqs ds) of
     unqualOp op = reverse (takeWhile (/= '.') (reverse op)) `orIfEmpty` op
     orIfEmpty a b = if null a then b else a
 
--- | The operators of every unresolved operator expression, in order.
-opSeqs :: Data a => a -> [[(Name, Loc)]]
-opSeqs x = case cast x of
-  Just (EOpSeq e0 rest) -> map fst rest : (opSeqs e0 ++ concatMap (opSeqs . snd) rest)
-  _ -> concat (gmapQ opSeqs x)
+-- | Every expression, with the fixities where it is: a let or a where may
+-- declare its own.
+scopedExprs :: Data a => Fixities -> a -> [(Fixities, Expr)]
+scopedExprs fx x = case (cast x, cast x) of
+  (Just e@(ELet ds b), _) -> let fx' = withLocal ds fx in (fx, e) : scopedExprs fx' ds ++ scopedExprs fx' b
+  (Just e@(EDo ss), _) -> (fx, e) : stmts fx ss
+  (Just e, _) -> (fx, e) : concat (gmapQ (scopedExprs fx) (e :: Expr))
+  (_, Just (Rhs alts w)) -> let fx' = withLocal w fx in scopedExprs fx' alts ++ scopedExprs fx' w
+  _ -> concat (gmapQ (scopedExprs fx) x)
+  where
+    stmts f = \case
+      [] -> []
+      SLet ds : rest -> let f' = withLocal ds f in scopedExprs f' ds ++ stmts f' rest
+      st : rest -> scopedExprs f st ++ stmts f rest
 
--- | The fixities declared anywhere in a module.
+-- | The operators of every unresolved operator expression, in order, each
+-- with the fixities where it is.
+scopedSeqs :: Data a => Fixities -> a -> [(Fixities, [(Name, Loc)])]
+scopedSeqs fx x = [(f, map fst rest) | (f, EOpSeq _ rest) <- scopedExprs fx x]
+
+-- | A section whose operand does not bind tighter than its operator, which
+-- Haskell refuses: (+ 1 + 2) is not x + (1 + 2), as it would be read
+-- written out, and neither is (1 + 2 *) (1 + 2) * x.
+sectionIssue :: Fixities -> Expr -> Maybe String
+sectionIssue fx e = case e of
+  ELam [PVar "sec'"] (EApp (EApp o (EVar "sec'")) operand) -> check o operand AssocR
+  EApp mark (EApp o operand) | mark == leftSectionMark -> check o operand AssocL
+  _ -> Nothing
+  where
+    fixOf op = fromMaybe (AssocL, 9) (M.lookup op fx)
+    nameOf = \case
+      EVar n -> Just n
+      ECon n -> Just n
+      _ -> Nothing
+    check o operand side = do
+      op <- nameOf o
+      (_, rest) <- opSeq operand
+      let (a, p) = fixOf op
+      ((o2, l), _) : _ <- Just [r | r@((o2, _), _) <- rest, let (a2, p2) = fixOf o2, not (p2 > p || (p2 == p && a == side && a2 == side))]
+      let un n = reverse (takeWhile (/= '.') (reverse n)) `orElse` n
+          (written, meant)
+            | side == AssocR = ("(" ++ un op ++ " ...)", "x " ++ un op ++ " (...)")
+            | otherwise = ("(... " ++ un op ++ ")", "(...) " ++ un op ++ " x")
+      pure (showLoc l ++ ": in the section " ++ written ++ ", " ++ un o2 ++ " does not bind tighter than " ++ un op
+        ++ ", so it is not " ++ meant ++ ", as a section must be: put the operand in parentheses")
+    opSeq = \case
+      EOpSeq e0 rest -> Just (e0, rest)
+      ELoc _ x -> opSeq x
+      _ -> Nothing
+    orElse a b = if null a then b else a
+
+-- | The fixities a module declares for its own names: at the top, and in a
+-- class for its methods. Those of a let or a where hold there only.
 fixitiesOf :: [Decl] -> [(Name, (Assoc, Int))]
-fixitiesOf ds = [(op, (a, p)) | DFixity a p ops <- allDecls ds, op <- ops]
+fixitiesOf ds = [(op, (a, p)) | DFixity a p ops <- ds ++ concat [b | DClass _ _ _ _ b <- ds], op <- ops]
 
-allDecls :: [Decl] -> [Decl]
-allDecls ds = ds ++ concat [concatMap whereDecls cs | DBind _ cs <- ds]
-  ++ concat [allDecls b | DClass _ _ _ _ b <- ds] ++ concat [allDecls b | DInstance _ _ _ _ b <- ds]
-  where whereDecls (Clause _ (Rhs _ w)) = allDecls w
+-- | The fixities in scope in a let or a where: its own, over those around.
+withLocal :: [Decl] -> Fixities -> Fixities
+withLocal ds fx = M.union (M.fromList [(op, (a, p)) | DFixity a p ops <- ds, op <- ops]) fx
 
 rDecl :: Fixities -> Decl -> Decl
 rDecl fx (DBind n cs) = DBind n [Clause ps (rRhs fx r) | Clause ps r <- cs]
@@ -974,18 +1030,20 @@ rDecl fx (DInstance l ctx c t ds) = DInstance l ctx c t (map (rDecl fx) ds)
 rDecl _ d = d
 
 rRhs :: Fixities -> Rhs -> Rhs
-rRhs fx (Rhs alts w) = Rhs [(rExpr fx <$> g, rExpr fx e) | (g, e) <- alts] (map (rDecl fx) w)
+rRhs fx0 (Rhs alts w) = Rhs [(rExpr fx <$> g, rExpr fx e) | (g, e) <- alts] (map (rDecl fx) w)
+  where fx = withLocal w fx0
 
 rExpr :: Fixities -> Expr -> Expr
 rExpr fx = go
   where
     go e = case e of
+      EApp mark x | mark == leftSectionMark -> go x
       EApp a b -> EApp (go a) (go b)
       ELam ps b -> ELam ps (go b)
-      ELet ds b -> ELet (map (rDecl fx) ds) (go b)
+      ELet ds b -> let fx' = withLocal ds fx in ELet (map (rDecl fx') ds) (rExpr fx' b)
       EIf a b c -> EIf (go a) (go b) (go c)
       ECase s alts -> ECase (go s) [Alt p (rRhs fx r) | Alt p r <- alts]
-      EDo ss -> EDo (map stmtR ss)
+      EDo ss -> EDo (stmtsR fx ss)
       EOpSeq e0 rest -> climb (go e0) [(op, go x) | (op, x) <- rest]
       EAnn x t -> EAnn (go x) t
       EField x f c -> EField (go x) f c
@@ -993,10 +1051,13 @@ rExpr fx = go
       ERecUpd x fs c -> ERecUpd (go x) [(l, go v) | (l, v) <- fs] c
       ELoc l x -> ELoc l (go x)
       _ -> e
-    stmtR (SBind x e) = SBind x (go e)
-    stmtR (SBindPat p e) = SBindPat p (go e)
-    stmtR (SLet ds) = SLet (map (rDecl fx) ds)
-    stmtR (SExpr e) = SExpr (go e)
+    -- a let in a do holds in the statements after it
+    stmtsR f = \case
+      [] -> []
+      SBind x e : rest -> SBind x (rExpr f e) : stmtsR f rest
+      SBindPat p e : rest -> SBindPat p (rExpr f e) : stmtsR f rest
+      SLet ds : rest -> let f' = withLocal ds f in SLet (map (rDecl f') ds) : stmtsR f' rest
+      SExpr e : rest -> SExpr (rExpr f e) : stmtsR f rest
     fixOf (op, _) = fromMaybe (AssocL, 9) (M.lookup op fx)
     prec = snd . fixOf
     climb lhs0 rest0 = let (lhs, rest) = unneg lhs0 rest0 in fst (loop 0 lhs rest)

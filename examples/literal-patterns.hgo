@@ -1,0 +1,34 @@
+-- Numeric literals in patterns at types other than Int and Double: Integer,
+-- a Num of one's own, and a polymorphic function used at Integer. Each is
+-- compared with (==) to fromInteger of the literal.
+newtype Mod7 = Mod7 Int
+  deriving (Eq, Show)
+
+instance Num Mod7 where
+  Mod7 a + Mod7 b = Mod7 ((a + b) `mod` 7)
+  Mod7 a * Mod7 b = Mod7 ((a * b) `mod` 7)
+  negate (Mod7 a) = Mod7 ((7 - a) `mod` 7)
+  fromInteger n = Mod7 (n `mod` 7)
+
+isThree :: Mod7 -> Bool
+isThree 3 = True
+isThree _ = False
+
+fact :: (Eq a, Num a) => a -> a
+fact 0 = 1
+fact n = n * fact (n - 1)
+
+big :: Integer -> String
+big 100000000000000000000 = "big"
+big (-5) = "minus five"
+big _ = "other"
+
+main :: IO ()
+main = do
+  print (isThree 10, isThree 4)
+  print (fact (25 :: Integer))
+  putStrLn (big 100000000000000000000)
+  putStrLn (big (-5))
+  case Just (2 :: Integer) of
+    Just 2 -> putStrLn "two"
+    _ -> putStrLn "no"

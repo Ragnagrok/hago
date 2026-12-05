@@ -1,0 +1,10 @@
+-- expects: memo is defined in terms of itself (through fib), so computing it may never end; a local value can only refer to itself under a lambda or in a lazy field or argument, or if it is a function
+-- map calls fib while memo is made, and fib reads memo
+fibAt :: Int -> Int
+fibAt n = fib n
+  where
+    memo = map fib [0 .. n]
+    fib k = if k < 2 then k else sum (take 2 (drop (k - 2) memo))
+
+main :: IO ()
+main = print (fibAt 10)

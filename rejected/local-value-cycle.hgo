@@ -1,0 +1,6 @@
+-- expects: z is defined in terms of itself, so computing it may never end; a local value can only refer to itself under a lambda or in a lazy field or argument, or if it is a function
+-- it read Go's zero value for z, and printed 1
+main :: IO ()
+main = do
+  let z = z + 1 :: Int
+  print z

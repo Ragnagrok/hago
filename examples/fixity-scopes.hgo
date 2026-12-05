@@ -1,0 +1,33 @@
+-- Fixity declarations hold where they are written: at the top of a module
+-- and in a class (for its methods) everywhere in it, and in a let or a
+-- where only there, as Haskell 2010 says (4.4.2).
+class C c where
+  infixr 5 <::
+  (<::) :: a -> c a -> c a
+
+instance C [] where
+  x <:: xs = x : xs
+
+-- no fixity here: # is infixl 9, so (10 - 3) - 2
+g :: Int
+g = 10 # 3 # 2
+  where a # b = a - b
+
+-- infixr 0 here only: 10 - (3 - 2)
+h :: Int
+h = 10 # 3 # 2
+  where
+    infixr 0 #
+    a # b = a - b
+
+-- in a let too
+k :: Int
+k = let { infixr 0 #; a # b = a - b } in 10 # 3 # 2
+
+main :: IO ()
+main = do
+  print (1 <:: 2 <:: [3 :: Int])
+  print (g, h, k)
+  let infixr 0 %
+      a % b = a - b
+  print (10 % 3 % (2 :: Int))
