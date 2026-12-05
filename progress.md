@@ -1056,9 +1056,10 @@ Next, the language: what building real programs found missing, and what was talk
       default that asks for `Ord` is GHC's `DefaultSignatures`, and one instance for every
       ordered type beside the tree's overlaps. An instance of `Num` that defines `abs` or
       `signum` now gets a hint saying so (`rejected/abs-not-in-num.hgo`).
-- [ ] **What of Haskell 2010 is missing:** an audit against the Report's language and its library
-      chapters (`Data.Array`/`Data.Ix`, `Numeric`, `Data.Complex`, `Data.Char`'s rest); offered,
-      not done.
+- [x] **What of Haskell 2010 is missing** (audited 2026-12-05, against chapters 2–6 and 9 and the
+      library chapters but Foreign; some 80 test programs). What is left is below, under
+      "Haskell 2010: what the audit found"; what Hago does otherwise on purpose was already
+      written down (README, "Syntax: where Hago parts" and "Out of scope" here).
 - [x] **`Concurrently`,** in `Control.Concurrent.Async`: `<*>` and `liftA2` are `concurrently`,
       `<|>` is `race`, `empty` never finishes, and `Semigroup`/`Monoid` lift the result's, so
       `traverse` over it is `mapConcurrently`. `examples/concurrent-async.hgo` checks it, under
@@ -1227,6 +1228,78 @@ Known rough edges, found on the way and not fixed yet:
       at two types, one capturing a variable) is a loop and counts to ten million. Fixed on the
       way: a generalised local function had no place in the source, so a Go failure in it was
       reported at `main` (`failing/lifted-local-failure.hgo`).
+
+## Haskell 2010: what the audit found
+
+Bugs, each reproduced, and fixed (2026-12-05):
+
+- [x] **A numeric literal pattern at `Integer` or a `Num` of one's own crashed the compiler**
+      (`codegen: unknown variable inst_Num_Integer_m_fromInteger`): the `(==)` and
+      `fromInteger` such a pattern is compared with were not counted as used, so the copies
+      made of them were dropped (`coreRefs` now looks in patterns; `examples/literal-patterns.hgo`).
+- [x] **A local value defined in terms of itself read Go's zero value** (`let z = z + 1`
+      printed 1). Refused now, as at the top level, and also when the cycle is only through a
+      branch or a function it mentions (`memo = map fib ..`), since a local value has no cell
+      to fail at run time; under a lambda, in a lazy field, and values that are functions
+      (a `State` action) are fine (`examples/local-recursion.hgo`,
+      `rejected/local-value-cycle*.hgo`).
+- [x] **Local fixity declarations leaked or were lost:** one in a `where` held in the whole
+      module, one in a `let` nowhere. They hold in their scope now, for reading operators and
+      for the check of operators side by side, and a module's interface keeps only its
+      top-level and class ones (`examples/fixity-scopes.hgo`, `rejected/fixity-local-conflict.hgo`).
+- [x] **A fixity declaration in a `class` body was ignored:** the renamer left its operator
+      unqualified.
+- [x] An `Int` literal too big for an `Int` is Hago's error, at the literal, with a hint to
+      make it an `Integer` (`rejected/literal-too-big.hgo`); Go refused the constant before.
+- [x] Derived `Read` reads infix constructors, at their precedence (`readInfixes`, which reads
+      each operand once, for those whose left field is the type itself; `readInfix` for the
+      others), so `read (show e)` gives `e` back (`examples/read-infix.hgo`). Found on the
+      way: copying a function for the function it is given (`Hago.Inline`) took a local
+      function's own parameter for the copied one, since both were `_arg0` inside, and the Go
+      did not compile; the body's names are made distinct first (`examples/inline-local-params.hgo`).
+- [x] Sections the Report refuses are refused (`(+ 1 + 2)`, `(1 + 2 *)`), with what they are
+      not; an operand in parentheses is one operand (`rejected/section-*.hgo`).
+
+Language, missing:
+
+- [ ] Irrefutable patterns `~p` (could be `f v = let p = v in e`, as local bindings are lazy).
+- [ ] Negative fractional literal patterns (`-1.5`); negative integers work.
+- [ ] Unicode symbols in operators (`⊕`); Unicode identifiers work.
+- [ ] An expression signature with a context (`(3 :: Num a => a)`).
+- [ ] `main :: IO t` for any `t`.
+- [ ] A clear message for `default (...)` declarations and datatype contexts (`data Ord a =>`),
+      now a bare syntax error; and say that modules cannot import each other in a cycle.
+- Smaller: a backquoted constructor in a `data` declaration; defaulting wider than the
+  Report's (`print []`, a class of one's own); `module Main (foo)` without `main` accepted.
+
+Library, missing (the Report's modules):
+
+- [ ] **Prelude:** `Floating`'s `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `asinh`,
+      `acosh`, `atanh`; `RealFloat`'s `atan2` and the float decomposition (`decodeFloat`,
+      `significand`, `exponent`, `scaleFloat`, `isDenormalized`, `isIEEE`, `floatRadix`, ...);
+      `recip`, `properFraction`, `(^^)`, `asTypeOf`, `seq`, `($!)`, `foldl1`/`foldr1` (with a
+      `Maybe`), `putChar`, `getChar`, `readLn`, `readIO`, `FilePath`; `ReadS`, `reads`, `lex`,
+      `readParen`. `fromInteger` takes an `Int`, not an `Integer`.
+- [ ] **Control.Monad:** `MonadPlus`, `mzero`, `mplus`, `msum` (and `asum`), `liftM3`–`liftM5`,
+      `mapAndUnzipM`.
+- [ ] **Data.List:** `mapAccumL`, `mapAccumR`, `deleteFirstsBy`, `unionBy`, `intersectBy`,
+      `genericTake` and the other `generic*`, `zip5`–`zip7`, `zipWith5`–`zipWith7`,
+      `unzip4`–`unzip7`; and it does not re-export the Prelude's list functions, so
+      `L.map` and `L.foldr` are not in scope.
+- [ ] **Data.Char:** `isSeparator`, `isLatin1`, `isAsciiUpper`, `isAsciiLower`,
+      `GeneralCategory` and `generalCategory`, `showLitChar`, `lexLitChar`, `readLitChar`.
+- [ ] **Data.Bits:** `rotate`, `rotateL`, `rotateR`, `isSigned`, `instance Bits Integer`.
+- [ ] **Data.Int, Data.Word:** `Real` instances (`realToFrac (3 :: Int8)` fails).
+- [ ] **Data.Ratio:** `RealFrac` and `Enum` for `Rational`, `approxRational`; `Ratio a` is
+      only `Rational`.
+- [ ] **Numeric:** `floatToDigits`, `lexDigits`, `fromRat`.
+- [ ] **System.Environment:** `getEnv` (as `lookupEnv`, with a `Maybe`).
+- [ ] **System.Exit:** `exitWith`, `exitFailure` and `exitSuccess` give `IO ()`, not `IO a`;
+      `ExitCode` has no `Ord` or `Read`.
+- [ ] **System.IO:** files only whole; no `Handle` on a file (`openFile`, `withFile`,
+      `hGetLine` on it, `hSeek`, `hFileSize`, `hIsEOF` ...), no `hGetChar`, `hPutChar`.
+- [ ] **Data.Ix** (with `deriving Ix`), **Data.Array** (over `Vector`; the Report's elements are
+      lazy, which a table defined in terms of itself needs) and **Data.Complex**: absent.
 
 ## Syntax: where Hago parts from the Haskell 2010 Report
 
