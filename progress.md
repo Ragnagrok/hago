@@ -119,6 +119,9 @@ From easiest to hardest, which is the order we take them in.
       renaming, and a reader could decode the zeros in it as an interface with things missing.
       Each writer has a temporary file of its own now. 40 compilations started together on an
       empty cache failed 5 times in 1,680 before, and none in 3,600 after.
+- [x] **The imports come first,** as in Haskell (2026-12-04): an import after a declaration
+      compiled, and is a syntax error now that says to move it up.
+      `rejected/import-after-declaration.hgo`. The REPL still takes one at any time.
 - [x] **Syntax errors say where and what is missing** (2026-12-04). The end of the input had
       no place (the layout's closing braces were at 0:0), so an error there had none, and the
       REPL could not quote it; an operator with nothing after it was reported at the operator,

@@ -1,0 +1,9 @@
+-- expects: an import goes before the module's declarations, as in Haskell
+-- The imports come first, as in Haskell.
+total :: Int
+total = sum [1, 2, 3]
+
+import Data.List
+
+main :: IO ()
+main = print (sort [total, 1])

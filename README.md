@@ -311,6 +311,8 @@ module Geometry (module Geometry.Shapes, scale) where   -- re-exports Geometry.S
   directory of the search path, or in the standard library, looked in in that order. The
   search path is each `-i DIR` given to `hago` (`build`, `run`, `check`, `repl`), then the
   directories of `HAGO_PATH`, separated as `PATH`'s are: `hago run -i engine/lib game/Main.hgo`.
+- **The imports come first,** before the module's declarations, as in Haskell; at the prompt
+  an `import` can come at any time, as in GHCi.
 - **Export and import lists, `qualified`, `as` and `hiding`** work as in Haskell. A type
   exported without `(..)` is abstract, and `hiding (C)` hides a type, a class or a constructor
   named `C`. The Prelude too: `import Prelude (map, putStrLn)` brings only those, and what the

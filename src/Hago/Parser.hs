@@ -66,7 +66,10 @@ showParseError file src toks err =
       TSpecial b | b `elem` ["(", "[", "{"] -> t : stack
       TSpecial b | b `elem` [")", "]", "}"], _ : rest <- stack -> rest
       _ -> stack
-    hint = case found of
+    -- a message of its own says it all
+    hint | not (null [m | Message m <- msgs]) = Nothing
+         | otherwise = hintFor found
+    hintFor = \case
       TKey "let" : _ | "a declaration" `elem` expected, null open, topLevel ->
         Just "a definition at the top of a file is written without let: x = 5"
       TKey "where" : _ | firstOfLine ->
@@ -228,9 +231,17 @@ pModule = do
     key "where"
     pure (name, exports, l)
   items <- block (((Left <$> importDecl) <|> (Right <$> topDecl)) <?> "a declaration")
+  -- the imports come first, as in Haskell: what a module uses is said at its top
+  case [i | (n, Left i) <- zip [0 :: Int ..] items, any isDecl (take n items)] of
+    i : _ | (_, line, col) <- impLoc i -> do
+      setPosition (setSourceColumn (setSourceLine (initialPos file) line) col)
+      fail "an import goes before the module's declarations, as in Haskell: move it up, with the other imports"
+    [] -> pure ()
   endOfInput
   let (name, exports, l) = maybe ("Main", Nothing, (file, 1, 1)) id header
   pure (Module name exports [i | Left i <- items] (groupClauses (concat [d | Right d <- items])) l)
+  where
+    isDecl = either (const False) (const True)
 
 exportItem :: Parser Item
 exportItem = (IModule <$> (key "module" *> conId)) <|> item
