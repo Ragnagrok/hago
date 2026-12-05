@@ -253,13 +253,16 @@ app d f as0 = case f of
 -- as it is, in a function that calls itself only so.
 staticParam :: TopBind -> Maybe Int
 staticParam tb = case tbBody tb of
-  CLam ps _ inner
+  CLam ps _ inner0
     | length ps == tbArity tb, tbArity tb > 0, size inner <= 300, not (null calls), saturatedOnly
     , tbName tb `notElem` fused ->
         case [j | (j, (_, t)) <- zip [0 ..] ps, isFun t, all (\args -> passed j (args !! j)) calls] of
           j : _ -> Just j
           [] -> Nothing
     where
+      -- a local function inside may call its own parameters by the same
+      -- names (_arg0): made distinct, they are not taken for this one's
+      inner = uniqueBinders inner0
       self = tbName tb
       calls = [args | CApp (CVar g _ _) args <- everything inner, g == self, length args == tbArity tb]
       saturatedOnly = length [() | CVar g _ _ <- everything inner, g == self] == length calls
@@ -321,7 +324,10 @@ specialiseOn tb ts j a = do
     Just name -> pure (Just (name, t'))
     Nothing
       | made >= 4 -> pure Nothing
-      | CLam ps r inner <- outermostT (substTV sub) (tbBody tb) -> do
+      | CLam ps r inner0 <- outermostT (substTV sub) (tbBody tb) -> do
+          -- a local function inside may call its own parameters by the
+          -- same names (_arg0): made new, they are not taken for this one's
+          inner <- freshen inner0
           n <- gets sNext
           let name = tbName tb ++ "__f" ++ show n
               p = fst (ps !! j)
@@ -482,6 +488,16 @@ substVars s = everywhere $ \case
   e -> e
 
 -- Renaming ---------------------------------------------------------------------------
+
+-- | The expression with every name it binds made distinct from every name
+-- outside it, without the state of M: x becomes x#bn.
+uniqueBinders :: CExpr -> CExpr
+uniqueBinders e = evalState (renameBinders fresh e) (0 :: Int)
+  where
+    fresh x = do
+      n <- get
+      put (n + 1)
+      pure (takeWhile (/= '#') x ++ "#b" ++ show n)
 
 -- | The expression with every name it binds made new: x becomes x#n.
 freshen :: CExpr -> M CExpr

@@ -693,6 +693,30 @@ expectToken :: String -> [Char] -> Maybe [Char]
 The text after the token t, if t comes next.
 
 ```haskell
+readInfixes :: (Int -> a -> [Char] -> Maybe (a, [Char])) -> (Int -> [Char] -> Maybe (a, [Char])) -> Int -> [Char] -> Maybe (a, [Char])
+```
+
+A derived reader of a type with infix constructors whose left field is
+the type itself (a :+: b): an operand (a prefix form, or anything in
+parentheses), then while an operator of the precedence d or more
+follows, it with its right operand. Each operand is read once, so
+nesting costs no more than it does without operators.
+
+```haskell
+readOp :: Read b => String -> Int -> (a -> b -> a) -> Int -> a -> [Char] -> Maybe (a, [Char])
+```
+
+An infix constructor of precedence p after the left operand x, if it
+comes next and d allows it, with its right operand.
+
+```haskell
+readInfix :: (Read b, Read c) => String -> Int -> (b -> c -> a) -> Int -> [Char] -> Maybe (a, [Char])
+```
+
+An infix constructor whose left field is of another type, as Haskell
+reads it: both operands at one more than its precedence p.
+
+```haskell
 readParens :: (Int -> [Char] -> Maybe (a, [Char])) -> Int -> [Char] -> Maybe (a, [Char])
 ```
 

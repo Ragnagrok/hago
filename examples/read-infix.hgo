@@ -1,0 +1,24 @@
+-- Derived Read reads infix constructors as derived Show writes them, at
+-- their precedence, and in parentheses; each operand is read once, so a
+-- deeply nested value reads as fast as one without operators.
+data Q = Int :* Int
+  deriving (Show, Read, Eq)
+
+infixl 6 :+:
+infixl 7 :*:
+
+data E = Lit Int | Neg E | E :+: E | E :*: E
+  deriving (Show, Read, Eq)
+
+deep :: Int -> E
+deep 0 = Lit 1
+deep k = Neg (deep (k - 1))
+
+main :: IO ()
+main = do
+  print (read (show (3 :* 4)) :: Maybe Q)
+  let es = [Lit 1 :+: Lit 2, Lit 1 :*: Lit 2 :+: Lit 3, Lit 1 :*: (Lit 2 :+: Lit 3), Neg (Lit 1 :+: Lit (-2)), (Lit 1 :+: Lit 2) :+: Lit 3, Lit 1 :+: (Lit 2 :+: Lit 3)]
+  mapM_ (\e -> putStrLn (show e ++ "  " ++ show (read (show e) == Just e))) es
+  print (read "Lit 1 :+: Lit 2" :: Maybe E)
+  print (read "(Lit 1)" :: Maybe E, read "Lit 1 :+:" :: Maybe E)
+  print (fmap (== deep 40) (read (show (deep 40))))

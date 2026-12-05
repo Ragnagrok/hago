@@ -1142,6 +1142,40 @@ expectToken t s = case lexToken s of
   Just (t', rest) | pack t' == t -> Just rest
   _ -> Nothing
 
+-- | A derived reader of a type with infix constructors whose left field is
+-- the type itself (a :+: b): an operand (a prefix form, or anything in
+-- parentheses), then while an operator of the precedence d or more
+-- follows, it with its right operand. Each operand is read once, so
+-- nesting costs no more than it does without operators.
+readInfixes :: (Int -> a -> [Char] -> Maybe (a, [Char])) -> (Int -> [Char] -> Maybe (a, [Char])) -> Int -> [Char] -> Maybe (a, [Char])
+readInfixes ops prefix d s = (prefix d s <|> inParens) >>= \(x, r) -> more x r
+  where
+    inParens = do
+      r1 <- expectToken "(" s
+      (x, r2) <- readInfixes ops prefix 0 r1
+      r3 <- expectToken ")" r2
+      pure (x, r3)
+    more x r = case ops d x r of
+      Just (x', r') -> more x' r'
+      Nothing -> Just (x, r)
+
+-- | An infix constructor of precedence p after the left operand x, if it
+-- comes next and d allows it, with its right operand.
+readOp :: Read b => String -> Int -> (a -> b -> a) -> Int -> a -> [Char] -> Maybe (a, [Char])
+readOp name p k d x s = if p < d then Nothing else do
+  r <- expectToken name s
+  (y, r') <- readsPrec (p + 1) r
+  pure (k x y, r')
+
+-- | An infix constructor whose left field is of another type, as Haskell
+-- reads it: both operands at one more than its precedence p.
+readInfix :: (Read b, Read c) => String -> Int -> (b -> c -> a) -> Int -> [Char] -> Maybe (a, [Char])
+readInfix name p k d s = if d > p then Nothing else do
+  (x, r1) <- readsPrec (p + 1) s
+  r2 <- expectToken name r1
+  (y, r3) <- readsPrec (p + 1) r2
+  pure (k x y, r3)
+
 -- | A reader that also takes its value in parentheses, at any precedence.
 readParens :: (Int -> [Char] -> Maybe (a, [Char])) -> Int -> [Char] -> Maybe (a, [Char])
 readParens p d s = p d s <|> inParens

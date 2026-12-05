@@ -1,0 +1,10 @@
+Just (3 :* 4)
+Lit 1 :+: Lit 2  True
+Lit 1 :*: Lit 2 :+: Lit 3  True
+Lit 1 :*: (Lit 2 :+: Lit 3)  True
+Neg (Lit 1 :+: Lit (-2))  True
+(Lit 1 :+: Lit 2) :+: Lit 3  True
+Lit 1 :+: (Lit 2 :+: Lit 3)  True
+Just (Lit 1 :+: Lit 2)
+(Just (Lit 1),Nothing)
+Just True

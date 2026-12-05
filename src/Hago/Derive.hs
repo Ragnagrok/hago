@@ -54,7 +54,18 @@ instanceFor precedenceOf d cls = either (Left . ((showLoc (ddLoc d) ++ ": cannot
     "Functor" -> overLast "fmap" functorClause
     "Foldable" -> overLast "foldr" foldableClause
     "Traversable" -> overLast "traverse" traversableClause
-    "Read" -> plainInstance [DBind "readsPrec" [Clause [] (plain (EApp (EVar "readParens") (ELam [PVar "d", PVar "s"] (foldr1 (op "<|>") (map readAlt cons)))))]]
+    "Read"
+      -- infix constructors (a :+: b) are read as show writes them, at their
+      -- precedence: those whose left field is the type itself by
+      -- readInfixes, which reads each operand once
+      | not (null climbing) ->
+          let opAlt c = app (EVar "readOp")
+                [ str (unqual (conName c)), ELit (LInt (toInteger (precedenceOf (conName c))))
+                , ECon (conName c), EVar "d", EVar "x", EVar "s" ]
+           in plainInstance [DBind "readsPrec" [Clause [] (plain (app (EVar "readInfixes")
+                [ ELam [PVar "d", PVar "x", PVar "s"] (foldr1 (op "<|>") (map opAlt climbing))
+                , ELam [PVar "d", PVar "s"] (alts [c | c <- cons, conName c `notElem` map conName climbing]) ]))]]
+      | otherwise -> plainInstance [DBind "readsPrec" [Clause [] (plain (EApp (EVar "readParens") (ELam [PVar "d", PVar "s"] (alts cons))))]]
     "Enum"
       | (k : _) <- [conName c | c <- cons, not (null (conFields c))] ->
           Left ("its constructor " ++ unqual k ++ " has fields, and only types whose constructors have none can be counted")
@@ -77,6 +88,16 @@ instanceFor precedenceOf d cls = either (Left . ((showLoc (ddLoc d) ++ ": cannot
     n = ddName d
     ps = ddParams d
     cons = ddCons d
+    -- the constructors show writes between their two fields, a :+: b
+    infixCons = [c | c@(ConDecl k [_, _] []) <- cons, (ch : _) <- [unqual k], not (isAlpha ch)]
+    climbing = [c | c@(ConDecl _ ((_, t) : _) _) <- infixCons, t == STCon n (map STVar ps)]
+    -- how each constructor reads (for an infix one, both operands, before
+    -- the others, which would take its left operand alone)
+    alts cs = case [readInfixAlt c | c <- cs, conName c `elem` map conName infixCons] ++ [readAlt c | c <- cs, conName c `notElem` map conName infixCons] of
+      [] -> ECon "Nothing"
+      as -> foldr1 (op "<|>") as
+    readInfixAlt c = app (EVar "readInfix")
+      [str (unqual (conName c)), ELit (LInt (toInteger (precedenceOf (conName c)))), ECon (conName c), EVar "d", EVar "s"]
     -- a type with no constructors has no values (EmptyDataDeriving), so a
     -- method that is given one never runs, and its body is a case of none
     emptyInstance = case cls of

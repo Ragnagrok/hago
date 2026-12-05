@@ -1,0 +1,40 @@
+-- A function given a known function is copied with it put in (Hago.Inline):
+-- a local function inside, whose own parameters have the same internal
+-- names, keeps its own. Its x was taken for the function given, and the Go
+-- did not compile.
+import Control.Applicative
+
+data E = Lit Int | E :+: E
+  deriving Show
+
+tok :: Char -> [Char] -> Maybe [Char]
+tok c (x : rest) | x == c = Just rest
+tok _ _ = Nothing
+
+climb :: (Int -> a -> [Char] -> Maybe (a, [Char])) -> (Int -> [Char] -> Maybe (a, [Char])) -> Int -> [Char] -> Maybe (a, [Char])
+climb ops prefix d s = (prefix d s <|> inParens) >>= \(x, r) -> more x r
+  where
+    inParens = do
+      r1 <- tok '(' s
+      (x, r2) <- climb ops prefix 0 r1
+      r3 <- tok ')' r2
+      pure (x, r3)
+    more x r = case ops d x r of
+      Just (x', r') -> more x' r'
+      Nothing -> Just (x, r)
+
+opR :: Char -> Int -> (a -> E -> a) -> Int -> a -> [Char] -> Maybe (a, [Char])
+opR c p k d x s = if p < d then Nothing else do
+  r <- tok c s
+  (y, r') <- readE (p + 1) r
+  pure (k x y, r')
+
+lit :: Int -> [Char] -> Maybe (E, [Char])
+lit _ ('1' : rest) = Just (Lit 1, rest)
+lit _ _ = Nothing
+
+readE :: Int -> [Char] -> Maybe (E, [Char])
+readE = climb (\d x s -> opR '+' 6 (:+:) d x s) lit
+
+main :: IO ()
+main = print (readE 0 (unpack "1+(1+1)+1"))

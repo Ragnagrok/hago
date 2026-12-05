@@ -1,0 +1,1 @@
+Just ((Lit 1 :+: (Lit 1 :+: Lit 1)) :+: Lit 1,[])
