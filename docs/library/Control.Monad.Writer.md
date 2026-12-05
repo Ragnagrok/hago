@@ -9,6 +9,8 @@ Its source is [`lib/Control/Monad/Writer.hgo`](../../lib/Control/Monad/Writer.hg
 newtype WriterT w m a = WriterT (m (a, w))
 
 instance (Monoid w, Monad m) => Applicative (WriterT w m)
+instance (Monoid w, MonadError e m) => MonadError e (WriterT w m)  -- in Control.Monad.Except
+instance (Monoid w, MonadReader r m) => MonadReader r (WriterT w m)  -- in Control.Monad.Reader
 instance (Monoid w, PrimMonad p m) => PrimMonad p (WriterT w m)
 instance (Monoid w, MonadState s m) => MonadState s (WriterT w m)
 instance (Monoid w, MonadIO m) => MonadIO (WriterT w m)
@@ -16,6 +18,7 @@ instance Monoid w => MonadTrans (WriterT w)
 instance (Monoid w, Monad m) => MonadWriter w (WriterT w m)
 instance Functor m => Functor (WriterT w m)
 instance (Monoid w, Monad m) => Monad (WriterT w m)
+instance (Monoid w, MonadRec m) => MonadRec (WriterT w m)
 ```
 
 ```haskell

@@ -5,3 +5,7 @@ Right ((),7)
 Left "over the limit by 2"
 42
 Right "no, recovered"
+(Right 6,["k is 3"])
+(Left "too big",["k is 9"])
+Right (121,["outer 10","inner 11","caught"])
+(3000000,Sum 4499998500000)

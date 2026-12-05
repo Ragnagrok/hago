@@ -383,8 +383,6 @@ Next, more of Go's library (decided 2026-11-18), the easy ones first:
       contains itself, through other such types too, is not erased and is refused, and so is
       any other type (`examples/hashtable-wrapper-keys.hgo`, `rejected/hashtable-wrapper-*.hgo`,
       `rejected/hashtable-lazy-wrapper.hgo`).
-- [ ] **`Integer` as a key,** by its digits: a `*big.Int` is compared by identity, so the table
-      would have to key it by its text, a conversion at each operation; `Data.Map` takes one now.
 - [x] **`PrimMonad` through the transformers.** `StateT`, `ReaderT`, `ExceptT` and `WriterT`
       are `PrimMonad p` when the monad under them is, so vectors and tables are used in
       `StateT Int IO` or `StateT Int (ST s)` without `lift` (`examples/mutable-transformers.hgo`;
@@ -395,6 +393,11 @@ Next, more of Go's library (decided 2026-11-18), the easy ones first:
       generalised; and generalising binds the variable each one stands for after solving, not
       the one before, which solving may have joined to an instance's fresh one (a variable was
       left that the specialiser called an ambiguous type constructor).
+- [x] **Every mtl class through every transformer.** `MonadWriter` through `ReaderT` and
+      `ExceptT`, `MonadReader` and `MonadError` through `WriterT`, and `MonadRec` for `WriterT`
+      (`tailRecM` did not type-check in `Writer`), so `tell` works in `ReaderT r (WriterT w m)`
+      and the README's "each class passes through the other transformers" is true
+      (`examples/mtl.hgo`).
 - [x] **Cheaper mutable loops.** Each read or write was an IO action allocated and run by the
       trampoline. Done by the compiler instead of the runtime: see "Actions run where they are
       made" below.
@@ -1258,6 +1261,10 @@ L); `examples/syntax-*.hgo` hold the tricky cases. Where it differs:
 - **Exceptions with types, and from other threads.** A failure is a bug and has a message; an
   error with a type is a value. Go cannot stop a goroutine from outside, so there is no
   `killThread`, `timeout` or `mask`.
+- **`Integer` as a hash table's key** (decided 2026-12-05). A `*big.Int` is compared by identity,
+  so the table would key it by its bytes, allocating at each operation and rebuilding each
+  number in `toList`, and `Key`, which has no methods, would need a conversion or the runtime
+  a case of its own. An `Int` key, or a `Data.Map Integer`, which compares without allocating.
 
 ## Done
 

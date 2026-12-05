@@ -393,9 +393,11 @@ case config of
   Right s -> parse s
 ```
 
-Each class passes through the other transformers, as in mtl, so a function can ask for
-`(MonadReader Config m, MonadState Int m, MonadError String m)` and run on any stack that has
-them. `examples/mtl.hgo` uses all of them.
+Each class (`MonadState`, `MonadReader`, `MonadWriter`, `MonadError`) passes through the other
+transformers, as in mtl, so a function can ask for `(MonadReader Config m, MonadState Int m,
+MonadError String m)` and run on any stack that has them; and each transformer is `MonadRec`
+over a monad that is, so a long loop runs in constant stack in any of them. `examples/mtl.hgo`
+uses all of them.
 
 A renaming pass resolves every name to an internal one qualified by its module
 (`Geometry.Shapes.area`), so modules never clash once compiled.

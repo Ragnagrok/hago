@@ -8,6 +8,7 @@ module Control.Monad.Except
 import Control.Monad.Trans
 import Control.Monad.ST.Unsafe (PrimMonad (..))
 import Control.Monad.State
+import Control.Monad.Writer
 import Data.Functor.Identity
 
 newtype ExceptT e m a = ExceptT (m (Either e a))
@@ -78,3 +79,10 @@ instance MonadState s m => MonadState s (ExceptT e m) where
 instance MonadError e m => MonadError e (StateT s m) where
   throwError e = lift (throwError e)
   catchError m h = StateT (\s -> catchError (runStateT m s) (\e -> runStateT (h e) s))
+
+instance MonadWriter w m => MonadWriter w (ExceptT e m) where
+  tell w = lift (tell w)
+
+instance (Monoid w, MonadError e m) => MonadError e (WriterT w m) where
+  throwError e = lift (throwError e)
+  catchError m h = WriterT (catchError (runWriterT m) (\e -> runWriterT (h e)))

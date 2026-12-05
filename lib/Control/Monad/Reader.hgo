@@ -9,6 +9,7 @@ import Control.Monad.Trans
 import Control.Monad.ST.Unsafe (PrimMonad (..))
 import Control.Monad.State
 import Control.Monad.Except
+import Control.Monad.Writer
 import Data.Functor.Identity
 
 newtype ReaderT r m a = ReaderT (r -> m a)
@@ -69,6 +70,13 @@ instance MonadReader r m => MonadReader r (ExceptT e m) where
 instance MonadState s m => MonadState s (ReaderT r m) where
   get = lift get
   put s = lift (put s)
+
+instance MonadWriter w m => MonadWriter w (ReaderT r m) where
+  tell w = lift (tell w)
+
+instance (Monoid w, MonadReader r m) => MonadReader r (WriterT w m) where
+  ask = lift ask
+  local f m = WriterT (local f (runWriterT m))
 
 instance MonadError e m => MonadError e (ReaderT r m) where
   throwError e = lift (throwError e)

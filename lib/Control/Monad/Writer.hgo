@@ -48,6 +48,13 @@ instance (Monoid w, PrimMonad p m) => PrimMonad p (WriterT w m) where
   unsafePrimIO io = lift (unsafePrimIO io)
   primShared = lift primShared
 
+-- a loop in constant stack, with what each step writes joined in order
+instance (Monoid w, MonadRec m) => MonadRec (WriterT w m) where
+  tailRecM f a = WriterT (tailRecM (\(x, w) -> fmap (next w) (runWriterT (f x))) (a, mempty))
+    where
+      next w (Left x', w') = Left (x', w <> w')
+      next w (Right b, w') = Right (b, w <> w')
+
 class (Monoid w, Monad m) => MonadWriter w m | m -> w where
   -- Adds w to what has been written.
   tell :: w -> m ()

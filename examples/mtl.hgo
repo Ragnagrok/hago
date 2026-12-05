@@ -1,9 +1,12 @@
--- The standard library's monads, as in mtl: State, Reader and Except, and
--- their classes. State s is StateT s Identity, and Identity is trampolined,
--- so a loop in State runs in constant stack however long it is.
+-- The standard library's monads, as in mtl: State, Reader, Except and
+-- Writer, and their classes, each passed through the other transformers.
+-- State s is StateT s Identity, and Identity is trampolined, so a loop in
+-- State runs in constant stack however long it is.
 import Control.Monad.State
 import Control.Monad.Reader
 import Control.Monad.Except
+import Control.Monad.Writer
+import Data.Monoid (Sum (..))
 
 -- ten million steps, in constant stack
 sumTo :: Int -> State Int ()
@@ -34,6 +37,28 @@ spend n = do
 budget :: [Int] -> Either String ((), Int)
 budget costs = runExcept (runStateT (runReaderT (mapM_ spend costs) (Config 10)) 0)
 
+-- tell through ReaderT and ExceptT
+logged :: ReaderT Int (ExceptT String (Writer [String])) Int
+logged = do
+  k <- ask
+  tell ["k is " ++ show k]
+  when (k > 5) (throwError "too big")
+  pure (k * 2)
+
+-- ask, local and catchError through WriterT; what a failed action wrote is
+-- lost with it, as in mtl
+under :: WriterT [String] (ReaderT Int (Except String)) Int
+under = do
+  k <- ask
+  tell ["outer " ++ show k]
+  inner <- local (+ 1) (ask >>= \j -> tell ["inner " ++ show j] >> pure j)
+  r <- catchError (tell ["lost"] >> throwError "caught") (\e -> tell [e] >> pure 100)
+  pure (k + inner + r)
+
+-- a loop in Writer, in constant stack
+writes :: Int -> Writer (Sum Int) Int
+writes n = tailRecM (\i -> if i >= n then pure (Right i) else tell (Sum i) >> pure (Left (i + 1))) 0
+
 main :: IO ()
 main = do
   print (execState (sumTo 10000000) 0)
@@ -43,3 +68,7 @@ main = do
   print (budget [3, 4, 5])
   print (runReader (local (+ 1) (asks (* 2))) 20)
   print (runExcept (throwError "no" `catchError` \e -> pure (e ++ ", recovered")))
+  print (runWriter (runExceptT (runReaderT logged 3)))
+  print (runWriter (runExceptT (runReaderT logged 9)))
+  print (runExcept (runReaderT (runWriterT under) 10))
+  print (runWriter (writes 3000000))
