@@ -112,11 +112,16 @@ From easiest to hardest, which is the order we take them in.
         writes and refusing what is out of range (`examples/read-library.hgo`); and a kept
         value's type is written as the session spells it (`Map.Map` when imported qualified),
         which failed before.
-- [ ] **Several `hago repl` at once can crash** with `Map.!: given key is not an element in
-      the map`: the book's checker, which runs its chapters in parallel, stops in chapter 2's
-      session, which alone passes; the compiler before the REPL work above does the same. The
-      shared compile cache is the first suspect. The book also lags the compiler's newer error
-      messages (its `--update` rewrites them).
+- [x] **Several compilers at once could break each other** (`Map.!: given key is not an element
+      in the map` in the book's checker, which runs a `hago repl` per chapter): every writer of
+      a module's interface used the same temporary file, so after a new build, with every
+      chapter compiling the Prelude at once, one truncated the file another was writing and
+      renaming, and a reader could decode the zeros in it as an interface with things missing.
+      Each writer has a temporary file of its own now. 40 compilations started together on an
+      empty cache failed 5 times in 1,680 before, and none in 3,600 after.
+- [ ] **The book lags the compiler's newer error messages and syntax** (`3 * -2` is no longer
+      a syntax error, type errors show the function's signature and hints): its `--update`
+      rewrites the transcripts, and the text around them needs reading again.
 - [x] **A name hidden from the Prelude was still found:** the Prelude's names are unqualified
       inside the compiler, and a name not in scope resolved to itself, so `import Prelude hiding
       (Just)` then `Just 3` compiled, and an import list of the Prelude limited nothing. Now a

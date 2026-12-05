@@ -10,7 +10,7 @@
 -- whole program, as monomorphisation does in Rust.
 module Hago.Cache (Iface (..), moduleKey, readIface, writeIface, cacheDirectory, compilerStamp) where
 
-import Control.Exception (IOException, try)
+import Control.Exception (IOException, bracketOnError, catch, try)
 import Data.Binary (Binary, decodeFileOrFail, encodeFile)
 import Data.Binary.Get (ByteOffset)
 import Data.Bits (xor)
@@ -24,9 +24,10 @@ import Hago.Syntax
 import Hago.TcMonad (InstHead (..), Record (..))
 import Hago.Typecheck (Checked (..))
 import Numeric (showHex)
-import System.Directory (XdgDirectory (..), createDirectoryIfMissing, getFileSize, getModificationTime, getXdgDirectory, renameFile)
+import System.Directory (XdgDirectory (..), createDirectoryIfMissing, getFileSize, getModificationTime, getXdgDirectory, removeFile, renameFile)
 import System.Environment (getExecutablePath, lookupEnv)
 import System.FilePath ((<.>), (</>))
+import System.IO (hClose, openBinaryTempFile)
 
 -- | What compiling a module gives the modules after it: its names, type
 -- synonyms and fixities, and its checked declarations.
@@ -84,17 +85,22 @@ readIface dir m key = do
     Right (Right iface) -> Just iface
     _ -> Nothing
 
--- | Writes through a temporary file, so a reader never sees half of one.
+-- | Writes through a temporary file of its own, so a reader never sees half
+-- of one. Several compilers can write the same module at once (the book's
+-- checker runs a hago repl per chapter, all compiling the Prelude after a
+-- new build): with one temporary name for all, one truncated the file the
+-- other was writing and renaming, and a reader could decode the zeros left
+-- in it as an interface with things missing.
 writeIface :: FilePath -> Name -> String -> Iface -> IO ()
 writeIface dir m key iface = do
+  createDirectoryIfMissing True dir `catch` ignore
   -- a cache that cannot be written only makes the next compilation slower
-  _ <- try (do
-    createDirectoryIfMissing True dir
-    let path = ifacePath dir m key
-        tmp = path ++ ".tmp"
+  bracketOnError (openBinaryTempFile dir (m ++ "-" ++ key ++ ".tmp") >>= \(tmp, h) -> hClose h >> pure tmp) removeFile (\tmp -> do
     encodeFile tmp iface
-    renameFile tmp path) :: IO (Either IOException ())
-  pure ()
+    renameFile tmp (ifacePath dir m key)) `catch` ignore
+  where
+    ignore :: IOException -> IO ()
+    ignore _ = pure ()
 
 -- Serialisation, derived ------------------------------------------------------------
 
