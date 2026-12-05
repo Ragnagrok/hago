@@ -1,0 +1,38 @@
+-- Files through a Handle: withFile opens a file, gives it to an action and
+-- closes it, and gives the error of opening, reading or writing it as a
+-- value; openFile leaves the closing to hClose.
+import System.IO
+
+main :: IO ()
+main = do
+  w <- withFile "out.txt" WriteMode $ \h -> do
+    hPutStrLn h "first line"
+    mapM_ (\i -> hPrint h (i * i)) [1 .. 5 :: Int]
+    hPutChar h 'z'
+  print w
+  a <- withFile "out.txt" AppendMode (\h -> hPutStrLn h "\nappended")
+  print a
+  r <- withFile "out.txt" ReadMode $ \h -> do
+    first <- hGetLine h
+    c <- hGetChar h
+    rest <- hGetContents h
+    eof <- hIsEOF h
+    pure (first, c, lines rest, eof)
+  print r
+  missing <- withFile "nowhere/none.txt" ReadMode hGetLine
+  print (either (\e -> (e.kind, e.path)) (\_ -> (OtherError, "")) missing)
+  wrong <- withFile "out.txt" ReadMode (\h -> hPutStrLn h "no")
+  print (either (\e -> e.message) (\_ -> "") wrong)
+  opened <- openFile "out.txt" ReadMode
+  case opened of
+    Left e -> putStrLn e.message
+    Right h -> do
+      l <- hGetLine h
+      print (h, l, h == h, h == stdout)
+      hClose h
+      hClose h
+      n <- withFile "out.txt" ReadMode $ \h2 ->
+        let loop k = hIsEOF h2 >>= \done -> if done then pure k else hGetLine h2 >> loop (k + 1)
+         in loop (0 :: Int)
+      print n
+    

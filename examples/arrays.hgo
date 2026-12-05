@@ -1,0 +1,53 @@
+-- Data.Array and Data.Ix: arrays indexed by any Ix, whose elements are
+-- computed when first read, so that genArray can make a table defined in
+-- terms of itself, as dynamic programming does; and deriving Ix.
+import Data.Array
+
+fib :: Int -> Integer
+fib n = memo ! n
+  where
+    memo = genArray (0, n) (\i -> if i < 2 then toInteger i else memo ! (i - 1) + memo ! (i - 2))
+
+-- the length of the longest common subsequence, on a table of both indices
+lcs :: String -> String -> Int
+lcs xs ys = table ! (0, 0)
+  where
+    a = listArray (0, n - 1) (unpack xs)
+    b = listArray (0, m - 1) (unpack ys)
+    n = length (unpack xs)
+    m = length (unpack ys)
+    table = genArray ((0, 0), (n, m)) cell
+    cell (i, j)
+      | i == n || j == m = 0
+      | a ! i == b ! j = 1 + table ! (i + 1, j + 1)
+      | otherwise = max (table ! (i + 1, j)) (table ! (i, j + 1))
+
+squares :: Array Int Int
+squares = genArray (1, 5) (\i -> i * i)
+
+data Colour = Red | Green | Blue
+  deriving (Eq, Ord, Show, Ix)
+
+data Cell = Cell Int Colour
+  deriving (Eq, Ord, Show, Ix)
+
+newtype Row = Row Int
+  deriving (Eq, Ord, Show, Ix)
+
+main :: IO ()
+main = do
+  print (fib 90, lcs "nematode knowledge" "empty bottle")
+  print squares
+  let hist = accumArray (+) 0 ('a', 'e') [(c, 1 :: Int) | c <- unpack "abracadabra", inRange ('a', 'e') c]
+  print (assocs hist)
+  let g = listArray ((0, 0), (1, 2)) [1 .. 6 :: Int]
+  print (g ! (1, 0), bounds g, elems (fmap (* 10) g), sum g, g !? (2, 0))
+  print (elems (g // [((0, 0), 100)]), elems (accum (+) g [((1, 2), 1)]))
+  print (elems (ixmap (0, 2) (\i -> (1, i)) g), indices squares, numElements g)
+  print (array (1, 3) [(3, 'c'), (1, 'a'), (2, 'b')] == listArray (1, 3) (unpack "abc"))
+  print (rangeSize ((0, 0), (2, 3)), index ((0, 0), (2, 3)) (1, 2), range (LT, GT))
+  print (range (Red, Blue), index (Green, Blue) Blue, inRange (Red, Green) Blue, rangeSize (Red, Blue))
+  print (range (Cell 0 Green, Cell 1 Blue), index (Cell 0 Red, Cell 2 Blue) (Cell 1 Green))
+  let counts = accumArray (+) 0 (Red, Blue) [(Green, 1 :: Int), (Blue, 2), (Green, 3)]
+  print (counts ! Green, assocs counts)
+  print (range (Row 3, Row 5), index (Row 3, Row 5) (Row 4))

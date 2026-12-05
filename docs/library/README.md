@@ -23,8 +23,10 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Control.Monad.Writer](Control.Monad.Writer.md) | A computation that also writes something on the side, such as a log: tell adds to it with <>, so what is written can be any Monoid. |
 | [Control.Parallel](Control.Parallel.md) | Pure parallelism: computing the elements of a list on all the processors at once. |
 | [Crypto.Hash](Crypto.Hash.md) | Hashes of a String's bytes, in hexadecimal: SHA-1 (only for checking data against what other programs give; it is broken for security), SHA-256 and SHA-512. |
+| [Data.Array](Data.Array.md) | Immutable arrays indexed by any Ix, as Haskell's Data.Array, over a vector. |
 | [Data.Bits](Data.Bits.md) | Operations on the bits of integers, as Haskell's Data.Bits: Int here, and the integers of Data.Word and Data.Int. |
 | [Data.Char](Data.Char.md) | Characters: what kind each is, and changing case. |
+| [Data.Complex](Data.Complex.md) | Complex numbers, as Haskell's Data.Complex: x :+ y is x + iy, of any RealFloat (Double or Float). |
 | [Data.Encoding](Data.Encoding.md) | Writing any bytes with a few safe characters, and back: base64 (RFC 4648, with padding) and hexadecimal. |
 | [Data.Foldable](Data.Foldable.md) | Foldable and its functions, as Haskell's Data.Foldable: all of them are the Prelude's, so this module only gives them under that name, with foldl' (which is foldl: Hago computes as it goes). |
 | [Data.Functor.Identity](Data.Functor.Identity.md) | The identity monad, trampolined: it runs on the same machinery as IO, so a long chain of binds runs in constant stack, and so does every transformer over it (State s is StateT s Identity). |
@@ -34,6 +36,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Data.IntMap](Data.IntMap.md) | Maps from Int keys, as containers' Data.IntMap: a Data.Map whose keys are Ints, with all its functions. |
 | [Data.IntMap.Strict](Data.IntMap.Strict.md) | Data.IntMap, under the name of containers' strict maps: Hago's values are computed when they are put in a map anyway. |
 | [Data.Iter](Data.Iter.md) | Iterators: Go's iter.Seq. |
+| [Data.Ix](Data.Ix.md) | The types whose values can index an array, as Haskell's Data.Ix: a range (l, h) of them is laid out on 0, 1, ... |
 | [Data.List](Data.List.md) | More functions on lists than the Prelude has: sorting, grouping, sets kept as lists, searching, and the ways of cutting a list up. |
 | [Data.Map](Data.Map.md) | Finite maps from keys to values, kept as a balanced binary search tree, as in Haskell's containers: a tree whose subtrees' sizes never differ by more than a factor of three (Adams, "Efficient sets: a balancing act", 1993). |
 | [Data.Map.Strict](Data.Map.Strict.md) | Data.Map, under the name of containers' strict maps: Hago's values are computed when they are put in a map anyway. |
@@ -55,7 +58,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Numeric](Numeric.md) | Numbers as text in other bases and with a given number of decimals, and text read back as numbers: Haskell's Numeric. |
 | [System.Environment](System.Environment.md) | The command line and the environment. |
 | [System.Exit](System.Exit.md) | Ending the program with a status: 0 for success, anything else for a failure, which the shell sees in $?. |
-| [System.IO](System.IO.md) | The standard handles, for writing to standard error and testing for the end of standard input. |
+| [System.IO](System.IO.md) | Handles: the standard ones, and files opened to be read a line at a time or written in pieces. |
 | [System.Process](System.Process.md) | Running other programs. |
 | [System.Random](System.Random.md) | Pseudo-random numbers. |
 | [Text.Regex](Text.Regex.md) | Regular expressions, Go's regexp: the syntax of RE2, as Go documents it. |

@@ -18,6 +18,55 @@ isNumber :: Char -> Bool
 ```
 
 ```haskell
+data GeneralCategory
+  = UppercaseLetter
+  | LowercaseLetter
+  | TitlecaseLetter
+  | ModifierLetter
+  | OtherLetter
+  | NonSpacingMark
+  | SpacingCombiningMark
+  | EnclosingMark
+  | DecimalNumber
+  | LetterNumber
+  | OtherNumber
+  | ConnectorPunctuation
+  | DashPunctuation
+  | OpenPunctuation
+  | ClosePunctuation
+  | InitialQuote
+  | FinalQuote
+  | OtherPunctuation
+  | MathSymbol
+  | CurrencySymbol
+  | ModifierSymbol
+  | OtherSymbol
+  | Space
+  | LineSeparator
+  | ParagraphSeparator
+  | Control
+  | Format
+  | Surrogate
+  | PrivateUse
+  | NotAssigned
+
+instance Bounded GeneralCategory
+instance Enum GeneralCategory
+instance Eq GeneralCategory
+instance Ord GeneralCategory
+instance Read GeneralCategory
+instance Show GeneralCategory
+```
+
+Unicode's general category of a character, as Haskell's, in its order:
+generalCategory 'a' is LowercaseLetter, generalCategory '€' is
+CurrencySymbol.
+
+```haskell
+generalCategory :: Char -> GeneralCategory
+```
+
+```haskell
 isSeparator :: Char -> Bool
 ```
 

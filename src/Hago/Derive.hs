@@ -83,8 +83,43 @@ instanceFor precedenceOf d cls = either (Left . ((showLoc (ddLoc d) ++ ": cannot
       first : more -> Right (DInstance Nothing [] cls [STCon n (map STVar ps)]
             [ DBind "minBound" [Clause [] (plain (ECon (conName first)))]
             , DBind "maxBound" [Clause [] (plain (ECon (conName (last (first : more)))))] ])
-    _ -> Left "only Eq, Ord, Show, Read, Enum, Bounded, Functor, Foldable and Traversable can be derived"
+    -- an enumeration by the places of its constructors, a product as the
+    -- tuple of its fields; the class and its methods by their internal
+    -- names, which need no import
+    "Data.Ix.Ix"
+      | not (null cons), all (null . conFields) cons ->
+          let tag = ELam [PVar "x"] (ECase (EVar "x") [Alt (PCon (conName c) []) (plain (ELit (LInt i))) | (i, c) <- zip [0 ..] cons])
+              untag = ELam [PVar "t"] (ECase (EVar "t")
+                ([Alt (PLit (LInt i)) (plain (ECon (conName c))) | (i, c) <- zip [0 ..] cons]
+                  ++ [Alt PWild (plain (app (EVar "error") [str "Ix: not a constructor's place"]))]))
+              tagged v = EApp tag (EVar v)
+              bnds = PCon (tupleCon 2) [PVar "a", PVar "b"]
+              rng = pair (tagged "a") (tagged "b")
+           in plainInstance
+                [ DBind "Data.Ix.range" [Clause [bnds] (plain (app (EVar "map") [untag, app (EVar "Data.Ix.range") [rng]]))]
+                , DBind "Data.Ix.index" [Clause [bnds, PVar "i"] (plain (app (EVar "Data.Ix.index") [rng, tagged "i"]))]
+                , DBind "Data.Ix.inRange" [Clause [bnds, PVar "i"] (plain (app (EVar "Data.Ix.inRange") [rng, tagged "i"]))] ]
+      | [c] <- cons, let k = length (conFields c), k >= 1, k <= 5 ->
+          let as = vars "a" k
+              bs = vars "b" k
+              is = vars "i" k
+              tup vs = case vs of
+                [v] -> EVar v
+                _ -> app (ECon (tupleCon k)) (map EVar vs)
+              tupP vs = case vs of
+                [v] -> PVar v
+                _ -> PCon (tupleCon k) (map PVar vs)
+              bnds = PCon (tupleCon 2) [conPat (conName c) as, conPat (conName c) bs]
+              rng = pair (tup as) (tup bs)
+              back = ELam [tupP is] (app (ECon (conName c)) (map EVar is))
+           in plainInstance
+                [ DBind "Data.Ix.range" [Clause [bnds] (plain (app (EVar "map") [back, app (EVar "Data.Ix.range") [rng]]))]
+                , DBind "Data.Ix.index" [Clause [bnds, conPat (conName c) is] (plain (app (EVar "Data.Ix.index") [rng, tup is]))]
+                , DBind "Data.Ix.inRange" [Clause [bnds, conPat (conName c) is] (plain (app (EVar "Data.Ix.inRange") [rng, tup is]))] ]
+      | otherwise -> Left "only a type whose constructors have no fields, or one of a single constructor with one to five fields, can derive Ix"
+    _ -> Left "only Eq, Ord, Show, Read, Enum, Bounded, Ix, Functor, Foldable and Traversable can be derived"
   where
+    pair a b = app (ECon (tupleCon 2)) [a, b]
     n = ddName d
     ps = ddParams d
     cons = ddCons d
@@ -111,7 +146,7 @@ instanceFor precedenceOf d cls = either (Left . ((showLoc (ddLoc d) ++ ": cannot
       "Functor" -> overLast "fmap" (\_ _ -> Right (Clause [PWild, PVar "v"] (plain none)))
       "Foldable" -> overLast "foldr" (\_ _ -> Right (Clause [PWild, PVar "z", PWild] (plain (EVar "z"))))
       "Traversable" -> overLast "traverse" (\_ _ -> Right (Clause [PWild, PVar "v"] (plain (EApp (EVar "pure") none))))
-      _ -> Left "only Eq, Ord, Show, Read, Enum, Bounded, Functor, Foldable and Traversable can be derived"
+      _ -> Left "only Eq, Ord, Show, Read, Enum, Bounded, Ix, Functor, Foldable and Traversable can be derived"
     none = ECase (EVar "v") []
     -- the class for each parameter a field has: a phantom one, as the u of
     -- newtype Length u = Length Double, needs nothing

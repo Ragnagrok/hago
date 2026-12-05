@@ -345,7 +345,7 @@ every name each one exports, with its type and what it does:
 | `Data.Functor.Identity` | `Identity`, trampolined |
 | `Data.String` | `uncons` in constant time (a Go string is sliced, not copied), `length`, `elem`, `isPrefixOf`, `stripPrefix`, `stripSuffix`, `span`, `break`, `takeWhile` and `dropWhile` (slices, in one pass), `concat` in one pass, `intercalate`, `replicate`; import it qualified |
 | `Data.List` | `sort` (a stable merge sort), `sortBy`, `sortOn`, `nub`, `group`, `partition`, `intercalate` (of any `Monoid`, so of `String`s too), `intersperse`, `transpose`, `isPrefixOf` and friends, `tails`, `inits`, `subsequences`, `permutations`, `delete`, `\\`, `union`, `intersect`, `elemIndex`, `findIndex`, `unfoldr`, `mapAccumL`, `mapAccumR`, `unionBy`, `intersectBy`, `maximumBy` and `minimumBy` (with `Maybe`), `foldl'` (which is `foldl`: Hago computes as it goes), and the Prelude's list functions, so `L.map` works |
-| `Data.Char` | `toUpper`, `toLower`, Unicode's tests (`isPunctuation`, `isSymbol`, `isSeparator`...), `isAsciiUpper`, `isLatin1`, `digitToInt` and `intToDigit` (with `Maybe`) |
+| `Data.Char` | `toUpper`, `toLower`, Unicode's tests (`isPunctuation`, `isSymbol`, `isSeparator`...), `isAsciiUpper`, `isLatin1`, `GeneralCategory` and `generalCategory`, `digitToInt` and `intToDigit` (with `Maybe`) |
 | `Control.Applicative` | `ZipList`, `liftA3`, `optional` (`Applicative` and `Alternative` are in the Prelude) |
 | `Data.Monoid` | `First`, `Last`, `Min`, `Max`, and the Prelude's `Sum`, `Product`, `Any`, `All` |
 | `Data.Ord` | `comparing`, `Down`, `clamp` |
@@ -359,6 +359,8 @@ every name each one exports, with its type and what it does:
 | `Data.Word`, `Data.Int` | `Word8` to `Word64` and `Word`, `Int8` to `Int64`: Go's integers of those sizes, which wrap around; `Num`, `Integral`, `Enum`, `Bounded`, `Bits` |
 | `Data.Vector` | `Vector a`, a Go slice Hago never changes: `fromList`, `!?`, `generate`, `map`, `imap`, `filter`, `foldl`, `slice` (without copying), `sort`, `sortOn`, `zipWith`, `Foldable`; import it qualified |
 | `Data.Iter` | `Iter a`, Go's `iter.Seq`: `from`, `range`, `iterate`, `lines`, `words`, `map`, `filter`, `takeWhile`, `take`, `zipWith`, `foldl`, `sum`, `find`, `mapM_`, `singleton`; a `Monad` and a `Monoid`; import it qualified |
+| `Data.Ix`, `Data.Array` | `Ix` (`range`, `index`, `inRange`, `rangeSize`) for `Int`, `Integer`, `Char`, tuples, and derived; `Array i e` over a vector, whose elements are computed when first read: `genArray` (for a table defined in terms of itself), `array`, `listArray`, `accumArray`, `!`, `!?`, `bounds`, `elems`, `assocs`, `//`, `accum`, `ixmap` |
+| `Data.Complex` | `Complex a` (`x :+ y`): `Num`, `Fractional`, `Floating`, `realPart`, `magnitude`, `phase`, `polar`, `mkPolar`, `cis`, `conjugate` |
 | `Data.Ratio` | `Rational` (Go's `*big.Rat`), exact: `%`, `numerator`, `denominator`, `Num`, `Fractional`, `fromRational`, `toRational` |
 | `Data.String.Builder` | `Builder`, a `Monoid` of pieces joined in one pass by `toString`, for long texts built from many pieces |
 | `Text.Regex` | Go's `regexp` (RE2, linear time): `compile`, `matches`, `find`, `findAll`, `groups`, `replaceAll` (with `$1`), `replaceAllWith`, `split`; import it qualified |
@@ -367,7 +369,7 @@ every name each one exports, with its type and what it does:
 | `System.Process` | `readProcess`: runs a program with arguments and input, and gives its output |
 | `Network.HTTP` | `get` and `post` with Go's `net/http`, giving a `Response` with its `status` and `body` |
 | `System.Environment` | `getArgs`, `getProgName`, `lookupEnv` (with `Maybe`) |
-| `System.IO` | `stdin`, `stdout`, `stderr`, `hPutStrLn`, `hPrint`, `isEOF`, and the rest of Haskell's names for the three standard handles |
+| `System.IO` | `stdin`, `stdout`, `stderr`, and files through a `Handle`: `withFile` (which always closes the file, and gives the error of opening, reading or writing it as a value), `openFile`, `hGetLine`, `hGetContents`, `hPutStrLn`, `hIsEOF`, `hClose`... |
 | `System.Exit` | `exitWith`, `exitSuccess`, `exitFailure`, actions of any type, which run the cleanups first |
 | `Numeric` | `showHex`, `showOct`, `showBin`, `showIntAtBase`, `showSigned`, `showFFloat`, `showEFloat`, `showGFloat` (what GHC gives, digit for digit), and `readHex`, `readOct`, `readDec`, `readSigned`, `readFloat`, which give a `Maybe` where Haskell gives a list |
 | `Control.Exception` | `try`, `evaluate`, `bracket`, `bracket_`, `finally`, `onException`: see [Failures and cleanup](#failures-and-cleanup) |

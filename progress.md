@@ -1284,14 +1284,25 @@ on purpose":
       `exitWith`, `exitSuccess` and `exitFailure` at `IO a` (`examples/library-2010.hgo`).
       Found on the way: generalising a top-level group bound the variables as they were
       before solving, as local ones did (fixed for those before).
-- [ ] **Data.Char's `GeneralCategory`** and `generalCategory`, from Go's tables.
-- [ ] **Data.Ix and Data.Array,** with `deriving Ix`: immutable arrays over a vector, whose
-      elements are `Lazy`, as in Haskell, so that a table defined in terms of itself works
-      (dynamic programming).
-- [ ] **Files through a `Handle`:** `openFile`, `withFile` (which always closes), `hGetLine`,
-      `hIsEOF`, `hClose` and the rest on a file, over `*os.File` and `bufio`, with errors as
-      values (`Either IOError`), as `readFile`; for files read a line at a time.
-- [ ] **Data.Complex,** once `Floating` is complete.
+- [x] **Data.Char's `GeneralCategory`** and `generalCategory`, from Go's tables (2026-12-05).
+- [x] **Data.Ix and Data.Array** (2026-12-05), with `deriving Ix` (enumerations, and products
+      as the tuple of their fields, up to five). Each element of an array is computed when it
+      is first read (a `Lazy` field in a vector), so an array defined in terms of itself works,
+      made with `genArray bounds f` (as in the array package since 0.5.6), whose `f` is a
+      `Lazy` parameter, so that a named local function that reads the table is not taken for a
+      cycle. `listArray (0, n) [f i | i <- ...]` cannot be that table in Hago: a list's
+      elements are computed as it is made. (`examples/arrays.hgo`.)
+- [x] **Files through a `Handle`** (2026-12-05): `openFile` and `withFile` in `ReadMode`,
+      `WriteMode` and `AppendMode` (no `ReadWriteMode`), over `*os.File` and `bufio`
+      (`runtime/lib_files.go`); `hGetLine`, `hGetChar`, `hGetContents`, `hIsEOF`, `hPutStr`,
+      `hPutChar`, `hFlush`, `hClose` work on a file. Opening gives the error as a value;
+      `withFile` closes the file whatever happens and gives the error of reading or writing
+      it inside as its value too; outside it such an error ends the program. A runtime part
+      is now also taken when a data type of the program is one of its types (`Handle`), not
+      only when one of its functions is called. Chapter 12 of the book reads a file a line at
+      a time. (`examples/file-handles.hgo`.)
+- [x] **Data.Complex** (2026-12-05), with Haskell's formulas; `magnitude` is not scaled, so it
+      overflows past 1e154 where GHC's does not (`examples/complex.hgo`).
 
 ## Syntax: where Hago parts from the Haskell 2010 Report
 

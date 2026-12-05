@@ -1,15 +1,35 @@
--- The standard handles, for writing to standard error and testing for the
--- end of standard input. Files are read and written whole, with readFile,
--- writeFile and appendFile in the Prelude.
+-- Handles: the standard ones, and files opened to be read a line at a time
+-- or written in pieces. Files can also be read and written whole, with
+-- readFile, writeFile and appendFile in the Prelude.
+--
+-- Opening a file gives the error as a value, as readFile does, and so does
+-- withFile, which also closes the file whatever happens, and gives an error
+-- reading or writing it inside as its value:
+--
+--   r <- withFile "notes.txt" ReadMode $ \h -> do
+--     first <- hGetLine h
+--     rest <- hGetContents h
+--     pure (first, length (lines rest))
+--
+-- An error reading or writing a file opened with openFile, and using a
+-- closed handle, end the program. There is no ReadWriteMode: a file is
+-- read or written.
 module System.IO
-  ( Handle, stdin, stdout, stderr, hPutStr, hPutStrLn, hPrint, hGetLine, hGetContents
-  , hIsEOF, isEOF, hFlush, hClose, BufferMode (..), hSetBuffering
+  ( Handle, IOMode (..), stdin, stdout, stderr
+  , openFile, withFile, hClose
+  , hPutStr, hPutStrLn, hPrint, hPutChar, hGetLine, hGetChar, hGetContents
+  , hIsEOF, isEOF, hFlush, BufferMode (..), hSetBuffering
   ) where
 
-data Handle = Stdin | Stdout | Stderr
-  deriving (Eq, Show)
+foreign import go type "*rt_fileHandle" FileHandle
 
--- Output is not buffered, so there is never anything to flush.
+data Handle = Stdin | Stdout | Stderr | File FileHandle
+
+data IOMode = ReadMode | WriteMode | AppendMode
+  deriving (Eq, Ord, Show, Read, Enum, Bounded)
+
+-- Output to the standard handles is not buffered, so there is never
+-- anything to flush there.
 data BufferMode = NoBuffering | LineBuffering | BlockBuffering (Maybe Int)
   deriving (Eq, Show)
 
@@ -20,9 +40,52 @@ stderr = Stderr
 
 foreign import go "rt_putErr" putErr :: String -> IO ()
 foreign import go "rt_isEOF" isEOF :: IO Bool
+foreign import go "rt_openFile" goOpenFile :: String -> Int -> IO (Either IOError FileHandle)
+foreign import go "rt_withFile" goWithFile :: String -> Int -> (FileHandle -> IO r) -> IO (Either IOError r)
+foreign import go "rt_fileGetLine" fileGetLine :: FileHandle -> IO String
+foreign import go "rt_fileGetChar" fileGetChar :: FileHandle -> IO Int
+foreign import go "rt_fileGetContents" fileGetContents :: FileHandle -> IO String
+foreign import go "rt_fileIsEOF" fileIsEOF :: FileHandle -> IO Bool
+foreign import go "rt_filePutStr" filePutStr :: FileHandle -> String -> IO ()
+foreign import go "rt_fileFlush" fileFlush :: FileHandle -> IO ()
+foreign import go "rt_fileClose" fileClose :: FileHandle -> IO ()
+foreign import go "rt_filePath" filePath :: FileHandle -> String
+foreign import go "rt_sameFile" sameFile :: FileHandle -> FileHandle -> Bool
+
+instance Eq Handle where
+  Stdin == Stdin = True
+  Stdout == Stdout = True
+  Stderr == Stderr = True
+  File a == File b = sameFile a b
+  _ == _ = False
+
+instance Show Handle where
+  show Stdin = "<stdin>"
+  show Stdout = "<stdout>"
+  show Stderr = "<stderr>"
+  show (File f) = "<file " ++ filePath f ++ ">"
+
+modeNumber :: IOMode -> Int
+modeNumber ReadMode = 0
+modeNumber WriteMode = 1
+modeNumber AppendMode = 2
+
+-- WriteMode empties the file, or makes it; AppendMode writes after what it
+-- has, or makes it.
+openFile :: FilePath -> IOMode -> IO (Either IOError Handle)
+openFile path mode = fmap (fmap File) (goOpenFile path (modeNumber mode))
+
+withFile :: FilePath -> IOMode -> (Handle -> IO r) -> IO (Either IOError r)
+withFile path mode body = goWithFile path (modeNumber mode) (\f -> body (File f))
+
+-- What is written to a file is buffered until hFlush or hClose.
+hClose :: Handle -> IO ()
+hClose (File f) = fileClose f
+hClose _ = pure ()
 
 hPutStr :: Handle -> String -> IO ()
 hPutStr Stderr s = putErr s
+hPutStr (File f) s = filePutStr f s
 hPutStr _ s = putStr s
 
 hPutStrLn :: Handle -> String -> IO ()
@@ -31,21 +94,31 @@ hPutStrLn h s = hPutStr h (s ++ "\n")
 hPrint :: Show a => Handle -> a -> IO ()
 hPrint h x = hPutStrLn h (show x)
 
--- A line of standard input; "" at its end, which hIsEOF tells apart.
+hPutChar :: Handle -> Char -> IO ()
+hPutChar h c = hPutStr h (pack [c])
+
+-- A line; "" at the end, which hIsEOF tells apart.
 hGetLine :: Handle -> IO String
+hGetLine (File f) = fileGetLine f
 hGetLine _ = getLine
 
+-- The next character, or Nothing at the end.
+hGetChar :: Handle -> IO (Maybe Char)
+hGetChar (File f) = fmap (\c -> if c < 0 then Nothing else Just (chr c)) (fileGetChar f)
+hGetChar _ = getChar
+
+-- What is left to read.
 hGetContents :: Handle -> IO String
+hGetContents (File f) = fileGetContents f
 hGetContents _ = getContents
 
 hIsEOF :: Handle -> IO Bool
+hIsEOF (File f) = fileIsEOF f
 hIsEOF _ = isEOF
 
 hFlush :: Handle -> IO ()
+hFlush (File f) = fileFlush f
 hFlush _ = pure ()
-
-hClose :: Handle -> IO ()
-hClose _ = pure ()
 
 hSetBuffering :: Handle -> BufferMode -> IO ()
 hSetBuffering _ _ = pure ()

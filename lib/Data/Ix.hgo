@@ -1,0 +1,87 @@
+-- The types whose values can index an array, as Haskell's Data.Ix: a range
+-- (l, h) of them is laid out on 0, 1, ... in the order range gives. Int,
+-- Integer, Char, Bool, Ordering, (), and tuples of them up to five are,
+-- and a type of one's own can derive Ix: one whose constructors have no
+-- fields (in their order), or one of a single constructor whose fields are
+-- (as the tuple of its fields). An index out of its range ends the program,
+-- as one into a vector does; inRange is for an index that comes from outside.
+module Data.Ix (Ix (..)) where
+
+class Ord a => Ix a where
+  -- the values from l to h, in order
+  range :: (a, a) -> [a]
+  -- the place of i in the range, from 0
+  index :: (a, a) -> a -> Int
+  inRange :: (a, a) -> a -> Bool
+  -- how many values the range has: 0 when h comes before l
+  rangeSize :: (a, a) -> Int
+  rangeSize b = case b of
+    (_, h) -> if inRange b h then index b h + 1 else 0
+
+-- A function, not a value: a top-level value is computed when the program
+-- starts.
+outOfRange :: a -> b
+outOfRange _ = error "index out of range: an index of an array outside its bounds"
+
+instance Ix Int where
+  range (l, h) = [l .. h]
+  index (l, h) i = if l <= i && i <= h then i - l else outOfRange i
+  inRange (l, h) i = l <= i && i <= h
+
+instance Ix Integer where
+  range (l, h) = [l .. h]
+  index (l, h) i = if l <= i && i <= h then toInt (i - l) else outOfRange i
+  inRange (l, h) i = l <= i && i <= h
+
+instance Ix Char where
+  range (l, h) = [l .. h]
+  index (l, h) i = if l <= i && i <= h then ord i - ord l else outOfRange i
+  inRange (l, h) i = l <= i && i <= h
+
+instance Ix Bool where
+  range (l, h) = [l .. h]
+  index (l, h) i = if l <= i && i <= h then fromEnum i - fromEnum l else outOfRange i
+  inRange (l, h) i = l <= i && i <= h
+
+instance Ix Ordering where
+  range (l, h) = [l .. h]
+  index (l, h) i = if l <= i && i <= h then fromEnum i - fromEnum l else outOfRange i
+  inRange (l, h) i = l <= i && i <= h
+
+instance Ix () where
+  range _ = [()]
+  index _ _ = 0
+  inRange _ _ = True
+
+-- Tuples in row-major order: the last component changes fastest.
+instance (Ix a, Ix b) => Ix (a, b) where
+  range ((l1, l2), (h1, h2)) = [(x, y) | x <- range (l1, h1), y <- range (l2, h2)]
+  index ((l1, l2), (h1, h2)) (i, j) = index (l1, h1) i * rangeSize (l2, h2) + index (l2, h2) j
+  inRange ((l1, l2), (h1, h2)) (i, j) = inRange (l1, h1) i && inRange (l2, h2) j
+
+instance (Ix a, Ix b, Ix c) => Ix (a, b, c) where
+  range ((l1, l2, l3), (h1, h2, h3)) =
+    [(x, y, z) | x <- range (l1, h1), y <- range (l2, h2), z <- range (l3, h3)]
+  index ((l1, l2, l3), (h1, h2, h3)) (i, j, k) =
+    (index (l1, h1) i * rangeSize (l2, h2) + index (l2, h2) j) * rangeSize (l3, h3) + index (l3, h3) k
+  inRange ((l1, l2, l3), (h1, h2, h3)) (i, j, k) =
+    inRange (l1, h1) i && inRange (l2, h2) j && inRange (l3, h3) k
+
+instance (Ix a, Ix b, Ix c, Ix d) => Ix (a, b, c, d) where
+  range ((l1, l2, l3, l4), (h1, h2, h3, h4)) =
+    [(x, y, z, w) | x <- range (l1, h1), y <- range (l2, h2), z <- range (l3, h3), w <- range (l4, h4)]
+  index ((l1, l2, l3, l4), (h1, h2, h3, h4)) (i, j, k, m) =
+    ((index (l1, h1) i * rangeSize (l2, h2) + index (l2, h2) j) * rangeSize (l3, h3) + index (l3, h3) k)
+      * rangeSize (l4, h4) + index (l4, h4) m
+  inRange ((l1, l2, l3, l4), (h1, h2, h3, h4)) (i, j, k, m) =
+    inRange (l1, h1) i && inRange (l2, h2) j && inRange (l3, h3) k && inRange (l4, h4) m
+
+instance (Ix a, Ix b, Ix c, Ix d, Ix e) => Ix (a, b, c, d, e) where
+  range ((l1, l2, l3, l4, l5), (h1, h2, h3, h4, h5)) =
+    [ (x, y, z, w, v)
+    | x <- range (l1, h1), y <- range (l2, h2), z <- range (l3, h3), w <- range (l4, h4), v <- range (l5, h5) ]
+  index ((l1, l2, l3, l4, l5), (h1, h2, h3, h4, h5)) (i, j, k, m, n) =
+    (((index (l1, h1) i * rangeSize (l2, h2) + index (l2, h2) j) * rangeSize (l3, h3) + index (l3, h3) k)
+      * rangeSize (l4, h4) + index (l4, h4) m) * rangeSize (l5, h5) + index (l5, h5) n
+  inRange ((l1, l2, l3, l4, l5), (h1, h2, h3, h4, h5)) (i, j, k, m, n) =
+    inRange (l1, h1) i && inRange (l2, h2) j && inRange (l3, h3) k && inRange (l4, h4) m && inRange (l5, h5) n

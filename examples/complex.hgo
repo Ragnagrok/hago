@@ -1,0 +1,16 @@
+-- Data.Complex: x :+ y, with Haskell's formulas for Num, Fractional and
+-- Floating, and magnitude, phase, polar and mkPolar.
+import Data.Complex
+
+main :: IO ()
+main = do
+  let z = 3 :+ 4 :: Complex Double
+      w = 1 :+ (-2) :: Complex Double
+  print (z + w, z * w, z / w, negate w, conjugate z)
+  print (magnitude z, phase w, polar (0 :+ 1 :: Complex Double), mkPolar 2 (pi / 2) :: Complex Double)
+  print (sqrt ((-4) :+ 0 :: Complex Double), sqrt z, exp (0 :+ pi) :: Complex Double, log z)
+  print (sin w, cos w, tan w)
+  print (asin w, acos w, atan w)
+  print (sinh w, cosh w, tanh w, asinh w, acosh w, atanh w)
+  print (z ** 2, fromIntegral (5 :: Int) + z, 2.5 * z, read (show w) == Just w)
+  print (realPart z, imagPart z, cis 0 :: Complex Float)

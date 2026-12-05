@@ -69,7 +69,10 @@ libraryModules = M.fromList
   , ("System.Process", $(embedFile "lib/System/Process.hgo"))
   , ("Network.HTTP", $(embedFile "lib/Network/HTTP.hgo"))
   , ("Data.String", $(embedFile "lib/Data/String.hgo"))
+  , ("Data.Array", $(embedFile "lib/Data/Array.hgo"))
   , ("Data.Char", $(embedFile "lib/Data/Char.hgo"))
+  , ("Data.Complex", $(embedFile "lib/Data/Complex.hgo"))
+  , ("Data.Ix", $(embedFile "lib/Data/Ix.hgo"))
   , ("Data.Monoid", $(embedFile "lib/Data/Monoid.hgo"))
   , ("Control.Applicative", $(embedFile "lib/Control/Applicative.hgo"))
   , ("Data.Ord", $(embedFile "lib/Data/Ord.hgo"))
@@ -117,6 +120,7 @@ runtime = Runtime
       , $(embedFile "runtime/lib_mutable.go")
       , $(embedFile "runtime/lib_bits.go")
       , $(embedFile "runtime/lib_exception.go")
+      , $(embedFile "runtime/lib_files.go")
       , $(embedFile "runtime/lib_numeric.go")
       , $(embedFile "runtime/lib_debug.go") ]
   }

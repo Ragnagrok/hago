@@ -59,6 +59,7 @@ instance (Show a, Show b) => Show (Either a b)
 data Ordering = LT | EQ | GT
 
 instance Bounded Ordering
+instance Ix Ordering  -- in Data.Ix
 instance Enum Ordering
 instance Eq Ordering
 instance Monoid Ordering

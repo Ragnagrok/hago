@@ -1,7 +1,7 @@
 -- What Haskell 2010's library chapters have that Hago took after the
 -- audit: MonadPlus, msum and asum; mapAccumL and the set functions with an
 -- equality of one's own, and Data.List giving the Prelude's list functions;
--- more of Data.Char; rotations and Integer's bits; Real for the integers of
+-- more of Data.Char, with GeneralCategory; rotations and Integer's bits; Real for the integers of
 -- fixed size and RealFrac for Rational; lookupEnv; exitWith at any type.
 import Control.Monad
 import Data.Foldable (asum)
@@ -30,6 +30,7 @@ main = do
   let ci a b = toLower a == toLower b
   print (unionBy ci (unpack "abc") (unpack "BCD"), intersectBy ci (unpack "abc") (unpack "BCD"), deleteFirstsBy ci (unpack "abcb") (unpack "B"))
   print (isSeparator ' ', isSeparator '\t', isLatin1 (chr 255), isAsciiUpper 'A', isAsciiLower (chr 233))
+  print (map generalCategory (unpack "aA7 (+$\n"), generalCategory (chr 8364))
   print (rotateL (1 :: Word8) 9, rotateR (1 :: Word8) 1, rotate (0x81 :: Word8) 4, rotateL (-128 :: Int8) 1)
   let big = 2 ^ (70 :: Int) :: Integer
   print (big .|. 1, complement (0 :: Integer), shiftR (-5 :: Integer) 1, popCount (-256 :: Integer), testBit big 70)

@@ -170,7 +170,10 @@ generate runtime lns prog =
     usedForeign = S.fromList (concatMap (coreRefs . tbBody) (progBinds prog))
     used = [f | (n, f) <- M.toList (progForeign prog), S.member n usedForeign]
     concurrent = any (\f -> fSymbol f `elem` rtConcurrentSymbols runtime || startsGoroutines f) used
-    parts = [p | p <- rtParts runtime, any ((`elem` rpSymbols p) . fSymbol) used]
+    -- a part whose function is called, or whose type a data type of the
+    -- program is (System.IO's Handle holds an *rt_fileHandle)
+    foreignTypes = [dropWhile (== '*') s | di <- M.elems (progData prog), Just s <- [diForeign di]]
+    parts = [p | p <- rtParts runtime, any ((`elem` rpSymbols p) . fSymbol) used || any (`elem` rpSymbols p) foreignTypes]
     coreImports = map (takeWhile (/= ' ')) baseImports
     partImports = nub [i | p <- parts, i <- rpImports p, takeWhile (/= ' ') i `notElem` coreImports]
     foreignPkgs = nub

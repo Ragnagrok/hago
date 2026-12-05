@@ -4,6 +4,7 @@ module Data.Char
   ( isSpace, isAlpha, isLetter, isUpper, isLower, isDigit, isAlphaNum, isHexDigit, isOctDigit
   , isPunctuation, isSymbol, isControl, isPrint, isAscii, isMark, isNumber
   , isSeparator, isLatin1, isAsciiUpper, isAsciiLower
+  , GeneralCategory (..), generalCategory
   , toUpper, toLower, toTitle, ord, chr, digitToInt, intToDigit
   ) where
 
@@ -16,6 +17,27 @@ foreign import go "unicode.IsControl" isControl :: Char -> Bool
 foreign import go "unicode.IsPrint" isPrint :: Char -> Bool
 foreign import go "unicode.IsMark" isMark :: Char -> Bool
 foreign import go "unicode.IsNumber" isNumber :: Char -> Bool
+
+-- Unicode's general category of a character, as Haskell's, in its order:
+-- generalCategory 'a' is LowercaseLetter, generalCategory '€' is
+-- CurrencySymbol.
+data GeneralCategory
+  = UppercaseLetter | LowercaseLetter | TitlecaseLetter | ModifierLetter | OtherLetter
+  | NonSpacingMark | SpacingCombiningMark | EnclosingMark
+  | DecimalNumber | LetterNumber | OtherNumber
+  | ConnectorPunctuation | DashPunctuation | OpenPunctuation | ClosePunctuation
+  | InitialQuote | FinalQuote | OtherPunctuation
+  | MathSymbol | CurrencySymbol | ModifierSymbol | OtherSymbol
+  | Space | LineSeparator | ParagraphSeparator
+  | Control | Format | Surrogate | PrivateUse | NotAssigned
+  deriving (Show, Read, Eq, Ord, Enum, Bounded)
+
+generalCategory :: Char -> GeneralCategory
+generalCategory c = case toEnum (goCategory c) of
+  Just g -> g
+  Nothing -> NotAssigned
+
+foreign import go "rt_generalCategory" goCategory :: Char -> Int
 
 -- A space, a line separator or a paragraph separator, as Unicode's Z.
 foreign import go "rt_isSeparator" isSeparator :: Char -> Bool

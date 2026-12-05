@@ -1,0 +1,137 @@
+-- Immutable arrays indexed by any Ix, as Haskell's Data.Array, over a
+-- vector. Each element is computed the first time it is read, so an array
+-- can be defined in terms of itself, the way dynamic programming does in
+-- Haskell; in Hago that array is made with genArray, which takes the
+-- function of each index:
+--
+--   fib n = memo ! n
+--     where memo = genArray (0, n) (\i -> if i < 2 then i else memo ! (i - 1) + memo ! (i - 2))
+--
+-- array, listArray and accumArray take their elements from a list, which
+-- Hago computes as it is made, as every list: an array whose list refers
+-- to the array itself is refused. An index out of the bounds ends the
+-- program, as one into a vector does; (!?) gives a Maybe.
+module Data.Array
+  ( module Data.Ix
+  , Array, array, listArray, accumArray, genArray
+  , (!), (!?), bounds, numElements, indices, elems, assocs
+  , (//), accum, ixmap
+  ) where
+
+import Data.Ix
+import Control.Monad.ST
+import qualified Data.Vector as V
+import qualified Data.Vector.Mutable as MV
+
+infixl 9 !, !?, //
+
+-- An element, computed when it is first read.
+data Cell e = Cell (Lazy e)
+
+data Array i e = Array (i, i) Int (V.Vector (Cell e))
+
+missing :: Int -> e
+missing _ = error "an element of an array that was not given"
+
+cellAt :: V.Vector (Cell e) -> Int -> e
+cellAt v k = case v V.!? k of
+  Just (Cell x) -> x
+  Nothing -> missing k
+
+-- The array of f at each index of the bounds, each computed when it is
+-- first read. f is lazy too, so that it can be a function that reads the
+-- array being made: table = genArray bounds cell, with cell reading table.
+genArray :: Ix i => (i, i) -> Lazy (i -> e) -> Array i e
+genArray b f = Array b (rangeSize b) (V.fromList [Cell (f i) | i <- range b])
+
+-- The elements given by index, in any order; a later one for the same
+-- index wins, and one not given ends the program when it is read.
+array :: Ix i => (i, i) -> [(i, e)] -> Array i e
+array b ies = runST $ do
+  mv <- MV.replicate (rangeSize b) (Cell (missing 0))
+  mapM_ (\(i, e) -> MV.write mv (index b i) (Cell e)) ies
+  v <- MV.freeze mv
+  pure (Array b (rangeSize b) v)
+
+-- The elements in index order; those the list does not reach are missing.
+listArray :: Ix i => (i, i) -> [e] -> Array i e
+listArray b es =
+  let n = rangeSize b
+      given = [Cell e | e <- take n es]
+   in Array b n (V.fromList (given ++ replicate (n - length given) (Cell (missing 0))))
+
+-- Each element starts as z, and f combines into it each value given for
+-- its index, in order: accumArray (+) 0 (0, 3) [(1, 10), (1, 5)] has 15 at 1.
+accumArray :: Ix i => (e -> a -> e) -> e -> (i, i) -> [(i, a)] -> Array i e
+accumArray f z b ies = runST $ do
+  mv <- MV.replicate (rangeSize b) (Cell z)
+  mapM_ (\(i, a) -> do
+    let k = index b i
+    Cell old <- MV.read mv k
+    let new = f old a
+    MV.write mv k (Cell new)) ies
+  v <- MV.freeze mv
+  pure (Array b (rangeSize b) v)
+
+(!) :: Ix i => Array i e -> i -> e
+(Array b _ v) ! i = cellAt v (index b i)
+
+(!?) :: Ix i => Array i e -> i -> Maybe e
+(Array b _ v) !? i = if inRange b i then Just (cellAt v (index b i)) else Nothing
+
+bounds :: Array i e -> (i, i)
+bounds (Array b _ _) = b
+
+numElements :: Array i e -> Int
+numElements (Array _ n _) = n
+
+indices :: Ix i => Array i e -> [i]
+indices a = range (bounds a)
+
+elems :: Array i e -> [e]
+elems (Array _ n v) = [cellAt v k | k <- [0 .. n - 1]]
+
+assocs :: Ix i => Array i e -> [(i, e)]
+assocs a = zip (indices a) (elems a)
+
+-- The array with the elements given replaced.
+(//) :: Ix i => Array i e -> [(i, e)] -> Array i e
+(Array b n v) // ies = runST $ do
+  mv <- MV.thaw v
+  mapM_ (\(i, e) -> MV.write mv (index b i) (Cell e)) ies
+  v' <- MV.freeze mv
+  pure (Array b n v')
+
+-- accumArray's combining, on an array that has its elements already.
+accum :: Ix i => (e -> a -> e) -> Array i e -> [(i, a)] -> Array i e
+accum f (Array b n v) ies = runST $ do
+  mv <- MV.thaw v
+  mapM_ (\(i, a) -> do
+    let k = index b i
+    Cell old <- MV.read mv k
+    let new = f old a
+    MV.write mv k (Cell new)) ies
+  v' <- MV.freeze mv
+  pure (Array b n v')
+
+-- The array of the bounds b whose element at i is a's at f i.
+ixmap :: (Ix i, Ix j) => (i, i) -> (i -> j) -> Array j e -> Array i e
+ixmap b f a = genArray b (\i -> a ! f i)
+
+-- fmap keeps the elements lazy: each is f of the old one when it is read.
+instance Functor (Array i) where
+  fmap f (Array b n v) = Array b n (V.map (\(Cell x) -> Cell (f x)) v)
+
+instance Foldable (Array i) where
+  foldr f z a = foldr f z (elems a)
+  toList a = elems a
+
+instance (Ix i, Eq e) => Eq (Array i e) where
+  a == b = bounds a == bounds b && elems a == elems b
+
+instance (Ix i, Ord e) => Ord (Array i e) where
+  compare a b = compare (assocs a) (assocs b)
+
+-- As Haskell shows it: array (0,2) [(0,'a'),(1,'b'),(2,'c')].
+instance (Ix i, Show i, Show e) => Show (Array i e) where
+  showsPrec d a = showParenString (d > 10) ("array " ++ showsPrec 11 (bounds a) ++ " " ++ showsPrec 11 (assocs a))

@@ -344,6 +344,27 @@ var rt_getLine IO[string] = func() IOStep[string] {
 	return rt_done(rt_strings.TrimRight(s, "\r\n"))
 }
 
+// The place of r's general category in Data.Char's GeneralCategory, from
+// Go's tables; NotAssigned's when none has it.
+var rt_categories = []*rt_unicode.RangeTable{
+	rt_unicode.Lu, rt_unicode.Ll, rt_unicode.Lt, rt_unicode.Lm, rt_unicode.Lo,
+	rt_unicode.Mn, rt_unicode.Mc, rt_unicode.Me,
+	rt_unicode.Nd, rt_unicode.Nl, rt_unicode.No,
+	rt_unicode.Pc, rt_unicode.Pd, rt_unicode.Ps, rt_unicode.Pe, rt_unicode.Pi, rt_unicode.Pf, rt_unicode.Po,
+	rt_unicode.Sm, rt_unicode.Sc, rt_unicode.Sk, rt_unicode.So,
+	rt_unicode.Zs, rt_unicode.Zl, rt_unicode.Zp,
+	rt_unicode.Cc, rt_unicode.Cf, rt_unicode.Cs, rt_unicode.Co,
+}
+
+func rt_generalCategory(r rune) int {
+	for i, t := range rt_categories {
+		if rt_unicode.Is(t, r) {
+			return i
+		}
+	}
+	return len(rt_categories)
+}
+
 // Unicode's separators (Z): spaces, and line and paragraph separators.
 func rt_isSeparator(r rune) bool { return rt_unicode.In(r, rt_unicode.Z) }
 

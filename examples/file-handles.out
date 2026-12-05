@@ -1,0 +1,7 @@
+Right ()
+Right ()
+Right ("first line",Just '1',["","4","9","16","25","z","appended"],True)
+(NotFound,"nowhere/none.txt")
+"out.txt: the handle is not open for writing"
+(<file out.txt>,"first line",True,False)
+Right 8
