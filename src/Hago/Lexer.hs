@@ -1,7 +1,7 @@
 {-# LANGUAGE LambdaCase #-}
 
 -- | Tokens and the layout rule (Haskell 2010 report, section 10.3).
-module Hago.Lexer (Tok (..), Token (..), lexer, layout, lexChar) where
+module Hago.Lexer (Tok (..), Token (..), lexer, lexerWithEnd, layout, lexChar) where
 
 import Data.Char
 import Data.List (intercalate, isPrefixOf, sortOn)
@@ -20,6 +20,11 @@ data Tok
   | TKey String       -- ^ keywords and reserved operators
   | TOpenN String Int -- ^ layout marker {n}, with the keyword that opened it
   | TLineN Int        -- ^ layout marker <n>
+  | TEnd              -- ^ the end of the input, right after its last token
+  | TVOpen            -- ^ the layout's {, as against one written
+  | TVSemi            -- ^ the layout's ;
+  | TVClose           -- ^ the layout's }
+  | TEndBlock         -- ^ the layout's } that the end of the input puts
   deriving (Eq, Show)
 
 data Token = Token {tokLine :: Int, tokCol :: Int, tokVal :: Tok}
@@ -38,22 +43,28 @@ symChar :: Char -> Bool
 symChar c = c `elem` "!#$%&*+./<=>?@\\^|-~:"
 
 lexer :: String -> Either String [Token]
-lexer src = lambdaCase . fieldDots . bangs src <$> go 1 1 src
+lexer src = filter ((/= TEnd) . tokVal) <$> lexerWithEnd src
+
+-- | The tokens, and last a TEnd right after the last one, where an error
+-- at the end of the input is reported.
+lexerWithEnd :: String -> Either String [Token]
+lexerWithEnd src = lambdaCase . fieldDots . bangs src <$> go (1, 1) 1 1 src
   where
-    go :: Int -> Int -> String -> Either String [Token]
-    go _ _ [] = Right []
-    go l _ ('\n' : cs) = go (l + 1) 1 cs
-    go l c ('\t' : cs) = go l (((c - 1) `div` 8 + 1) * 8 + 1) cs
-    go l c (ch : cs) | isSpace ch = go l (c + 1) cs
-    go l c ('-' : '-' : cs)
-      | not (startsOp (dropWhile (== '-') cs)) = go l c (dropWhile (/= '\n') cs)
-    go l c ('{' : '-' : '#' : cs) = case languagePragma cs of
+    -- e is the place right after the last token so far
+    go :: (Int, Int) -> Int -> Int -> String -> Either String [Token]
+    go e _ _ [] = Right [Token (fst e) (snd e) TEnd]
+    go e l _ ('\n' : cs) = go e (l + 1) 1 cs
+    go e l c ('\t' : cs) = go e l (((c - 1) `div` 8 + 1) * 8 + 1) cs
+    go e l c (ch : cs) | isSpace ch = go e l (c + 1) cs
+    go e l c ('-' : '-' : cs)
+      | not (startsOp (dropWhile (== '-') cs)) = go e l c (dropWhile (/= '\n') cs)
+    go e l c ('{' : '-' : '#' : cs) = case languagePragma cs of
       Just exts | bad : _ <- filter (`notElem` extensions) exts ->
         Left (show l ++ ":" ++ show c ++ ": Hago does not have the extension " ++ bad
           ++ "; the README's \"What is there and what isn't\" says what it has")
-      _ -> blockComment l (c + 3) (1 :: Int) cs
-    go l c ('{' : '-' : cs) = blockComment l (c + 2) (1 :: Int) cs
-    go l c s@(ch : cs)
+      _ -> blockComment e l (c + 3) (1 :: Int) cs
+    go e l c ('{' : '-' : cs) = blockComment e l (c + 2) (1 :: Int) cs
+    go _ l c s@(ch : cs)
       | isAlpha ch || ch == '_' =
           let (w, rest) = span isIdChar s
               t | w `elem` keywords = TKey w
@@ -100,7 +111,7 @@ lexer src = lambdaCase . fieldDots . bangs src <$> go 1 1 src
       | otherwise = Left (pos ++ ": unexpected character " ++ show ch)
       where
         pos = show l ++ ":" ++ show c
-        emit t n rest = (Token l c t :) <$> go l (c + n) rest
+        emit t n rest = (Token l c t :) <$> go (l, c + n) l (c + n) rest
         -- A.B.x, A.B.C and A.+ are single qualified tokens
         qualified prefix rest = case rest of
           '.' : r@(x : _)
@@ -117,7 +128,7 @@ lexer src = lambdaCase . fieldDots . bangs src <$> go 1 1 src
                  in emit t (length prefix + 1 + length o) rest'
           _ -> emit (TConId prefix) (length prefix) rest
         -- the line and column reached, as a gap may span lines
-        lexString l' c' acc ('"' : rest) = (Token l c (TStr (reverse acc)) :) <$> go l' (c' + 1) rest
+        lexString l' c' acc ('"' : rest) = (Token l c (TStr (reverse acc)) :) <$> go (l', c' + 1) l' (c' + 1) rest
         lexString l' c' acc ('\\' : r@(x : _)) | isSpace x = case gap l' (c' + 1) r of
           Just (l'', c'', rest) -> lexString l'' c'' acc rest
           Nothing -> Left (pos ++ ": a gap in a string must end with a backslash")
@@ -128,7 +139,7 @@ lexer src = lambdaCase . fieldDots . bangs src <$> go 1 1 src
         -- see 'multilineText'
         multiline l' c' acc r = case r of
           '"' : '"' : '"' : rest -> case unescape (multilineText (reverse acc)) of
-            Just v -> (Token l c (TStr v) :) <$> go l' (c' + 3) rest
+            Just v -> (Token l c (TStr v) :) <$> go (l', c' + 3) l' (c' + 3) rest
             Nothing -> Left (pos ++ ": bad escape in a string")
           '\\' : x : rest -> multiline (if x == '\n' then l' + 1 else l') (if x == '\n' then 1 else c' + 2) (x : '\\' : acc) rest
           '\n' : rest -> multiline (l' + 1) 1 ('\n' : acc) rest
@@ -136,12 +147,12 @@ lexer src = lambdaCase . fieldDots . bangs src <$> go 1 1 src
           [] -> Left (pos ++ ": unterminated string")
     startsOp (x : _) = symChar x
     startsOp [] = False
-    blockComment l c 0 cs = go l c cs
-    blockComment l _ d ('\n' : cs) = blockComment l' 1 d cs where l' = l + 1
-    blockComment l c d ('-' : '}' : cs) = blockComment l (c + 2) (d - 1) cs
-    blockComment l c d ('{' : '-' : cs) = blockComment l (c + 2) (d + 1) cs
-    blockComment l c d (_ : cs) = blockComment l (c + 1) d cs
-    blockComment _ _ _ [] = Right []
+    blockComment e l c 0 cs = go e l c cs
+    blockComment e l _ d ('\n' : cs) = blockComment e l' 1 d cs where l' = l + 1
+    blockComment e l c d ('-' : '}' : cs) = blockComment e l (c + 2) (d - 1) cs
+    blockComment e l c d ('{' : '-' : cs) = blockComment e l (c + 2) (d + 1) cs
+    blockComment e l c d (_ : cs) = blockComment e l (c + 1) d cs
+    blockComment e _ _ _ [] = Right [Token (fst e) (snd e) TEnd]
     isIdChar x = isAlphaNum x || x == '_' || x == '\''
     radixes = [(k, v) | (ks, v) <- [("xX", (16, isHexDigit)), ("oO", (8, isOctDigit)), ("bB", (2, (`elem` "01")))], k <- ks]
     -- the line and column after a gap's whitespace and its closing backslash
@@ -363,8 +374,9 @@ newCtx col depth k = Ctx col depth k 0 0 False False
 -- whose @if@ is outside the block, and a @where@ after do or in the block's
 -- column.
 resolve :: [Token] -> [Ctx] -> Int -> [Token]
-resolve [] ctx _ = [Token 0 0 (TSpecial "}") | c <- ctx, cCol c /= 0]
+resolve [] ctx _ = [Token 0 0 TVClose | c <- ctx, cCol c /= 0]
 resolve (t : ts) ctx depth = case (tokVal t, ctx) of
+  (TEnd, _) -> [t {tokVal = TEndBlock} | c <- ctx, cCol c /= 0] ++ [t]
   (TLineN n, c : ms)
     -- no item of a block starts with where, so a where in its column ends it
     | cCol c == n, (w : _) <- ts, tokVal w == TKey "where" -> sym "}" : resolve ts ms depth
@@ -401,4 +413,8 @@ resolve (t : ts) ctx depth = case (tokVal t, ctx) of
     | s `elem` [")", "]"] -> t : resolve ts ctx (depth - 1)
   _ -> t : resolve ts ctx depth
   where
-    sym s = t {tokVal = TSpecial s}
+    -- what the layout puts, told apart from what was written
+    sym s = t {tokVal = case s of
+      "{" -> TVOpen
+      ";" -> TVSemi
+      _ -> TVClose}

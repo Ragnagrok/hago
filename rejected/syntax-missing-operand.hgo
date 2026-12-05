@@ -1,0 +1,8 @@
+-- expects: rejected/syntax-missing-operand.hgo:5:12: syntax error
+-- An operator with nothing after it: the error is right after it, at the
+-- end of its line, not at the operator or on the next line.
+total :: Int
+total = 1 +
+
+main :: IO ()
+main = print total

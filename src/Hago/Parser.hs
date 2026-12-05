@@ -7,13 +7,13 @@ module Hago.Parser (parseModule, resolveFixity, fixityConflict, fixitiesOf) wher
 import Control.Monad
 import Data.Data (Data, gmapQ)
 import Data.Typeable (cast)
-import Data.List (groupBy, nub)
+import Data.List (dropWhileEnd, groupBy, nub)
 import qualified Data.Map as M
 import Data.Maybe (fromMaybe)
 import Hago.Lexer
 import Hago.Syntax
 import Text.Parsec hiding (token, tokens)
-import Text.Parsec.Error (errorMessages, showErrorMessages)
+import Text.Parsec.Error (Message (..), errorMessages, showErrorMessages)
 import Text.Parsec.Pos (initialPos)
 import qualified Text.Parsec as P
 
@@ -22,17 +22,87 @@ type Parser = Parsec [Token] FilePath
 
 parseModule :: FilePath -> String -> Either String Module
 parseModule file src = do
-  toks <- either (\e -> Left (file ++ ":" ++ e)) Right (lexer src)
-  ds <- either (Left . showParseError file) Right (runParser pModule file file (layout toks))
+  toks <- either (\e -> Left (file ++ ":" ++ e)) Right (lexerWithEnd src)
+  ds <- either (Left . showParseError file src toks) Right (runParser pModule file file (layout toks))
   pure ds
 
 -- Token primitives -----------------------------------------------------------
 
-showParseError :: FilePath -> ParseError -> String
-showParseError file err =
-  file ++ ":" ++ show (sourceLine p) ++ ":" ++ show (sourceColumn p) ++ ": syntax error"
-    ++ showErrorMessages "or" "unknown parse error" "expecting" "unexpected" "end of input" (errorMessages err)
-  where p = errorPos err
+-- | A syntax error, given the tokens as written (before the layout), with a
+-- hint for the mistakes that are common and that the error alone does not
+-- make plain.
+showParseError :: FilePath -> String -> [Token] -> ParseError -> String
+showParseError file src toks err =
+  file ++ ":" ++ show shownLine ++ ":" ++ show shownCol ++ ": syntax error"
+    ++ showErrorMessages "or" "unknown parse error" "expecting" "unexpected" "end of input" msgs
+    ++ maybe "" ("\n\nHint: " ++) hint
+  where
+    p = errorPos err
+    (line, col) = (sourceLine p, sourceColumn p)
+    msgs = errorMessages err
+    -- a new line or the end of a block that the layout put has the place of
+    -- the token after it, on the next line: the error is shown right after
+    -- the last token before it, where something is missing
+    layoutToken = any (`elem` ["a new line", "the end of a block"]) [m | SysUnExpect m <- msgs]
+    (shownLine, shownCol) = case reverse before of
+      t : _ | layoutToken, Just c <- endOf t -> (tokLine t, c)
+      _ -> (line, col)
+    -- the column right after a token that ends on its line: lexing the rest
+    -- of the line from it, the end is after its last token
+    endOf t = case drop (tokLine t - 1) (lines src) of
+      l : _ | Right ts <- lexerWithEnd (drop (tokCol t - 1) l), Token 1 c TEnd : _ <- reverse ts -> Just (c + tokCol t - 1)
+      _ -> Nothing
+    expected = [m | Expect m <- msgs, not (null m)]
+    before = [t | t <- toks, (tokLine t, tokCol t) < (line, col)]
+    found = [tokVal t | t <- toks, tokLine t == line, tokCol t == col]
+    -- the token is the first of its line, and the line before starts at c
+    firstOfLine = null [t | t <- before, tokLine t == line]
+    lineBefore = case reverse before of
+      t : _ | u : _ <- [u | u <- before, tokLine u == tokLine t] -> Just (tokCol u)
+      _ -> Nothing
+    -- the brackets still open, innermost first
+    open = foldl step [] before
+    step stack t = case tokVal t of
+      TSpecial b | b `elem` ["(", "[", "{"] -> t : stack
+      TSpecial b | b `elem` [")", "]", "}"], _ : rest <- stack -> rest
+      _ -> stack
+    hint = case found of
+      TKey "let" : _ | "a declaration" `elem` expected, null open, topLevel ->
+        Just "a definition at the top of a file is written without let: x = 5"
+      TKey "where" : _ | firstOfLine ->
+        Just "a where belongs to the definition above it, and goes indented more than that definition's first line"
+      TKey "=>" : _ | show "->" `elem` expected ->
+        Just "-> goes between a pattern and what it gives; => comes after the context of a type, as in Eq a => a -> Bool"
+      TVarId _ : _ | any (`elem` expected) ["the type's name", "the class's name"] ->
+        Just "the name of a type or of a class starts with a capital letter"
+      t : _ | t `elem` [TKey "::", TKey "="], show "where" `elem` expected ->
+        Just "what a class or an instance defines goes after where: class Shape a where"
+      _ | expected == [show "in"] ->
+        Just "a let in an expression needs its in; a let that is a line of a do block needs none"
+      _ | expected == [show "else"] ->
+        Just "an if needs an else, in a do block too; to run an action only when a condition holds, use when, from Control.Monad: when (n > 0) (print n)"
+      _ | b : _ <- open, closer (tokVal b) `elem` expected ->
+        Just ("the " ++ bracket (tokVal b) ++ " that starts " ++ show (opening b) ++ " is not closed")
+      _ | firstOfLine, Just c <- lineBefore, col < c ->
+        Just ("this line starts in column " ++ show col ++ ", left of the line before it (column " ++ show c
+          ++ "): the lines of a block start in the same column, and a line indented more than its block's goes on with the line before")
+      _ -> Nothing
+    topLevel = col == 1
+    closer = \case
+      TSpecial "(" -> show ")"
+      TSpecial "[" -> show "]"
+      _ -> "the end of a block"
+    -- what the bracket opens, as written, up to the end of its line: with no
+    -- line and column, which the REPL's module would not match
+    opening b = case drop (tokLine b - 1) (lines src) of
+      l : _ ->
+        let text = dropWhileEnd (== ' ') (drop (tokCol b - 1) l)
+         in if length text > 30 then take 27 text ++ "..." else text
+      [] -> bracket (tokVal b)
+    bracket = \case
+      TSpecial b -> b
+      _ -> "bracket"
+
 
 -- | How a token reads in an error message.
 describe :: Tok -> String
@@ -46,13 +116,15 @@ describe = \case
   TChar c -> "character " ++ show c
   TStr s -> "string " ++ show s
   TProj s -> "field access ." ++ s
-  TSpecial "{" -> "the start of a block"
-  TSpecial "}" -> "the end of a block"
-  TSpecial ";" -> "a new line"
   TSpecial s -> show s
   TKey k -> show k
   TOpenN _ _ -> "layout"
   TLineN _ -> "layout"
+  TEnd -> "the end of the input"
+  TVOpen -> "the start of a block"
+  TVSemi -> "a new line"
+  TVClose -> "the end of a block"
+  TEndBlock -> "the end of the input"
 
 satisfyT :: (Tok -> Maybe a) -> Parser a
 satisfyT f = P.token (describe . tokVal) pos (f . tokVal)
@@ -111,14 +183,28 @@ parens, brackets :: Parser a -> Parser a
 parens p = special "(" *> p <* special ")"
 brackets p = special "[" *> p <* special "]"
 
--- | A layout block: @{ p ; p ; ... }@, tolerating empty items.
+-- | A layout block: @{ p ; p ; ... }@, tolerating empty items. The end of
+-- the input closes the blocks still open.
 block :: Parser a -> Parser [a]
 block p = do
-  special "{"
-  skipMany (special ";")
-  xs <- p `sepEndBy` skipMany1 (special ";")
-  special "}"
+  (special "{" <|> tokEq TVOpen) <?> "the start of a block"
+  skipMany semi
+  xs <- p `sepEndBy` skipMany1 semi
+  (special "}" <|> tokEq TVClose <|> (tokEq TEndBlock <?> "")) <?> "the end of a block"
   pure xs
+
+-- | A ; written or put by the layout.
+semi :: Parser ()
+semi = (special ";" <|> tokEq TVSemi) <?> "a new line"
+
+-- | The end of the input. What is left before it is a bracket that closes
+-- nothing open, or something after a module's last declaration.
+endOfInput :: Parser ()
+endOfInput = (tokEq TEnd <?> "") <|> do
+  t <- lookAhead (satisfyT Just)
+  unexpected $ case t of
+    TSpecial s | Just open <- lookup s [(")", "("), ("]", "["), ("}", "{")] -> show s ++ " without its " ++ show open
+    _ -> describe t
 
 -- | A variable, possibly an operator in parentheses.
 var :: Parser Name
@@ -141,8 +227,8 @@ pModule = do
     exports <- optionMaybe (parens (exportItem `sepEndBy` special ","))
     key "where"
     pure (name, exports, l)
-  items <- block ((Left <$> importDecl) <|> (Right <$> topDecl))
-  eof
+  items <- block (((Left <$> importDecl) <|> (Right <$> topDecl)) <?> "a declaration")
+  endOfInput
   let (name, exports, l) = maybe ("Main", Nothing, (file, 1, 1)) id header
   pure (Module name exports [i | Left i <- items] (groupClauses (concat [d | Right d <- items])) l)
 
@@ -187,17 +273,17 @@ dataDecl :: Parser Decl
 dataDecl = do
   l <- here
   nt <- (False <$ key "data") <|> (True <$ key "newtype")
-  name <- conId
+  name <- conId <?> "the type's name"
   params <- many varId
   -- data Void, with no constructors (EmptyDataDecls); a newtype has one
-  cons <- (if nt then id else option []) (key "=" *> conDecl `sepBy1` key "|")
+  cons <- (if nt then id else option []) (key "=" *> (conDecl <?> "a constructor") `sepBy1` key "|")
   derivs <- option [] (key "deriving" >> ((pure <$> conId) <|> parens (conId `sepBy` special ",")))
   pure (DData (DataDecl name params cons derivs nt l Nothing))
 
 typeDecl :: Parser Decl
 typeDecl = do
   key "type"
-  name <- conId
+  name <- conId <?> "the type's name"
   params <- many varId
   key "="
   DType name params <$> pType
@@ -226,11 +312,12 @@ classDecl :: Parser Decl
 classDecl = do
   key "class"
   supers <- context
-  cls <- conId
-  vs <- many1 varId
-  deps <- option [] (key "|" >> funDep `sepBy1` special ",")
+  cls <- conId <?> "the class's name"
+  v <- varId
+  vs <- many (varId <?> "")
+  deps <- option [] ((key "|" <?> "") >> funDep `sepBy1` special ",")
   body <- option [] (key "where" >> localDecls)
-  pure (DClass supers cls vs deps body)
+  pure (DClass supers cls (v : vs) deps body)
   where
     funDep = (,) <$> many1 varId <* key "->" <*> many1 varId
 
@@ -251,9 +338,10 @@ instanceDecl = do
   key "instance"
   ctx <- context
   cls <- conId
-  ts <- many1 aType
+  t <- aType
+  ts <- many (aType <?> "")
   body <- option [] (key "where" >> localDecls)
-  pure (DInstance (Just l) ctx cls ts body)
+  pure (DInstance (Just l) ctx cls (t : ts) body)
 
 -- | The ! of a strict field: Hago's fields are strict, so it changes nothing.
 -- After a space it is a prefix occurrence (see 'Hago.Lexer.bangs').
@@ -319,12 +407,11 @@ foreignDecl = do
 -- | Declarations allowed in let/where and at the top: signatures, fixity
 -- declarations, function clauses and pattern bindings.
 decl :: Parser [Decl]
-decl = fixity <|> try sig <|> (optional (key "!") *> (patBinding <|> (pure <$> binding)))
+decl = fixity <|> sig <|> (optional (key "!") *> (patBinding <|> (pure <$> binding)))
   where
+    -- after the ::, what is wrong is in the type
     sig = do
-      l <- here
-      names <- var `sepBy1` special ","
-      key "::"
+      (l, names) <- try ((,) <$> here <*> (var `sepBy1` special ",") <* key "::")
       ctx <- context
       t <- pType
       pure [DSig l names ctx t]
@@ -370,7 +457,7 @@ binding = do
 funLhs :: Parser (Name, [Pat])
 funLhs = try parenthesised <|> try infixLhs <|> prefixLhs
   where
-    prefixLhs = (,) <$> var <*> many (locP aPat)
+    prefixLhs = (,) <$> var <*> many (locP aPat <?> "")
     infixLhs = do
       l <- pat
       op <- varSym <|> (special "`" *> varId <* special "`")
@@ -391,7 +478,7 @@ rhs sep = do
 guardedAlts :: Parser () -> Parser [(Maybe Expr, Expr)]
 guardedAlts sep = many1 $ do
   key "|"
-  qs <- qualifier `sepBy1` special ","
+  qs <- (qualifier <?> "a condition") `sepBy1` special ","
   sep
   e <- expr
   pure (guardOf qs e)
@@ -438,14 +525,14 @@ groupClauses = map merge . groupBy same
 -- Types ------------------------------------------------------------------------
 
 pType :: Parser SType
-pType = do
+pType = (<?> "a type") $ do
   t <- bType
   option t (STFun t <$> (key "->" *> pType))
 
 bType :: Parser SType
 bType = do
   h <- aType
-  args <- many aType
+  args <- many (aType <?> "")
   pure $ case (h, args) of
     (_, []) -> h
     (STCon c xs, _) -> STCon c (xs ++ args)
@@ -480,12 +567,12 @@ pat :: Parser Pat
 pat = do
   l <- lPat
   option l $ do
-    op <- conSym
+    op <- conSym <?> ""
     r <- pat
     pure (PCon op [l, r])
 
 lPat :: Parser Pat
-lPat = locP (try (PCon <$> conId <*> many1 aPat) <|> negLit) <|> aPat
+lPat = (locP (try (PCon <$> conId <*> many1 aPat) <|> negLit) <|> aPat) <?> "a pattern"
   where negLit = do
           tokEq (TVarSym "-")
           n <- satisfyT (\t -> case t of TInt i -> Just i; _ -> Nothing)
@@ -512,7 +599,7 @@ aPat = locP $ choice
     listPat = foldr (\p acc -> PCon ":" [p, acc]) (PCon "[]" [])
     -- { x = p, y }: y alone binds a variable named like the field
     recordPat = between (special "{") (special "}") $ flip sepBy (special ",") $ do
-      l <- varId
+      l <- varId <?> "a field"
       option (l, PVar l) ((,) l <$> (key "=" *> pat))
 
 literal :: Parser Lit
@@ -528,13 +615,17 @@ literal = satisfyT f <?> "literal"
 expr :: Parser Expr
 expr = do
   e0 <- operand
-  rest <- many (try ((,) <$> (here >>= \l -> operator >>= \op -> pure (op, l)) <*> operand))
+  -- an operator needs an operand after it, unless a parenthesis closes a
+  -- section there, (x +); what may continue an expression is left out of
+  -- what an error says was expected, which would list every token
+  rest <- many ((,) <$> (try (opAt <* notFollowedBy (special ")" <?> "")) <?> "") <*> operand)
   let e = if null rest then unmarked e0 else EOpSeq e0 rest
-  option e (EAnn e <$> (key "::" *> pType))
+  option e (EAnn e <$> ((key "::" <?> "") *> pType))
   where
+    opAt = here >>= \l -> operator >>= \op -> pure (op, l)
     -- an operand, which a minus before it negates, at the start or after an
     -- operator: x < -0.4 (see 'resolveFixity')
-    operand = do
+    operand = (<?> "an expression") $ do
       neg <- optionMaybe (tokEq (TVarSym "-"))
       e <- expr10
       pure (maybe e (const (EApp (EVar negated) e)) neg)
@@ -566,9 +657,10 @@ blockExpr = choice
   where
     lambda = do
       key "\\"
-      ps <- many1 aPat
+      p <- aPat <?> "a pattern"
+      ps <- many (aPat <?> "")
       key "->"
-      ELam ps <$> expr
+      ELam (p : ps) <$> expr
     -- \case, a function of one argument that is a case of it (LambdaCase)
     lambdaCase = do
       key "\\case"
@@ -587,10 +679,10 @@ blockExpr = choice
     ifThen = do
       key "if"
       c <- expr
-      optional (special ";")
+      optional (semi <?> "")
       key "then"
       t <- expr
-      optional (special ";")
+      optional (semi <?> "")
       key "else"
       EIf c t <$> expr
     caseOf = do
@@ -600,15 +692,14 @@ blockExpr = choice
       ECase s <$> block (Alt <$> pat <*> rhs (key "->"))
 
 stmt :: Parser Stmt
-stmt = try bind <|> try patBind <|> try letStmt <|> (SExpr <$> expr)
+stmt = bind <|> patBind <|> try letStmt <|> (SExpr <$> expr)
   where
+    -- after the arrow, what is missing is the action
     bind = do
-      x <- (var <|> ("_" <$ key "_"))
-      key "<-"
+      x <- try ((var <|> ("_" <$ key "_")) <* key "<-")
       SBind x <$> expr
     patBind = do
-      p <- pat
-      key "<-"
+      p <- try (pat <* key "<-")
       SBindPat p <$> expr
     letStmt = do
       key "let"
@@ -626,10 +717,11 @@ patBinds = \case
 
 fexpr :: Parser Expr
 fexpr = do
-  fs <- many1 aExpr
+  f <- aExpr
+  fs <- many (aExpr <?> "")
   -- a do, a lambda, a case, an if or a let as the last argument
-  final <- optionMaybe (locE blockExpr)
-  pure (foldl1 EApp (fs ++ maybe [] pure final))
+  final <- optionMaybe (locE blockExpr <?> "")
+  pure (foldl1 EApp (f : fs ++ maybe [] pure final))
 
 -- | An atom followed by field accesses (@p.pos.x@) and record braces
 -- (@C { x = 1 }@ builds, @p { x = 1 }@ updates), which bind tighter than
@@ -649,8 +741,8 @@ aExpr = do
   postfix l a
   where
     postfix l a =
-      (here >>= \lf -> proj >>= \f -> postfix l (ELoc lf (EField a f [])))
-        <|> (recordBraces >>= recordExpr a >>= postfix l . ELoc l)
+      ((here >>= \lf -> proj >>= \f -> postfix l (ELoc lf (EField a f []))) <?> "")
+        <|> ((recordBraces <?> "") >>= recordExpr a >>= postfix l . ELoc l)
         <|> pure a
 
 -- | @{ x = e, y, pos.x = e }@: a field without a value is the variable of
@@ -658,7 +750,7 @@ aExpr = do
 recordBraces :: Parser [([Name], Expr)]
 recordBraces = between (special "{") (special "}") $ flip sepBy (special ",") $ do
   l <- here
-  x <- varId
+  x <- varId <?> "a field"
   path <- (x :) <$> many proj
   v <- optionMaybe (key "=" *> expr)
   case v of
@@ -775,7 +867,7 @@ parenExpr = choice
   , do
       e <- expr
       choice
-        [ do op <- operator
+        [ do op <- operator <?> ""
              special ")"
              pure (EApp (opExpr op) e)
         , special ")" >> pure e
@@ -930,4 +1022,4 @@ rExpr fx = go
     bin (op, l) a b = ELoc l (EApp (EApp (opExpr op) a) b)
 
 localDecls :: Parser [Decl]
-localDecls = groupClauses . concat <$> block decl
+localDecls = groupClauses . concat <$> block (decl <?> "a declaration")

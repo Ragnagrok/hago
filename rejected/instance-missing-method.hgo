@@ -1,0 +1,11 @@
+-- expects: this instance does not define size, which has no default
+-- A method with no default, left out: an error here, not when it is called.
+class Size a where
+  size :: a -> Int
+
+data Box = Box
+
+instance Size Box where
+
+main :: IO ()
+main = print (size Box)

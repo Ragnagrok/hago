@@ -187,6 +187,11 @@ label t = traverse step t
   anywhere in a stack without `lift`, and a function asks only for what it uses:
   `pop :: (MonadState [Int] m, MonadError String m) => m Int`. Each stack it is used with gets
   its own copy, so this costs nothing at run time.
+- **An instance defines every method that has no default,** and at least one of the methods
+  whose defaults use each other (`==` and `/=`, `show` and `showsPrec`, `compare` and `<=`).
+  Haskell only warns, and the program fails, or never ends, when the method is called; here
+  it does not compile. A definition at the left margin under an `instance ... where` is not in
+  the instance, and the error says so when it is named like a missing method.
 - **Instances can be partial applications,** as in `Functor (Either e)`, `Monad ((->) r)` (a
   reader) and `Monoid w => Monad ((,) w)` (a writer).
 - **`deriving (Eq, Ord, Show)`** expands into ordinary instances before type checking. A
@@ -980,7 +985,7 @@ The JSON is the one `bench/json-input.go` writes, always the same:
   given what they use from around them as parameters, as GHC does: a `go` in a `where` is not
   a closure made again on each call. A function that only makes local functions and cheap
   values and gives one (`eval c s = go`) takes that function's argument too, so its `go` is
-  only called (`examples/lift.hgo`). A third of what Hugen's core allocated. And a value
+  only called (`examples/lift.hgo`). And a value
   written out in the code, a constructor applied to constants (a list of constants, a record
   of literals), is made once, as a top-level value, instead of each time the code around it
   runs; a call is not, even of constants, since keeping its result for the whole run could
@@ -1007,8 +1012,8 @@ The JSON is the one `bench/json-input.go` writes, always the same:
   the heap reaches three times what is alive, as GHC's does by default, and the cycles are
   half as many (`Data.Map` 1.79 s → 1.44 s, JSON 0.24 s → 0.22 s, a third more memory); and
   never less than 32 MB, since with little alive Go's least goal made a cycle every few
-  megabytes, each waking a worker on every processor (Hugen's core, below a megabyte alive,
-  took half the time). And
+  megabytes, each waking a worker on every processor (a program with less than a megabyte
+  alive took half the time). And
   **a map built by a fold or a loop is built in place:** inserting into a persistent tree
   copies the path to the key, twenty nodes in a map of a million, but the nodes a fold made
   itself cannot be seen by anything else, so the fold changes them instead (each node keeps

@@ -326,6 +326,7 @@ data ClassInfo = ClassInfo
   , clsSupers :: [Pred]            -- ^ over clsVars, each class at most once
   , clsMethods :: [(Name, Scheme)] -- ^ in declaration order: Forall (clsVars ++ own vars) (class : own constraints)
   , clsDefaults :: [Name]          -- ^ methods with a default definition
+  , clsDefaultUses :: [(Name, [Name])] -- ^ the methods of the class each default uses
   }
   deriving (Show, Data)
 

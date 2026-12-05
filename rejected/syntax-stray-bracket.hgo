@@ -1,0 +1,3 @@
+-- expects: unexpected ")" without its "("
+main :: IO ()
+main = print 1)

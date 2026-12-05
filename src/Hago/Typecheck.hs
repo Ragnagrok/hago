@@ -10,7 +10,7 @@ module Hago.Typecheck (Checked (..), typecheckModule, programOf, primSchemes, pr
 import Data.Char (isAlphaNum, isUpper)
 import Hago.Suggest (didYouMean)
 import Data.Data (Data, cast, gmapQ)
-import Data.Maybe (catMaybes, isJust, listToMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe)
 
 import Control.Monad
 import Control.Monad.Except (catchError, throwError)
@@ -1229,7 +1229,7 @@ fieldsIn ds = nub ([l | DData d <- ds, ConDecl _ _ ls <- ddCons d, l <- ls] ++ u
 fieldClasses :: [Name] -> M.Map Name ClassInfo
 fieldClasses ls = M.fromList
   [ (fieldClass l, ClassInfo ["r", "a"] [0, 0] 0 []
-      [(fieldGet l, Forall ["r", "a"] [p] (TFun r a)), (fieldSet l, Forall ["r", "a"] [p] (TFun r (TFun a r)))] [])
+      [(fieldGet l, Forall ["r", "a"] [p] (TFun r a)), (fieldSet l, Forall ["r", "a"] [p] (TFun r (TFun a r)))] [] [])
   | l <- ls, let r = TVar "r"; a = TVar "a"; p = IsIn (fieldClass l) [r, a] ]
 
 -- | An instance of a field's class for each record type of the module and
@@ -1346,7 +1346,7 @@ tcModule interactive modName' before ds = do
       (_, [([d], rest)]) | d `elem` vs, L.sort (d : rest) == L.sort vs -> pure (length (takeWhile (/= d) vs))
       _ -> throw "a class with several parameters needs one functional dependency, from one of them to all the others, as in | m -> s"
     pure (c, k)
-  let envK = envC {envClasses = M.union (ckClasses before) (M.fromList [(c, ClassInfo vs (map (kindOf body) vs) (keys M.! c) [] [] []) | (_, c, vs, _, body) <- classDecls])}
+  let envK = envC {envClasses = M.union (ckClasses before) (M.fromList [(c, ClassInfo vs (map (kindOf body) vs) (keys M.! c) [] [] [] []) | (_, c, vs, _, body) <- classDecls])}
   classes <- fmap M.fromList . forM classDecls $ \(sup, c, vs, _, body) -> withCtx c $ do
     let kinds = map (kindOf body) vs
         key = keys M.! c
@@ -1371,7 +1371,8 @@ tcModule interactive modName' before ds = do
       pure [(n, Forall (vs ++ own) (IsIn c (map TVar vs) : mpreds) t) | n <- ns]
     let defaults = [n | DBind n _ <- body]
     forM_ defaults $ \n -> unless (n `elem` map fst methods) (throw (n ++ " is not a method of " ++ c))
-    pure (c, ClassInfo vs kinds key supers methods defaults)
+    let uses = [(n, nub (filter (`elem` map fst methods) (clausesRefs cs))) | DBind n cs <- body]
+    pure (c, ClassInfo vs kinds key supers methods defaults uses)
   let envCl = envK {envClasses = M.union (ckClasses before) classes}
   -- instance heads
   instDecls <- forM [(l, ctx, c, sts, body) | DInstance l ctx c sts body <- ds] $ \(l, ctx, c, sts, body) -> atLoc l $ withCtx ("instance " ++ unqual c) $ do
@@ -1479,6 +1480,28 @@ tcModule interactive modName' before ds = do
         defined = M.fromListWith (flip (++)) [(m, cs) | DBind m cs <- body]
         self = DInst (ihId ih) (map TVar (ihVars ih)) (map (DParam . dictName) (ihCtx ih))
     forM_ (M.keys defined) $ \m -> unless (m `elem` map fst (clsMethods ci)) (throw (m ++ " is not a method of " ++ c ++ notMethodHint c m))
+    -- a method it does not define has to have a default, and the defaults
+    -- used cannot only use each other (== and /=, show and showsPrec): that
+    -- would fail, or never end, when the method is called
+    let missing = [m | (m, _) <- clsMethods ci, not (M.member m defined)]
+        noDefault = filter (`notElem` clsDefaults ci) missing
+        loops = [filter (`elem` ms) missing | CyclicSCC ms <- stronglyConnComp
+                  [(m, m, filter (`elem` missing) (fromMaybe [] (lookup m (clsDefaultUses ci)))) | m <- missing, m `elem` clsDefaults ci]]
+        shown = map (parenthesised . unqual)
+        parenthesised v = if all (`elem` ("!#$%&*+./<=>?@\\^|-~:" :: String)) v then "(" ++ v ++ ")" else v
+        here' x = if modName' == "Prelude" then x else modName' ++ "." ++ x
+        -- a definition at the top of the module named as a missing method
+        -- is likely one indented as if it were not in the instance
+        atTop ms = case [m | m <- ms, here' (unqual m) `elem` [n | DBind n _ <- ds]] of
+          m : _ -> "\n\nHint: " ++ parenthesised (unqual m) ++ " is defined at the top of the module, not in the instance: \
+                   \to define it in the instance, indent it under the instance's where."
+          [] -> ""
+    unless (null noDefault) $
+      throw ("this instance does not define " ++ joinAnd (shown noDefault) ++ ", which "
+        ++ (if length noDefault == 1 then "has" else "have") ++ " no default" ++ atTop noDefault)
+    forM_ (take 1 loops) $ \ms ->
+      throw ("this instance defines none of " ++ joinAnd (shown ms) ++ ", whose defaults use each other: \
+             \it has to define at least one of them" ++ atTop ms)
     methods <- forM (clsMethods ci) $ \(m, Forall mvs mps mt) -> withCtx m $ do
       let own = drop (length (clsVars ci)) mvs
           mpreds = drop 1 mps

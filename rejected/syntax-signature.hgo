@@ -1,0 +1,7 @@
+-- expects: expecting a type
+-- A signature cut short: after its :: the error is about the type.
+f :: Int ->
+f x = x
+
+main :: IO ()
+main = print (f 1)

@@ -1,0 +1,6 @@
+-- expects: a definition at the top of a file is written without let
+-- let, as at the prompt, at the top of a file.
+let x = 5
+
+main :: IO ()
+main = print x

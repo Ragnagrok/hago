@@ -1,0 +1,8 @@
+-- expects: the [ that starts "[1, 2, 3" is not closed
+-- A bracket left open: the error is where the line ends, and the hint says
+-- which bracket.
+xs :: [Int]
+xs = [1, 2, 3
+
+main :: IO ()
+main = print xs

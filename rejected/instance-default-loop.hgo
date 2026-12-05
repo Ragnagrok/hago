@@ -1,0 +1,12 @@
+-- expects: show is defined at the top of the module, not in the instance
+-- show at the left margin is not in the instance, which then defines neither
+-- show nor showsPrec: each one's default uses the other, and print would
+-- never end.
+data Coin = Heads | Tails
+
+instance Show Coin where
+show Heads = "heads"
+show Tails = "tails"
+
+main :: IO ()
+main = print Heads

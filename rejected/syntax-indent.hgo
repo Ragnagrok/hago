@@ -1,0 +1,6 @@
+-- expects: this line starts in column 2, left of the line before it (column 3)
+-- A line of a do block indented less than the others.
+main :: IO ()
+main = do
+  print 1
+ print 2

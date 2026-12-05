@@ -119,6 +119,28 @@ From easiest to hardest, which is the order we take them in.
       renaming, and a reader could decode the zeros in it as an interface with things missing.
       Each writer has a temporary file of its own now. 40 compilations started together on an
       empty cache failed 5 times in 1,680 before, and none in 3,600 after.
+- [x] **Syntax errors say where and what is missing** (2026-12-04). The end of the input had
+      no place (the layout's closing braces were at 0:0), so an error there had none, and the
+      REPL could not quote it; an operator with nothing after it was reported at the operator,
+      as its operand was tried and given up; a bracket that closed nothing printed Parsec's
+      `Token {tokLine = ...}`; and the expected tokens listed everything that could continue an
+      expression. Now the lexer ends with a token right after the last one, where the blocks
+      still open close; the layout's braces and semicolons are tokens of their own, "a new
+      line" and "the end of a block", apart from written ones; an error at one of them is shown
+      right after the token before it, at the end of its line; after an operator its operand
+      is due; a signature is committed to after its `::`; what may continue an expression, a
+      type or a pattern is left out of what was expected, and the rest is named as "an
+      expression", "a type", "a pattern", "a condition", "a constructor", "a declaration".
+      Hints for the common mistakes: a bracket not closed (quoting where it opens, with no
+      line and column, which the REPL's module would not match), a line indented left of the
+      one before, a `where` at the left margin, a top-level `let`, `=>` for `->`, an `if`
+      without `else`, a `let` without `in`, a type or class named in lowercase, a class's
+      definitions without `where`. In the REPL, an error in `let x = ...` pointed four columns
+      left of its place, and now quotes the line as typed. And an instance that leaves out a
+      method with no default, or every method of a group whose defaults use each other
+      (`show` and `showsPrec`: an instance of `Show` whose `show` was at the left margin
+      printed forever), is an error, with a hint when the module defines the missing method
+      at the top. `rejected/syntax-*.hgo`, `rejected/instance-*.hgo`, `repl/session.txt`.
 - [x] **The book caught up with the compiler's messages and syntax:** `3 * -2` is no longer a
       syntax error (chapter 2's first error is now `2 + * 3`), a lazy field is `Lazy T` (chapter
       7), files give an `Either IOError` (chapter 12), and the transcripts show the newer
@@ -788,10 +810,10 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
       | sieve to 1M, `Data.Map` | 0.59 s, 25 MB | 0.42 s, 17 MB | 0.31 s, 16 MB |
       | sieve to 10M, `Data.Map` | 5.8 s, 188 MB | 5.2 s, 120 MB | |
       | `Data.Set`, 1M inserts, deletes, lookups | 1.10 s, 96 MB | 0.35 s, 66 MB | 1.12 s, 156 MB |
-- [x] **Hugen's core, a real program** (2026-11-26). Hugen's fighting game engine, its pure
-      core ported line by line to Hago in `hago-examples` (thirteen modules, a driver that
-      prints the match tick by tick and matches the Haskell original over a million ticks),
-      took 10.1 s for a million ticks where GHC takes 1.5 s. Three causes, each fixed:
+- [x] **A real program** (2026-11-26). A game engine's pure core ported line by line to Hago
+      (thirteen modules, a driver that prints the match tick by tick and matches the Haskell
+      original over a million ticks; removed since) took 10.1 s for a million ticks where GHC
+      takes 1.5 s. Three causes, each fixed:
       - **Go's collector ran every few megabytes.** Less than a megabyte is alive, so Go's
         least goal, 8 MB at `GOGC=200`, made 2,200 cycles a million ticks, each waking a mark
         worker on every processor: with one processor the run took 2.6 s where sixteen took
@@ -820,9 +842,9 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
 
       | | Before | After | GHC |
       | --- | --- | --- | --- |
-      | Hugen's core, 1M ticks | 10.1 s, 14 MB | 6.4 s, 37 MB | 1.5 s, 9 MB |
+      | the engine's core, 1M ticks | 10.1 s, 14 MB | 6.4 s, 37 MB | 1.5 s, 9 MB |
 
-- [x] **Local functions lifted** (2026-11-26). A third of what Hugen allocated was
+- [x] **Local functions lifted** (2026-11-26). A third of what the engine's core allocated was
       `evalTerm`'s local functions, closures made again on each call (`evalTerm c sight self =
       go`, `go` capturing them, and on the heap, since a closure that calls itself holds the
       variable that holds it). `Hago.Lift`, after inlining: a function whose body only makes
@@ -834,21 +856,16 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
       unique. A local function given as a value stays a closure, and one whose `where`
       computes something costly is not expanded, so that it is computed once.
       `examples/lift.hgo` checks those, mutual recursion, a polymorphic function around, a
-      `do`, and shadowing; GHC prints the same. Nothing else in `bench/` moved. Hugen, a
+      `do`, and shadowing; GHC prints the same. Nothing else in `bench/` moved. The engine, a
       million ticks, cores 0-15: 7.0 s → 5.5 s (GHC 1.5 s), allocations 350 → 206 a tick.
 - [x] **Constants made once** (2026-11-26). A value written out in the code, a constructor
-      applied to literals and to such values at a type with no type variable (Hugen's list of
-      buttons in `Input.relative`, built twice a tick), is a top-level value made at start
+      applied to literals and to such values at a type with no type variable (the engine's list
+      of buttons, built twice a tick), is a top-level value made at start
       (`floatStatics` in `Hago.Lift`), the same one wherever it is written twice. A call is
       not moved, even of constants: keeping its result for the whole run could keep a long
-      list alive, as GHC's full laziness can. Hugen: 5.5 s → 5.0 s, 206 → 192 allocations a
+      list alive, as GHC's full laziness can. The engine: 5.5 s → 5.0 s, 206 → 192 allocations a
       tick; in `bench/` only the sieve and frequencies have one (a `[Char]` of the Prelude's),
       and did not move.
-- [-] **What was left of Hugen** (three times GHC; the port was removed on 2026-11-26, games
-      go to Hög): it allocates 192 times a tick, each a
-      call to Go's allocator. `Command.matches` (lazy lists searched with `any` and `take 1`),
-      the `zip` of `Input.relative`, the record updates of `Match.step`, and the driver's own
-      hash.
 - [x] **Go that calls back one call at a time** (2026-11-26). A program that gives Go a
       function got the concurrent runtime, since Go may call it from any goroutine; but
       `strings.Map`, a regex's replace, or a game library's update and draw (Hög, on
@@ -856,7 +873,7 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
       says so (`fSequential`, Haskell's FFI has `safe` and `unsafe` in the same place), and
       the program keeps the runtime for one goroutine, whose thunks take no lock.
       `Text.Regex.replaceAllWith` is declared so; `examples/foreign.hgo` uses `strings.Map`.
-- [x] **Two bugs the Hugen port found** (2026-11-26):
+- [x] **Two bugs the engine's port found** (2026-11-26):
       - **An import list could name what the module does not export** (`import Data.List
         (noSuchThing, sort)` compiled). It is an error now, as in GHC, for values, types and
         a type's constructors; in a hiding clause it is not (GHC only warns).
@@ -867,7 +884,7 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
         parameters: Haskell's monomorphism restriction, which does not apply when the
         signature asks for the polymorphism. A value with a signature is lifted too, given
         the variables it uses as parameters. `examples/locals.hgo`; GHC prints the same.
-- [x] **The libraries the Hugen port missed** (2026-11-26): `Data.Bits` (a class, for `Int`);
+- [x] **The libraries the engine's port missed** (2026-11-26): `Data.Bits` (a class, for `Int`);
       `Data.Word` and `Data.Int` (`Word8` to `Word64`, `Word`, `Int8` to `Int64`: Go's
       integers, declared with `foreign import go type` and given the instances with the
       Prelude's primitives, which are Go's operators, and `runtime/lib_bits.go`, generic
@@ -890,7 +907,7 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
       ... in the same infix expression"), checked before fixities are resolved
       (`fixityConflict`). `rejected/fixity-*.hgo`. A minus after such an operator is still
       negation (see below).
-- [x] **Pattern guards** (2026-11-26), which the Hugen port missed (`Match.throws` became nested
+- [x] **Pattern guards** (2026-11-26), which the engine's port missed (they became nested
       `case`s; the error was "unexpected `<-`"). A guard is qualifiers separated by commas, as
       Haskell 2010's: conditions, patterns with `<-`, and `let`s. The parser makes one with
       more than a condition into a condition that the qualifiers hold in turn (`case e of p ->
@@ -976,13 +993,12 @@ Next, tools around the language, in this order:
          the printed text is the original's but for locations, the comments are the same and
          attached to the same nodes, and printing again gives the same text.
 
-Next, the language: what porting Hugen (a fighting game engine's core, 2,600 lines of Haskell,
-since removed) and building Hög found missing, and what was talked about on 2026-11-26. Not
-decided or ordered yet:
+Next, the language: what building real programs found missing, and what was talked about on
+2026-11-26. Not decided or ordered yet:
 
-- [ ] **GADTs.** Hugen's triggers were a typed syntax tree (`data Expr a where Lit :: Show a =>
-      a -> Expr a; Cmp :: (Ord b, Show b) => CmpOp -> Expr b -> Expr b -> Expr Bool; ...`);
-      the port used an untyped tree behind a phantom type and a run-time check. Two parts:
+- [ ] **GADTs,** for a typed syntax tree (`data Expr a where Lit :: Show a => a -> Expr a;
+      Cmp :: (Ord b, Show b) => CmpOp -> Expr b -> Expr b -> Expr Bool; ...`), which without
+      them is an untyped tree behind a phantom type and a run-time check. Two parts:
       type refinement in the checker, and constraints kept in a constructor (`Cmp`'s `b` is
       existential), whose dictionaries must travel in the value, against Hago's rule that
       specialisation leaves none; GHC keeps them there. Existential types come with it.
@@ -1010,7 +1026,7 @@ decided or ordered yet:
       goes through `rt_val`, which Go inlines and still folds, at the type's own arithmetic.
       `examples/doubles.hgo` is checked against GHC's output.
 - [x] **`abs` and `signum` are not methods of `Num`** (a ring here, on purpose), so a type such
-      as an expression tree cannot overload them; Hugen's became functions of their own.
+      as an expression tree cannot overload them, and defines functions of its own.
       Decided to keep it so (2026-12-04), as PureScript does. Every other way costs more where
       numbers are common: methods of `Num` make a vector invent a `signum` and every instance
       write both (without an order there is no default); a class over `(Ord a, Num a)` asks an
@@ -1154,9 +1170,6 @@ decided or ordered yet:
 - [ ] **Ideas for libraries, from the user:** lenses (simple ones, or van Laarhoven's at rank 1,
       to see how well they inline) and FRP (events over goroutines and channels, or Yampa's
       arrows at a fixed step, as Hög's update is).
-- [ ] **What was left of Hugen's speed** (three times GHC, 190 allocations a tick, each a call to
-      Go's allocator where GHC's moves a pointer): lazy lists searched with `any` and `take 1`,
-      record updates of many fields, a `zip` of constant lists made on each call.
 
 Known rough edges, found on the way and not fixed yet:
 

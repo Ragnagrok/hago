@@ -62,14 +62,13 @@ Either String :: * -> *
 hago> :k Functor
 Functor :: (* -> *) -> Constraint
 hago> 1 +
-<interactive>:1:3: syntax error
+<interactive>:1:4: syntax error
   |
 1 | 1 +
-  |   ^
+  |    ^
 
-unexpected operator +
-expecting field access, the start of a block, identifier, constructor, literal, "[", "(",
-"\\case", "\\", "let", "if", "case", "do", "::", "where", a new line or the end of a block
+unexpected the end of the input
+expecting an expression
 hago> [0.1, 0.2 .. 1.0]
 <interactive>:1:1: no instance for Enum Double: a range of floating-point numbers is not exact; map over a range of Int instead, as in map (\i -> fromIntegral i / 10) [0 .. 10]
   |
@@ -87,4 +86,26 @@ This is the right side of +:
 
 Hint: a number with a decimal point is fractional, and an Int is not: leave the point out,
 or make the type a Double.
+hago> (2 + 3
+<interactive>:1:7: syntax error
+  |
+1 | (2 + 3
+  |       ^
+
+unexpected the end of the input
+expecting ")" or ","
+
+Hint: the ( that starts "(2 + 3" is not closed
+hago> let y = 1 + True
+<interactive>:1:9: no instance for Num Bool
+  |
+1 | let y = 1 + True
+  |         ^
+
+This is the left side of +:
+
+    (+) :: Num a => a -> a -> a
+
+Hint: a Bool is used as a number here (a literal such as 3, or +, -, * or / on it), and it
+is not one. Is a number in the wrong place, or are the arguments in the wrong order?
 hago> :quit

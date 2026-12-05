@@ -361,7 +361,7 @@ entry s input = case parseModule "<interactive>" (expressionLines input) of
     Right _ -> s <$ putStrLn "<interactive>: an import goes on a line of its own"
     Left declErr
       | Just (patText, p, blanked) <- bindParts input -> bindAction s input patText p blanked
-      | looksLikeDefinition -> s <$ (putStrLn =<< report s 1 offset body declErr)
+      | looksLikeDefinition -> s <$ (putStrLn =<< report s 1 (negate offset) input declErr)
       | otherwise -> s <$ (putStrLn =<< report s 1 5 input exprErr)
   where
     (body, offset) = maybe (input, 0) (\b -> (b, 4)) (stripPrefix "let " input)
@@ -390,7 +390,8 @@ define s body offset m = do
       frozen = s {sFrozen = sFrozen s ++ [Generation (sImports s) (sChunks s)], sChunks = [chunk]}
       failed s' err = do
         end <- endLine s'
-        s <$ (putStrLn =<< report s (end - length (lines body)) offset body err)
+        -- the module has the body; what was typed has the let before it
+        s <$ (putStrLn =<< report s (end - length (lines body)) (negate offset) (if offset > 0 then "let " ++ body else body) err)
   -- a value kept from an action was read at the old type, and keeps it
   let keeps = not (null (chTypes chunk `common` concatMap chUses (sChunks s)))
   r <- if keeps then pure (Left "") else checkSession replaced []
