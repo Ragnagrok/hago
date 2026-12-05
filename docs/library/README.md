@@ -53,7 +53,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Debug.Trace](Debug.Trace.md) | Messages from pure code, to see what a program does while it runs: each is written on standard error when the value it is attached to is computed. |
 | [Network.HTTP](Network.HTTP.md) | Asking web servers for pages, with Go's net/http: get and post, with the whole answer read. |
 | [Numeric](Numeric.md) | Numbers as text in other bases and with a given number of decimals, and text read back as numbers: Haskell's Numeric. |
-| [System.Environment](System.Environment.md) | The command line. |
+| [System.Environment](System.Environment.md) | The command line and the environment. |
 | [System.Exit](System.Exit.md) | Ending the program with a status: 0 for success, anything else for a failure, which the shell sees in $?. |
 | [System.IO](System.IO.md) | The standard handles, for writing to standard error and testing for the end of standard input. |
 | [System.Process](System.Process.md) | Running other programs. |

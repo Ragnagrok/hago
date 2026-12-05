@@ -55,6 +55,30 @@ void :: Functor f => f a -> f ()
 mfilter :: (Monad m, Alternative m) => (a -> Bool) -> m a -> m a
 ```
 
+```haskell
+class (Alternative m, Monad m) => MonadPlus m
+```
+
+The monads that are also Alternative, as Haskell's MonadPlus: mzero is
+empty and mplus is <|>, which the class has no methods to redefine.
+
+```haskell
+mzero :: MonadPlus m => m a
+mplus :: MonadPlus m => m a -> Lazy (m a) -> m a
+```
+
+```haskell
+msum :: (Foldable t, MonadPlus m) => t (m a) -> m a
+```
+
+The first that succeeds of several, as asum.
+
 ## Re-exported
 
 - From [Prelude](Prelude.md): `forM`, `forM_`, `forever`, `guard`, `join`, `mapM`, `mapM_`, `sequence`, `sequence_`, `unless`, `when`.
+
+## Instances for the types the language has
+
+```haskell
+instance MonadPlus []
+```

@@ -6,14 +6,16 @@ module System.Exit (ExitCode (..), exitWith, exitSuccess, exitFailure) where
 data ExitCode = ExitSuccess | ExitFailure Int
   deriving (Eq, Show)
 
-foreign import go "rt_exitWith" goExit :: Int -> IO ()
+-- They never return, so they are actions of any type, as in Haskell: one
+-- can end a branch whose other gives an IO Int.
+foreign import go "rt_exitAny" goExit :: Int -> IO a
 
-exitWith :: ExitCode -> IO ()
+exitWith :: ExitCode -> IO a
 exitWith ExitSuccess = goExit 0
 exitWith (ExitFailure n) = goExit n
 
-exitSuccess :: IO ()
+exitSuccess :: IO a
 exitSuccess = exitWith ExitSuccess
 
-exitFailure :: IO ()
+exitFailure :: IO a
 exitFailure = exitWith (ExitFailure 1)

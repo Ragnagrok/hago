@@ -1,0 +1,44 @@
+-- The Prelude's functions of analysis and the rest Haskell 2010 has: the
+-- whole of Floating, atan2, recip, (^^), properFraction, asTypeOf, seq and
+-- ($!), foldr1 and foldl1 (with a Maybe), putChar, FilePath. An instance
+-- of Floating of one's own gets the others from pi, sqrt, exp, log, sin,
+-- cos, (**) and asin or atan.
+
+newtype R = R Double
+  deriving (Eq, Show)
+
+instance Num R where
+  R a + R b = R (a + b)
+  R a * R b = R (a * b)
+  negate (R a) = R (negate a)
+  fromInteger n = R (fromIntegral n)
+
+instance Fractional R where
+  R a / R b = R (a / b)
+  fromDouble x = R x
+
+instance Floating R where
+  pi = R pi
+  sqrt (R a) = R (sqrt a)
+  exp (R a) = R (exp a)
+  log (R a) = R (log a)
+  sin (R a) = R (sin a)
+  cos (R a) = R (cos a)
+  R a ** R b = R (a ** b)
+  atan (R a) = R (atan a)
+
+main :: IO ()
+main = do
+  let x = 0.5 :: Double
+  print (map (\f -> f x) [tan, asin, acos, atan, sinh, cosh, tanh, asinh, atanh])
+  print (acosh (2 :: Double), atan2 1 (-1 :: Double), atan2 (-0.0) (-1 :: Double))
+  print (tan (0.5 :: Float), atan2 1 (1 :: Float))
+  print (map (\f -> f (R 0.5)) [tan, asin, acos, tanh])
+  print (recip (4 :: Double), 2 ^^ (-2 :: Int) :: Double)
+  print (properFraction (3.75 :: Double) :: (Int, Double), properFraction (-3.75 :: Double) :: (Int, Double))
+  print (asTypeOf 3 (1.5 :: Double), seq (1 :: Int) "b", negate $! (3 :: Int))
+  print (foldr1 (-) [10, 3, 2 :: Int], foldl1 (-) [10, 3, 2 :: Int], foldr1 (+) ([] :: [Int]))
+  putChar 'h' >> putChar '\n'
+  let notes :: FilePath
+      notes = "notes.txt"
+  putStrLn notes

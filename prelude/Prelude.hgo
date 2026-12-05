@@ -18,7 +18,7 @@
 --     since a strict language cannot rely on laziness to keep the stack flat.
 
 infixr 9 .
-infixr 8 ^, **
+infixr 8 ^, ^^, **
 infixl 7 *, /, `div`, `mod`, `quot`, `rem`
 infixl 6 +, -
 infixr 6 <>
@@ -30,7 +30,7 @@ infixr 3 &&
 infixr 2 ||
 infixl 1 >>=, >>
 infixr 1 =<<
-infixr 0 $
+infixr 0 $, $!
 infixl 1 |>
 infixl 9 !!
 
@@ -280,11 +280,28 @@ class (Num a, Ord a) => Integral a where
 class Num a => Fractional a where
   (/) :: a -> a -> a
   fromDouble :: Double -> a
+  recip :: a -> a
+  recip x = fromInteger 1 / x
 
+-- The functions of analysis. An instance of one's own defines at least pi,
+-- sqrt, exp, log, sin, cos, (**), and asin or atan; the others have
+-- definitions in terms of those.
 class Fractional a => Floating a where
   pi :: a
   sqrt, exp, log, sin, cos :: a -> a
   (**) :: a -> a -> a
+  tan, asin, acos, atan :: a -> a
+  sinh, cosh, tanh, asinh, acosh, atanh :: a -> a
+  tan x = sin x / cos x
+  asin x = atan (x / sqrt (fromInteger 1 - x * x))
+  acos x = pi / fromInteger 2 - asin x
+  atan x = asin (x / sqrt (fromInteger 1 + x * x))
+  sinh x = (exp x - exp (negate x)) / fromInteger 2
+  cosh x = (exp x + exp (negate x)) / fromInteger 2
+  tanh x = sinh x / cosh x
+  asinh x = log (x + sqrt (x * x + fromInteger 1))
+  acosh x = log (x + sqrt (x * x - fromInteger 1))
+  atanh x = (log (fromInteger 1 + x) - log (fromInteger 1 - x)) / fromInteger 2
 
 -- The numbers that have a place on the line: what realToFrac converts.
 class (Num a, Ord a) => Real a where
@@ -335,6 +352,28 @@ gcd a b = if b == 0 then abs a else gcd b (a `mod` b)
 lcm :: Integral a => a -> a -> a
 lcm x y = if x == 0 || y == 0 then 0 else abs ((x `quot` gcd x y) * y)
 
+-- x, at the type of y: asTypeOf 3 (1.5 :: Double) is 3.0.
+asTypeOf :: a -> a -> a
+asTypeOf x _ = x
+
+-- Haskell's, for code written for it. In Hago the arguments of a function
+-- are computed before it is called, so seq a b is b, after a has been
+-- computed as every argument is, and f $! x is f x; a Lazy value is not
+-- forced by them.
+seq :: a -> b -> b
+seq _ b = b
+
+($!) :: (a -> b) -> a -> b
+f $! x = f x
+
+-- foldr and foldl without a starting value: the first (or last) element
+-- is it, and an empty structure has none, as maximum.
+foldr1 :: Foldable t => (a -> a -> a) -> t a -> Maybe a
+foldr1 f xs = foldr (\x acc -> Just (maybe x (f x) acc)) Nothing xs
+
+foldl1 :: Foldable t => (a -> a -> a) -> t a -> Maybe a
+foldl1 f xs = foldl (\acc x -> Just (maybe x (\m -> f m x) acc)) Nothing xs
+
 logBase :: Floating a => a -> a -> a
 logBase b x = log x / log b
 
@@ -351,9 +390,29 @@ foreign import go "math.Floor" goFloor :: Double -> Double
 foreign import go "math.Ceil" goCeil :: Double -> Double
 foreign import go "math.RoundToEven" goRound :: Double -> Double
 foreign import go "math.Pi" goPi :: Double
+foreign import go "math.Tan" goTan :: Double -> Double
+foreign import go "math.Asin" goAsin :: Double -> Double
+foreign import go "math.Acos" goAcos :: Double -> Double
+foreign import go "math.Atan" goAtan :: Double -> Double
+foreign import go "math.Sinh" goSinh :: Double -> Double
+foreign import go "math.Cosh" goCosh :: Double -> Double
+foreign import go "math.Tanh" goTanh :: Double -> Double
+foreign import go "math.Asinh" goAsinh :: Double -> Double
+foreign import go "math.Acosh" goAcosh :: Double -> Double
+foreign import go "math.Atanh" goAtanh :: Double -> Double
+foreign import go "math.Atan2" goAtan2 :: Double -> Double -> Double
+
+-- x to an integer power that may be negative: 2 ^^ (-2) is 0.25.
+(^^) :: (Fractional a, Integral b) => a -> b -> a
+x ^^ n = if n >= 0 then x ^ n else recip (x ^ negate n)
 
 -- Whole numbers: towards zero, down, up, and to the nearest, an even one
 -- when it is halfway (round 2.5 is 2), as Haskell's.
+-- The whole part of x, towards zero, and what is left: properFraction 3.75
+-- is (3, 0.75), and properFraction (-3.75) is (-3, -0.75).
+properFraction :: (RealFrac a, Integral b) => a -> (b, a)
+properFraction x = let n = truncate x in (n, x - fromIntegral n)
+
 truncate, floor, ceiling, round :: (RealFrac a, Integral b) => a -> b
 truncate x = fromIntegral (primTruncate (toDouble x))
 floor x = fromIntegral (primTruncate (goFloor (toDouble x)))
@@ -471,6 +530,16 @@ instance Floating Double where
   sin x = goSin x
   cos x = goCos x
   x ** y = goPow x y
+  tan x = goTan x
+  asin x = goAsin x
+  acos x = goAcos x
+  atan x = goAtan x
+  sinh x = goSinh x
+  cosh x = goCosh x
+  tanh x = goTanh x
+  asinh x = goAsinh x
+  acosh x = goAcosh x
+  atanh x = goAtanh x
 
 instance Real Int where
   toDouble x = primIntToDouble x
@@ -525,6 +594,16 @@ instance Floating Float where
   sin x = goFloat32 (goSin (goFloat64 x))
   cos x = goFloat32 (goCos (goFloat64 x))
   x ** y = goFloat32 (goPow (goFloat64 x) (goFloat64 y))
+  tan x = goFloat32 (goTan (goFloat64 x))
+  asin x = goFloat32 (goAsin (goFloat64 x))
+  acos x = goFloat32 (goAcos (goFloat64 x))
+  atan x = goFloat32 (goAtan (goFloat64 x))
+  sinh x = goFloat32 (goSinh (goFloat64 x))
+  cosh x = goFloat32 (goCosh (goFloat64 x))
+  tanh x = goFloat32 (goTanh (goFloat64 x))
+  asinh x = goFloat32 (goAsinh (goFloat64 x))
+  acosh x = goFloat32 (goAcosh (goFloat64 x))
+  atanh x = goFloat32 (goAtanh (goFloat64 x))
 
 instance Real Float where
   toDouble x = goFloat64 x
@@ -537,6 +616,17 @@ instance RealFrac Float
 class (RealFrac a, Floating a) => RealFloat a where
   isNaN, isInfinite, isNegativeZero :: a -> Bool
   floatDigits :: a -> Int
+  -- The angle of the point (x, y) from the x axis, in (-pi, pi]: atan2 y x,
+  -- y first, as in Haskell and Go.
+  atan2 :: a -> a -> a
+  atan2 y x
+    | x > 0 = atan (y / x)
+    | x == 0 && y > 0 = pi / fromInteger 2
+    | x < 0 && y > 0 = pi + atan (y / x)
+    | (x <= 0 && y < 0) || (x < 0 && isNegativeZero y) || (isNegativeZero x && isNegativeZero y) = negate (atan2 (negate y) x)
+    | y == 0 && (x < 0 || isNegativeZero x) = pi
+    | x == 0 && y == 0 = y
+    | otherwise = x + y
 
 foreign import go "math.IsNaN" goIsNaN :: Double -> Bool
 foreign import go "math.IsInf" goIsInf :: Double -> Int -> Bool
@@ -547,12 +637,14 @@ instance RealFloat Double where
   isInfinite x = goIsInf x 0
   isNegativeZero x = x == 0 && goSignbit x
   floatDigits _ = 53
+  atan2 y x = goAtan2 y x
 
 instance RealFloat Float where
   isNaN x = goIsNaN (goFloat64 x)
   isInfinite x = goIsInf (goFloat64 x) 0
   isNegativeZero x = x == 0 && goSignbit (goFloat64 x)
   floatDigits _ = 24
+  atan2 y x = goFloat32 (goAtan2 (goFloat64 y) (goFloat64 x))
 
 -- Other built-in types ---------------------------------------------------------
 
@@ -1418,6 +1510,23 @@ unlines (l:ls) = l ++ "\n" ++ unlines ls
 
 print :: Show a => a -> IO ()
 print x = putStrLn (show x)
+
+putChar :: Char -> IO ()
+putChar c = putStr (pack [c])
+
+-- The next character of standard input, or Nothing at its end.
+getChar :: IO (Maybe Char)
+getChar = fmap (\c -> if c < 0 then Nothing else Just (chr c)) goGetChar
+
+foreign import go "rt_getChar" goGetChar :: IO Int
+
+-- The next line of standard input read as a value, or Nothing if it is not
+-- one (or there is no line).
+readLn :: Read a => IO (Maybe a)
+readLn = fmap read getLine
+
+-- A file's name, as Haskell calls it.
+type FilePath = String
 
 -- All of standard input.
 foreign import go "rt_getContents" getContents :: IO String

@@ -15,6 +15,23 @@ isControl :: Char -> Bool
 isPrint :: Char -> Bool
 isMark :: Char -> Bool
 isNumber :: Char -> Bool
+```
+
+```haskell
+isSeparator :: Char -> Bool
+```
+
+A space, a line separator or a paragraph separator, as Unicode's Z.
+
+```haskell
+isLatin1 :: Char -> Bool
+```
+
+The first 256 characters, those of Latin-1.
+
+```haskell
+isAsciiUpper :: Char -> Bool
+isAsciiLower :: Char -> Bool
 isLetter :: Char -> Bool
 isAscii :: Char -> Bool
 isOctDigit :: Char -> Bool

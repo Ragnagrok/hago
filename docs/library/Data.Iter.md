@@ -29,6 +29,7 @@ foreign import go type "iter.Seq" Iter a
 
 instance Alternative Iter
 instance Applicative Iter
+instance MonadPlus Iter
 instance Functor Iter
 instance Monad Iter
 instance MonadFail Iter

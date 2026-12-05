@@ -26,6 +26,7 @@ data Maybe a = Nothing | Just a
 
 instance Alternative Maybe
 instance Applicative Maybe
+instance MonadPlus Maybe  -- in Control.Monad
 instance Eq a => Eq (Maybe a)
 instance Foldable Maybe
 instance Functor Maybe
@@ -273,7 +274,10 @@ Methods with a default definition: `toInteger`.
 class Num a => Fractional a where
   (/) :: a -> a -> a
   fromDouble :: Double -> a
+  recip :: a -> a
 ```
+
+Methods with a default definition: `recip`.
 
 ```haskell
 class Fractional a => Floating a where
@@ -284,7 +288,23 @@ class Fractional a => Floating a where
   sin :: a -> a
   cos :: a -> a
   (**) :: a -> a -> a
+  tan :: a -> a
+  asin :: a -> a
+  acos :: a -> a
+  atan :: a -> a
+  sinh :: a -> a
+  cosh :: a -> a
+  tanh :: a -> a
+  asinh :: a -> a
+  acosh :: a -> a
+  atanh :: a -> a
 ```
+
+The functions of analysis. An instance of one's own defines at least pi,
+sqrt, exp, log, sin, cos, (**), and asin or atan; the others have
+definitions in terms of those.
+
+Methods with a default definition: `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`.
 
 ```haskell
 class (Num a, Ord a) => Real a where
@@ -366,6 +386,37 @@ odd :: Integral a => a -> Bool
 subtract :: Num a => a -> a -> a
 gcd :: Integral a => a -> a -> a
 lcm :: Integral a => a -> a -> a
+```
+
+```haskell
+asTypeOf :: a -> a -> a
+```
+
+x, at the type of y: asTypeOf 3 (1.5 :: Double) is 3.0.
+
+```haskell
+seq :: a -> b -> b
+```
+
+Haskell's, for code written for it. In Hago the arguments of a function
+are computed before it is called, so seq a b is b, after a has been
+computed as every argument is, and f $! x is f x; a Lazy value is not
+forced by them.
+
+```haskell
+infixr 0 $!
+($!) :: (a -> b) -> a -> b
+```
+
+```haskell
+foldr1 :: Foldable t => (a -> a -> a) -> t a -> Maybe a
+```
+
+foldr and foldl without a starting value: the first (or last) element
+is it, and an empty structure has none, as maximum.
+
+```haskell
+foldl1 :: Foldable t => (a -> a -> a) -> t a -> Maybe a
 logBase :: Floating a => a -> a -> a
 infixr 8 ^
 (^) :: (Num a, Integral b) => a -> b -> a
@@ -379,35 +430,41 @@ goFloor :: Double -> Double
 goCeil :: Double -> Double
 goRound :: Double -> Double
 goPi :: Double
+goTan :: Double -> Double
+goAsin :: Double -> Double
+goAcos :: Double -> Double
+goAtan :: Double -> Double
+goSinh :: Double -> Double
+goCosh :: Double -> Double
+goTanh :: Double -> Double
+goAsinh :: Double -> Double
+goAcosh :: Double -> Double
+goAtanh :: Double -> Double
+goAtan2 :: Double -> Double -> Double
 ```
+
+```haskell
+infixr 8 ^^
+(^^) :: (Fractional a, Integral b) => a -> b -> a
+```
+
+x to an integer power that may be negative: 2 ^^ (-2) is 0.25.
+
+```haskell
+properFraction :: (RealFrac a, Integral b) => a -> (b, a)
+```
+
+Whole numbers: towards zero, down, up, and to the nearest, an even one
+when it is halfway (round 2.5 is 2), as Haskell's.
+The whole part of x, towards zero, and what is left: properFraction 3.75
+is (3, 0.75), and properFraction (-3.75) is (-3, -0.75).
 
 ```haskell
 truncate :: (RealFrac a, Integral b) => a -> b
-```
-
-Whole numbers: towards zero, down, up, and to the nearest, an even one
-when it is halfway (round 2.5 is 2), as Haskell's.
-
-```haskell
 floor :: (RealFrac a, Integral b) => a -> b
-```
-
-Whole numbers: towards zero, down, up, and to the nearest, an even one
-when it is halfway (round 2.5 is 2), as Haskell's.
-
-```haskell
 ceiling :: (RealFrac a, Integral b) => a -> b
-```
-
-Whole numbers: towards zero, down, up, and to the nearest, an even one
-when it is halfway (round 2.5 is 2), as Haskell's.
-
-```haskell
 round :: (RealFrac a, Integral b) => a -> b
 ```
-
-Whole numbers: towards zero, down, up, and to the nearest, an even one
-when it is halfway (round 2.5 is 2), as Haskell's.
 
 ```haskell
 integerFromInt :: Int -> Integer
@@ -451,11 +508,16 @@ class (RealFrac a, Floating a) => RealFloat a where
   isInfinite :: a -> Bool
   isNegativeZero :: a -> Bool
   floatDigits :: a -> Int
+  -- The angle of the point (x, y) from the x axis, in (-pi, pi]: atan2 y x,
+  -- y first, as in Haskell and Go.
+  atan2 :: a -> a -> a
 ```
 
 The floating-point numbers: NaN, the infinities and -0.0 are among their
 values, and floatDigits is how many binary digits they keep (53 for a
 Double, 24 for a Float).
+
+Methods with a default definition: `atan2`.
 
 ```haskell
 goIsNaN :: Double -> Bool
@@ -827,7 +889,31 @@ unlines :: [String] -> String
 
 ```haskell
 print :: Show a => a -> IO ()
+putChar :: Char -> IO ()
 ```
+
+```haskell
+getChar :: IO (Maybe Char)
+```
+
+The next character of standard input, or Nothing at its end.
+
+```haskell
+goGetChar :: IO Int
+```
+
+```haskell
+readLn :: Read a => IO (Maybe a)
+```
+
+The next line of standard input read as a value, or Nothing if it is not
+one (or there is no line).
+
+```haskell
+type FilePath = String
+```
+
+A file's name, as Haskell calls it.
 
 ```haskell
 getContents :: IO String

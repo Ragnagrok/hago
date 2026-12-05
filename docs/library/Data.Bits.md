@@ -26,9 +26,18 @@ class (Eq a, Num a) => Bits a where
   zeroBits :: a
   -- the number with only bit i set
   bit :: Int -> a
+  -- the bits moved by a number of places, those that fall off one end
+  -- coming back at the other; for an Integer, which has no end, a shift
+  rotate :: a -> Int -> a
+  -- the bits moved by a number of places, those that fall off one end
+  -- coming back at the other; for an Integer, which has no end, a shift
+  rotateL :: a -> Int -> a
+  -- the bits moved by a number of places, those that fall off one end
+  -- coming back at the other; for an Integer, which has no end, a shift
+  rotateR :: a -> Int -> a
 ```
 
-Methods with a default definition: `shift`, `setBit`, `clearBit`, `complementBit`, `zeroBits`, `bit`.
+Methods with a default definition: `rotate`, `rotateL`, `rotateR`, `shift`, `setBit`, `clearBit`, `complementBit`, `zeroBits`, `bit`.
 
 ```haskell
 class Bits a => FiniteBits a where
@@ -55,5 +64,6 @@ infixl 8 .>>.
 
 ```haskell
 instance Bits Int
+instance Bits Integer
 instance FiniteBits Int
 ```

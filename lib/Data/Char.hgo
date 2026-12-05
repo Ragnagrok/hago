@@ -3,6 +3,7 @@
 module Data.Char
   ( isSpace, isAlpha, isLetter, isUpper, isLower, isDigit, isAlphaNum, isHexDigit, isOctDigit
   , isPunctuation, isSymbol, isControl, isPrint, isAscii, isMark, isNumber
+  , isSeparator, isLatin1, isAsciiUpper, isAsciiLower
   , toUpper, toLower, toTitle, ord, chr, digitToInt, intToDigit
   ) where
 
@@ -15,6 +16,17 @@ foreign import go "unicode.IsControl" isControl :: Char -> Bool
 foreign import go "unicode.IsPrint" isPrint :: Char -> Bool
 foreign import go "unicode.IsMark" isMark :: Char -> Bool
 foreign import go "unicode.IsNumber" isNumber :: Char -> Bool
+
+-- A space, a line separator or a paragraph separator, as Unicode's Z.
+foreign import go "rt_isSeparator" isSeparator :: Char -> Bool
+
+-- The first 256 characters, those of Latin-1.
+isLatin1 :: Char -> Bool
+isLatin1 c = ord c < 256
+
+isAsciiUpper, isAsciiLower :: Char -> Bool
+isAsciiUpper c = c >= 'A' && c <= 'Z'
+isAsciiLower c = c >= 'a' && c <= 'z'
 
 isLetter :: Char -> Bool
 isLetter c = isAlpha c

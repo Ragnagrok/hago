@@ -14,7 +14,7 @@ instance Show ExitCode
 ```
 
 ```haskell
-exitWith :: ExitCode -> IO ()
-exitSuccess :: IO ()
-exitFailure :: IO ()
+exitWith :: ExitCode -> IO a
+exitSuccess :: IO a
+exitFailure :: IO a
 ```

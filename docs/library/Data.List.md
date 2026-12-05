@@ -3,7 +3,8 @@
 More functions on lists than the Prelude has: sorting, grouping, sets
 kept as lists, searching, and the ways of cutting a list up. Those that
 can have no answer (maximumBy on an empty list, elemIndex of something
-missing) return a Maybe.
+missing) return a Maybe. It also gives the Prelude's list functions, as
+Haskell's does, so that import qualified Data.List as L has L.map.
 
 Its source is [`lib/Data/List.hgo`](../../lib/Data/List.hgo).
 
@@ -153,6 +154,30 @@ The first list without one occurrence of each element of the second.
 
 ```haskell
 union :: Eq a => [a] -> [a] -> [a]
+unionBy :: (a -> a -> Bool) -> [a] -> [a] -> [a]
+intersectBy :: (a -> a -> Bool) -> [a] -> [a] -> [a]
+```
+
+```haskell
+deleteFirstsBy :: (a -> a -> Bool) -> [a] -> [a] -> [a]
+```
+
+The first list without one element equal to each of the second's, as \\.
+
+```haskell
+mapAccumL :: (acc -> x -> (acc, y)) -> acc -> [x] -> (acc, [y])
+```
+
+A map that carries a value along, from the left: mapAccumL f a xs gives
+the last value and the list of results.
+
+```haskell
+mapAccumR :: (acc -> x -> (acc, y)) -> acc -> [x] -> (acc, [y])
+```
+
+The same from the right.
+
+```haskell
 intersect :: Eq a => [a] -> [a] -> [a]
 ```
 
@@ -186,4 +211,4 @@ genericLength :: Num n => [a] -> n
 
 ## Re-exported
 
-- From [Prelude](Prelude.md): `concatMap`, `find`, `lookup`.
+- From [Prelude](Prelude.md): `(!!)`, `(++)`, `all`, `and`, `any`, `break`, `concat`, `concatMap`, `cycle`, `drop`, `dropWhile`, `elem`, `filter`, `find`, `foldl1`, `foldr1`, `head`, `init`, `iterate`, `last`, `length`, `lines`, `lookup`, `map`, `maximum`, `minimum`, `notElem`, `or`, `product`, `repeat`, `replicate`, `reverse`, `scanl`, `scanl1`, `scanr`, `scanr1`, `span`, `splitAt`, `sum`, `tail`, `take`, `takeWhile`, `unlines`, `unwords`, `unzip`, `unzip3`, `words`, `zip`, `zip3`, `zipWith`, `zipWith3`.

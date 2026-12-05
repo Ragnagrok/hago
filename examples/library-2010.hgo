@@ -1,0 +1,41 @@
+-- What Haskell 2010's library chapters have that Hago took after the
+-- audit: MonadPlus, msum and asum; mapAccumL and the set functions with an
+-- equality of one's own, and Data.List giving the Prelude's list functions;
+-- more of Data.Char; rotations and Integer's bits; Real for the integers of
+-- fixed size and RealFrac for Rational; lookupEnv; exitWith at any type.
+import Control.Monad
+import Data.Foldable (asum)
+import qualified Data.List as L
+import Data.List (mapAccumL, mapAccumR, unionBy, intersectBy, deleteFirstsBy)
+import Data.Char
+import Data.Bits
+import Data.Int
+import Data.Word
+import Data.Ratio
+import System.Environment (lookupEnv)
+import System.Exit
+
+firstEven :: [Int] -> Maybe Int
+firstEven xs = msum [if even x then Just x else mzero | x <- xs]
+
+-- exitWith ends a branch of any type
+checked :: Int -> IO Int
+checked n = if n >= 0 then pure n else exitWith (ExitFailure 2)
+
+main :: IO ()
+main = do
+  print (asum [Nothing, Just 1, Just 2], firstEven [1, 3, 4], mplus [1] [2 :: Int])
+  print (L.map (* 2) [1, 2, 3 :: Int], L.foldr (+) 0 [1, 2, 3 :: Int])
+  print (mapAccumL (\a x -> (a + x, a * x)) 0 [1, 2, 3 :: Int], mapAccumR (\a x -> (a + x, a * x)) 0 [1, 2, 3 :: Int])
+  let ci a b = toLower a == toLower b
+  print (unionBy ci (unpack "abc") (unpack "BCD"), intersectBy ci (unpack "abc") (unpack "BCD"), deleteFirstsBy ci (unpack "abcb") (unpack "B"))
+  print (isSeparator ' ', isSeparator '\t', isLatin1 (chr 255), isAsciiUpper 'A', isAsciiLower (chr 233))
+  print (rotateL (1 :: Word8) 9, rotateR (1 :: Word8) 1, rotate (0x81 :: Word8) 4, rotateL (-128 :: Int8) 1)
+  let big = 2 ^ (70 :: Int) :: Integer
+  print (big .|. 1, complement (0 :: Integer), shiftR (-5 :: Integer) 1, popCount (-256 :: Integer), testBit big 70)
+  print (realToFrac (3 :: Int8) :: Double, realToFrac (maxBound :: Word64) :: Double)
+  print (truncate (7 % 2) :: Int, round (7 % 2) :: Int, floor (-7 % 2) :: Int)
+  unset <- lookupEnv "HAGO_EXAMPLE_SURELY_UNSET"
+  print unset
+  n <- checked 5
+  print n

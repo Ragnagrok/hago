@@ -2,6 +2,9 @@
 -- and the integers of Data.Word and Data.Int. Bit 0 is the lowest.
 module Data.Bits (Bits (..), FiniteBits (..), (.^.), (.<<.), (.>>.)) where
 
+-- Integer's bits are those of two's complement, with as many ones before a
+-- negative number as it takes: complement 0 is -1, and shiftR (-5) 1 is -3.
+
 infixl 8 `shiftL`, `shiftR`, `shift`, .<<., .>>.
 infixl 7 .&.
 infixl 6 `xor`, .^.
@@ -19,6 +22,12 @@ class (Eq a, Num a) => Bits a where
   zeroBits :: a
   -- the number with only bit i set
   bit :: Int -> a
+  -- the bits moved by a number of places, those that fall off one end
+  -- coming back at the other; for an Integer, which has no end, a shift
+  rotate, rotateL, rotateR :: a -> Int -> a
+  rotate x n = rotateL x n
+  rotateL x n = shift x n
+  rotateR x n = rotateL x (negate n)
   shift x n = if n >= 0 then shiftL x n else shiftR x (negate n)
   setBit x i = x .|. bit i
   clearBit x i = x .&. complement (bit i)
@@ -49,6 +58,7 @@ foreign import go "rt_popCount" bitCount :: a -> Int
 foreign import go "rt_bitSize" bitSize :: a -> Int
 foreign import go "rt_leadingZeros" bitLeading :: a -> Int
 foreign import go "rt_trailingZeros" bitTrailing :: a -> Int
+foreign import go "rt_rotateL" bitRotate :: a -> Int -> a
 
 instance Bits Int where
   a .&. b = bitAnd a b
@@ -59,8 +69,29 @@ instance Bits Int where
   shiftR a n = bitShiftR a n
   testBit a i = bitTest a i
   popCount a = bitCount a
+  rotateL a n = bitRotate a n
 
 instance FiniteBits Int where
   finiteBitSize a = bitSize a
   countLeadingZeros a = bitLeading a
   countTrailingZeros a = bitTrailing a
+
+
+foreign import go "rt_integerAnd" integerAnd :: Integer -> Integer -> Integer
+foreign import go "rt_integerOr" integerOr :: Integer -> Integer -> Integer
+foreign import go "rt_integerXor" integerXor :: Integer -> Integer -> Integer
+foreign import go "rt_integerNot" integerNot :: Integer -> Integer
+foreign import go "rt_integerShiftL" integerShiftL :: Integer -> Int -> Integer
+foreign import go "rt_integerTestBit" integerTestBit :: Integer -> Int -> Bool
+foreign import go "rt_integerPopCount" integerPopCount :: Integer -> Int
+
+instance Bits Integer where
+  a .&. b = integerAnd a b
+  a .|. b = integerOr a b
+  xor a b = integerXor a b
+  complement a = integerNot a
+  shiftL a n = integerShiftL a n
+  shiftR a n = integerShiftL a (negate n)
+  testBit a i = integerTestBit a i
+  -- of a negative number, minus the ones of its complement, as Haskell
+  popCount a = integerPopCount a

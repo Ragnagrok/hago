@@ -1,8 +1,14 @@
--- The command line.
-module System.Environment (getArgs, getProgName) where
+-- The command line and the environment.
+module System.Environment (getArgs, getProgName, lookupEnv) where
 
 -- The arguments, without the program's name.
 foreign import go "rt_getArgs" getArgs :: IO [String]
 
 -- The name the program was run with, without its directory.
 foreign import go "rt_getProgName" getProgName :: IO String
+
+-- The value of an environment variable, or Nothing if it is not set.
+lookupEnv :: String -> IO (Maybe String)
+lookupEnv name = fmap (either (const Nothing) Just) (goLookupEnv name)
+
+foreign import go "rt_lookupEnv" goLookupEnv :: String -> IO (Either String String)

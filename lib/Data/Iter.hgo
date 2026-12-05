@@ -30,6 +30,7 @@ import Prelude hiding
   ( iterate, repeat, toList, lines, words, map, filter, takeWhile, dropWhile, take, drop
   , concatMap, zipWith, zip, foldl, length, sum, product, maximum, minimum, any, all
   , elem, null, mapM_, forM_ )
+import Control.Monad (MonadPlus)
 
 foreign import go type "iter.Seq" Iter a
 
@@ -131,6 +132,8 @@ instance MonadFail Iter where
 instance Alternative Iter where
   empty = none
   a <|> b = append a b
+
+instance MonadPlus Iter
 
 -- One after the other.
 instance Semigroup (Iter a) where

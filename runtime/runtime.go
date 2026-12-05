@@ -261,7 +261,15 @@ func rt_failedAt() string {
 // bracket clean up is cleaned up on the way out, and that try lets through.
 type rt_exit struct{ status int }
 
-func rt_exitWith(status int) { panic(rt_exit{status}) }
+// exitWith, at any type: it never returns.
+func rt_exitAny[T any](status int) T { panic(rt_exit{status}) }
+
+func rt_lookupEnv(name string) (string, error) {
+	if v, ok := rt_os.LookupEnv(name); ok {
+		return v, nil
+	}
+	return "", rt_errors.New(name + " is not set")
+}
 
 // IO is trampolined: running an action yields either its result or the
 // next action to run, and rt_run loops over them. A do block that ends in
@@ -334,6 +342,20 @@ var rt_getLine IO[string] = func() IOStep[string] {
 	s, _ := rt_stdin.ReadString('\n')
 	rt_stdinMu.Unlock()
 	return rt_done(rt_strings.TrimRight(s, "\r\n"))
+}
+
+// Unicode's separators (Z): spaces, and line and paragraph separators.
+func rt_isSeparator(r rune) bool { return rt_unicode.In(r, rt_unicode.Z) }
+
+// The next character of standard input, or -1 at its end.
+func rt_getChar() int {
+	rt_stdinMu.Lock()
+	defer rt_stdinMu.Unlock()
+	r, _, err := rt_stdin.ReadRune()
+	if err != nil {
+		return -1
+	}
+	return int(r)
 }
 
 // Files, standard input and the command line, called through foreign

@@ -16,10 +16,50 @@ type rt_integral interface {
 	~int | ~int8 | ~int16 | ~int32 | ~int64 | ~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64
 }
 
+// A fixed-size integer as a Double, for Real: a Word64 past Int's range too.
+func rt_integralToDouble[T rt_integral](a T) float64 { return float64(a) }
+
 func rt_bitAnd[T rt_integral](a, b T) T { return a & b }
 func rt_bitOr[T rt_integral](a, b T) T  { return a | b }
 func rt_bitXor[T rt_integral](a, b T) T { return a ^ b }
 func rt_bitNot[T rt_integral](a T) T    { return ^a }
+
+// The bits of a moved n places to the left within its size, those that
+// fall off coming back on the right; a negative n rotates right.
+func rt_rotateL[T rt_integral](a T, n int) T {
+	size := rt_bitSize(a)
+	mask := ^uint64(0) >> uint(64-size)
+	n = (n%size + size) % size
+	u := uint64(a) & mask
+	return T((u<<uint(n) | u>>uint(size-n)) & mask)
+}
+
+// Integer's bits, as two's complement with ones without end before a
+// negative number, which is what math/big does.
+func rt_integerAnd(a, b *rt_big.Int) *rt_big.Int { return new(rt_big.Int).And(a, b) }
+func rt_integerOr(a, b *rt_big.Int) *rt_big.Int  { return new(rt_big.Int).Or(a, b) }
+func rt_integerXor(a, b *rt_big.Int) *rt_big.Int { return new(rt_big.Int).Xor(a, b) }
+func rt_integerNot(a *rt_big.Int) *rt_big.Int    { return new(rt_big.Int).Not(a) }
+
+func rt_integerShiftL(a *rt_big.Int, n int) *rt_big.Int {
+	if n >= 0 {
+		return new(rt_big.Int).Lsh(a, uint(n))
+	}
+	return new(rt_big.Int).Rsh(a, uint(-n))
+}
+
+func rt_integerTestBit(a *rt_big.Int, i int) bool { return i >= 0 && a.Bit(i) == 1 }
+
+func rt_integerPopCount(a *rt_big.Int) int {
+	if a.Sign() < 0 {
+		return -rt_integerPopCount(new(rt_big.Int).Not(a))
+	}
+	n := 0
+	for _, w := range a.Bits() {
+		n += rt_bits.OnesCount(uint(w))
+	}
+	return n
+}
 func rt_bitSize[T rt_integral](a T) int { return int(rt_unsafe.Sizeof(a)) * 8 }
 func rt_bitTest[T rt_integral](a T, i int) bool {
 	return i >= 0 && i < rt_bitSize(a) && (a>>uint(i))&1 == 1

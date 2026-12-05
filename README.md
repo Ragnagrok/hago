@@ -236,7 +236,12 @@ still lives with:
   sense with an order, so they are functions on `(Ord a, Num a)`, as in PureScript: a vector
   needs no `signum`, and a number with an order gets both for free. A type without an order,
   such as an expression tree, defines functions of its own, and an instance that defines `abs`
-  is told so. `Num` does not require `Eq` or `Show`. `Integral` requires `Ord`, and `Floating` has `sqrt`, `pi` and the rest.
+  is told so. `Num` does not require `Eq` or `Show`. `fromInteger` takes an `Int`, not an
+  `Integer`, so that an instance of one's own does not get a big number for every literal; a
+  literal too big for an `Int` is made from its digits where it is an `Integer`. `Integral`
+  requires `Ord` (not `Real` and `Enum`), and `quotRem` and `divMod` are functions over its
+  `quot`, `rem`, `div` and `mod`. `Floating` has `sqrt`, `pi` and the rest, and an instance
+  of one's own gets `tan`, the hyperbolic functions and the inverses from `asin` or `atan`.
 - **No partial functions in the Prelude.** `head`, `tail`, `!!`, `maximum` and `minimum` return
   `Maybe`, and so does `read`: `read "4x" :: Maybe Int` is `Nothing`, not a crash. Dividing
   by zero still fails, and `divMaybe` and its kind are for a divisor from outside (see
@@ -331,7 +336,7 @@ every name each one exports, with its type and what it does:
 
 | Module | What it has |
 | --- | --- |
-| `Control.Monad` | `foldM`, `replicateM`, `filterM`, `zipWithM`, `>=>`, `liftM2`, `ap`, `void`, and the Prelude's `when`, `unless`, `forM_`... |
+| `Control.Monad` | `foldM`, `replicateM`, `filterM`, `zipWithM`, `>=>`, `liftM2`, `ap`, `void`, `MonadPlus` (`mzero`, `mplus`, `msum`), and the Prelude's `when`, `unless`, `forM_`... |
 | `Control.Monad.State` | `StateT`, `State`, `MonadState` (`get`, `put`), `modify`, `gets`, `runState`, `evalState`, `execState` |
 | `Control.Monad.Reader` | `ReaderT`, `Reader`, `MonadReader` (`ask`, `local`), `asks` |
 | `Control.Monad.Except` | `ExceptT`, `Except`, `MonadError` (`throwError`, `catchError`), `liftEither` |
@@ -339,8 +344,8 @@ every name each one exports, with its type and what it does:
 | `Control.Monad.Trans` | `MonadTrans` (`lift`), `MonadIO` (`liftIO`) |
 | `Data.Functor.Identity` | `Identity`, trampolined |
 | `Data.String` | `uncons` in constant time (a Go string is sliced, not copied), `length`, `elem`, `isPrefixOf`, `stripPrefix`, `stripSuffix`, `span`, `break`, `takeWhile` and `dropWhile` (slices, in one pass), `concat` in one pass, `intercalate`, `replicate`; import it qualified |
-| `Data.List` | `sort` (a stable merge sort), `sortBy`, `sortOn`, `nub`, `group`, `partition`, `intercalate` (of any `Monoid`, so of `String`s too), `intersperse`, `transpose`, `isPrefixOf` and friends, `tails`, `inits`, `subsequences`, `permutations`, `delete`, `\\`, `union`, `intersect`, `elemIndex`, `findIndex`, `unfoldr`, `maximumBy` and `minimumBy` (with `Maybe`), `foldl'` (which is `foldl`: Hago computes as it goes) |
-| `Data.Char` | `toUpper`, `toLower`, Unicode's tests (`isPunctuation`, `isSymbol`...), `digitToInt` and `intToDigit` (with `Maybe`) |
+| `Data.List` | `sort` (a stable merge sort), `sortBy`, `sortOn`, `nub`, `group`, `partition`, `intercalate` (of any `Monoid`, so of `String`s too), `intersperse`, `transpose`, `isPrefixOf` and friends, `tails`, `inits`, `subsequences`, `permutations`, `delete`, `\\`, `union`, `intersect`, `elemIndex`, `findIndex`, `unfoldr`, `mapAccumL`, `mapAccumR`, `unionBy`, `intersectBy`, `maximumBy` and `minimumBy` (with `Maybe`), `foldl'` (which is `foldl`: Hago computes as it goes), and the Prelude's list functions, so `L.map` works |
+| `Data.Char` | `toUpper`, `toLower`, Unicode's tests (`isPunctuation`, `isSymbol`, `isSeparator`...), `isAsciiUpper`, `isLatin1`, `digitToInt` and `intToDigit` (with `Maybe`) |
 | `Control.Applicative` | `ZipList`, `liftA3`, `optional` (`Applicative` and `Alternative` are in the Prelude) |
 | `Data.Monoid` | `First`, `Last`, `Min`, `Max`, and the Prelude's `Sum`, `Product`, `Any`, `All` |
 | `Data.Ord` | `comparing`, `Down`, `clamp` |
@@ -348,9 +353,9 @@ every name each one exports, with its type and what it does:
 | `Data.Set` | the same for sets: `member`, `union`, `intersection`, `difference`, `isSubsetOf`; import it qualified |
 | `Data.IntMap` | `Data.Map` with `Int` keys, under containers' name (`IntMap v` is `Map Int v`); `Data.Map.Strict` and `Data.IntMap.Strict` are the same maps, since Hago's values are computed when they are put in |
 | `Data.Sequence` | sequences with `<\|`, `\|>`, `><`, `lookup` and `!?` (with `Maybe`), `update`, `insertAt`, `deleteAt`, `splitAt`, `take`, `drop`, `viewl`, `viewr`, all in logarithmic time: a balanced tree by position, not containers' finger tree, which Hago's specialisation cannot copy; import it qualified |
-| `Data.Foldable` | `Foldable` and its functions, the Prelude's, under that name, with `foldl'` |
+| `Data.Foldable` | `Foldable` and its functions, the Prelude's, under that name, with `foldl'` and `asum` |
 | `Data.Maybe` | `isJust`, `isNothing`, `catMaybes`, `mapMaybe`, `listToMaybe`, `maybeToList`, `fromMaybe` (no `fromJust`) |
-| `Data.Bits` | `.&.`, `.\|.`, `xor`, `complement`, `shiftL`, `shiftR`, `testBit`, `setBit`, `clearBit`, `popCount`, `bit`, `countLeadingZeros`, for `Int` and the integers below |
+| `Data.Bits` | `.&.`, `.\|.`, `xor`, `complement`, `shiftL`, `shiftR`, `testBit`, `setBit`, `clearBit`, `popCount`, `bit`, `rotate`, `countLeadingZeros`, for `Int`, `Integer` and the integers below |
 | `Data.Word`, `Data.Int` | `Word8` to `Word64` and `Word`, `Int8` to `Int64`: Go's integers of those sizes, which wrap around; `Num`, `Integral`, `Enum`, `Bounded`, `Bits` |
 | `Data.Vector` | `Vector a`, a Go slice Hago never changes: `fromList`, `!?`, `generate`, `map`, `imap`, `filter`, `foldl`, `slice` (without copying), `sort`, `sortOn`, `zipWith`, `Foldable`; import it qualified |
 | `Data.Iter` | `Iter a`, Go's `iter.Seq`: `from`, `range`, `iterate`, `lines`, `words`, `map`, `filter`, `takeWhile`, `take`, `zipWith`, `foldl`, `sum`, `find`, `mapM_`, `singleton`; a `Monad` and a `Monoid`; import it qualified |
@@ -361,9 +366,9 @@ every name each one exports, with its type and what it does:
 | `Crypto.Hash`, `Data.Encoding` | `sha1`, `sha256`, `sha512` in hexadecimal; `base64Encode`, `base64Decode`, `hexEncode`, `hexDecode` |
 | `System.Process` | `readProcess`: runs a program with arguments and input, and gives its output |
 | `Network.HTTP` | `get` and `post` with Go's `net/http`, giving a `Response` with its `status` and `body` |
-| `System.Environment` | `getArgs`, `getProgName` |
+| `System.Environment` | `getArgs`, `getProgName`, `lookupEnv` (with `Maybe`) |
 | `System.IO` | `stdin`, `stdout`, `stderr`, `hPutStrLn`, `hPrint`, `isEOF`, and the rest of Haskell's names for the three standard handles |
-| `System.Exit` | `exitWith`, `exitSuccess`, `exitFailure`, which run the cleanups first |
+| `System.Exit` | `exitWith`, `exitSuccess`, `exitFailure`, actions of any type, which run the cleanups first |
 | `Numeric` | `showHex`, `showOct`, `showBin`, `showIntAtBase`, `showSigned`, `showFFloat`, `showEFloat`, `showGFloat` (what GHC gives, digit for digit), and `readHex`, `readOct`, `readDec`, `readSigned`, `readFloat`, which give a `Maybe` where Haskell gives a list |
 | `Control.Exception` | `try`, `evaluate`, `bracket`, `bracket_`, `finally`, `onException`: see [Failures and cleanup](#failures-and-cleanup) |
 | `Debug.Trace` | `trace`, `traceShow`, `traceId`, `traceShowId`, `traceM`, `traceShowM`: a message on standard error when a value is computed, in the order of the code (Hago is strict, and the message comes before what its value computes); and `todo`, which type checks as anything and, reached, fails with `TODO:` and its place, as Elm's `Debug.todo`. `hago build`, `run` and `check` warn of each one left in the program |

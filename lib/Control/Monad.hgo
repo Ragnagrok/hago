@@ -5,7 +5,10 @@ module Control.Monad
   ( when, unless, join, guard, forever, mapM, mapM_, forM, forM_, sequence, sequence_
   , foldM, foldM_, replicateM, replicateM_, filterM, zipWithM, zipWithM_
   , (>=>), (<=<), liftM, liftM2, ap, void, mfilter
+  , MonadPlus, mzero, mplus, msum
   ) where
+
+import Data.Foldable (asum)
 
 infixr 1 >=>, <=<
 
@@ -61,3 +64,21 @@ void m = fmap (\_ -> ()) m
 
 mfilter :: (Monad m, Alternative m) => (a -> Bool) -> m a -> m a
 mfilter p m = m >>= \x -> if p x then pure x else empty
+
+-- The monads that are also Alternative, as Haskell's MonadPlus: mzero is
+-- empty and mplus is <|>, which the class has no methods to redefine.
+class (Alternative m, Monad m) => MonadPlus m
+
+instance MonadPlus Maybe
+
+instance MonadPlus []
+
+mzero :: MonadPlus m => m a
+mzero = empty
+
+mplus :: MonadPlus m => m a -> Lazy (m a) -> m a
+mplus a b = a <|> b
+
+-- The first that succeeds of several, as asum.
+msum :: (Foldable t, MonadPlus m) => t (m a) -> m a
+msum xs = asum xs

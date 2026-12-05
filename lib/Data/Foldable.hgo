@@ -5,7 +5,13 @@
 module Data.Foldable
   ( Foldable (..), length, sum, product, elem, notElem, and, or, any, all, maximum, minimum
   , find, concat, concatMap, traverse_, for_, sequenceA_, mapM_, forM_, sequence_, foldl'
+  , foldr1, foldl1, asum
   ) where
+
+-- The first that succeeds of several: asum [Nothing, Just 1, Just 2] is
+-- Just 1, and asum of none is empty.
+asum :: (Foldable t, Alternative f) => t (f a) -> f a
+asum xs = foldr (\x rest -> x <|> rest) empty xs
 
 foldl' :: Foldable t => (b -> a -> b) -> b -> t a -> b
 foldl' f z xs = foldl f z xs

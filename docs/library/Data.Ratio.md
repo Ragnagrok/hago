@@ -15,6 +15,7 @@ instance Num Rational
 instance Ord Rational
 instance Read Rational
 instance Real Rational
+instance RealFrac Rational
 instance Show Rational
 ```
 

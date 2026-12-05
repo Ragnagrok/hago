@@ -29,6 +29,9 @@ foreign import go "rt_ratCompare" compareRat :: Rational -> Rational -> Int
 instance Real Rational where
   toDouble x = fromRational x
 
+-- truncate, round, floor and ceiling, through a Double as for the others
+instance RealFrac Rational
+
 instance Eq Rational where
   x == y = compareRat x y == 0
 

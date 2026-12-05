@@ -19,6 +19,7 @@ foreign import go "strconv.ParseUint" parseUint :: String -> Int -> Int -> Eithe
 readSized :: Int -> (Int -> a) -> Int -> [Char] -> Maybe (a, [Char])
 readSized bits from = readParens (readNumber (\t -> fmap (\w -> from (toIntOf w)) (fromRight (parseUint t 10 bits))))
 foreign import go "rt_toInt" toIntOf :: a -> Int
+foreign import go "rt_integralToDouble" toDoubleOf :: a -> Double
 foreign import go "rt_quotOf" quotOf :: a -> a -> a
 foreign import go "rt_remOf" remOf :: a -> a -> a
 foreign import go "rt_divOf" divOf :: a -> a -> a
@@ -34,6 +35,7 @@ foreign import go "rt_popCount" bitCount :: a -> Int
 foreign import go "rt_bitSize" bitSize :: a -> Int
 foreign import go "rt_leadingZeros" bitLeading :: a -> Int
 foreign import go "rt_trailingZeros" bitTrailing :: a -> Int
+foreign import go "rt_rotateL" bitRotate :: a -> Int -> a
 foreign import go "rt_wordToUint64" toUint64 :: a -> Word64
 foreign import go "rt_wordToInteger" uint64ToInteger :: Word64 -> Integer
 
@@ -64,6 +66,9 @@ instance Num Word8 where
   negate x = primNeg x
   fromInteger n = fromIntOf n
 
+instance Real Word8 where
+  toDouble x = toDoubleOf x
+
 instance Integral Word8 where
   div x y = divOf x y
   mod x y = modOf x y
@@ -90,6 +95,7 @@ instance Bits Word8 where
   shiftR a n = bitShiftR a n
   testBit a i = bitTest a i
   popCount a = bitCount a
+  rotateL a n = bitRotate a n
 
 instance FiniteBits Word8 where
   finiteBitSize a = bitSize a
@@ -123,6 +129,9 @@ instance Num Word16 where
   negate x = primNeg x
   fromInteger n = fromIntOf n
 
+instance Real Word16 where
+  toDouble x = toDoubleOf x
+
 instance Integral Word16 where
   div x y = divOf x y
   mod x y = modOf x y
@@ -149,6 +158,7 @@ instance Bits Word16 where
   shiftR a n = bitShiftR a n
   testBit a i = bitTest a i
   popCount a = bitCount a
+  rotateL a n = bitRotate a n
 
 instance FiniteBits Word16 where
   finiteBitSize a = bitSize a
@@ -182,6 +192,9 @@ instance Num Word32 where
   negate x = primNeg x
   fromInteger n = fromIntOf n
 
+instance Real Word32 where
+  toDouble x = toDoubleOf x
+
 instance Integral Word32 where
   div x y = divOf x y
   mod x y = modOf x y
@@ -208,6 +221,7 @@ instance Bits Word32 where
   shiftR a n = bitShiftR a n
   testBit a i = bitTest a i
   popCount a = bitCount a
+  rotateL a n = bitRotate a n
 
 instance FiniteBits Word32 where
   finiteBitSize a = bitSize a
@@ -241,6 +255,9 @@ instance Num Word64 where
   negate x = primNeg x
   fromInteger n = fromIntOf n
 
+instance Real Word64 where
+  toDouble x = toDoubleOf x
+
 instance Integral Word64 where
   div x y = divOf x y
   mod x y = modOf x y
@@ -268,6 +285,7 @@ instance Bits Word64 where
   shiftR a n = bitShiftR a n
   testBit a i = bitTest a i
   popCount a = bitCount a
+  rotateL a n = bitRotate a n
 
 instance FiniteBits Word64 where
   finiteBitSize a = bitSize a
@@ -301,6 +319,9 @@ instance Num Word where
   negate x = primNeg x
   fromInteger n = fromIntOf n
 
+instance Real Word where
+  toDouble x = toDoubleOf x
+
 instance Integral Word where
   div x y = divOf x y
   mod x y = modOf x y
@@ -328,6 +349,7 @@ instance Bits Word where
   shiftR a n = bitShiftR a n
   testBit a i = bitTest a i
   popCount a = bitCount a
+  rotateL a n = bitRotate a n
 
 instance FiniteBits Word where
   finiteBitSize a = bitSize a

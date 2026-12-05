@@ -18,6 +18,7 @@ foreign import go "strconv.ParseInt" parseInt :: String -> Int -> Int -> Either 
 readSized :: Int -> (Int -> a) -> Int -> [Char] -> Maybe (a, [Char])
 readSized bits from = readParens (readNumber (\t -> fmap (\w -> from (toIntOf w)) (fromRight (parseInt t 10 bits))))
 foreign import go "rt_toInt" toIntOf :: a -> Int
+foreign import go "rt_integralToDouble" toDoubleOf :: a -> Double
 foreign import go "rt_quotOf" quotOf :: a -> a -> a
 foreign import go "rt_remOf" remOf :: a -> a -> a
 foreign import go "rt_divOf" divOf :: a -> a -> a
@@ -33,6 +34,7 @@ foreign import go "rt_popCount" bitCount :: a -> Int
 foreign import go "rt_bitSize" bitSize :: a -> Int
 foreign import go "rt_leadingZeros" bitLeading :: a -> Int
 foreign import go "rt_trailingZeros" bitTrailing :: a -> Int
+foreign import go "rt_rotateL" bitRotate :: a -> Int -> a
 
 -- Int8 ------------------------------------------------------------------------
 
@@ -61,6 +63,9 @@ instance Num Int8 where
   negate x = primNeg x
   fromInteger n = fromIntOf n
 
+instance Real Int8 where
+  toDouble x = toDoubleOf x
+
 instance Integral Int8 where
   div x y = divOf x y
   mod x y = modOf x y
@@ -87,6 +92,7 @@ instance Bits Int8 where
   shiftR a n = bitShiftR a n
   testBit a i = bitTest a i
   popCount a = bitCount a
+  rotateL a n = bitRotate a n
 
 instance FiniteBits Int8 where
   finiteBitSize a = bitSize a
@@ -120,6 +126,9 @@ instance Num Int16 where
   negate x = primNeg x
   fromInteger n = fromIntOf n
 
+instance Real Int16 where
+  toDouble x = toDoubleOf x
+
 instance Integral Int16 where
   div x y = divOf x y
   mod x y = modOf x y
@@ -146,6 +155,7 @@ instance Bits Int16 where
   shiftR a n = bitShiftR a n
   testBit a i = bitTest a i
   popCount a = bitCount a
+  rotateL a n = bitRotate a n
 
 instance FiniteBits Int16 where
   finiteBitSize a = bitSize a
@@ -179,6 +189,9 @@ instance Num Int32 where
   negate x = primNeg x
   fromInteger n = fromIntOf n
 
+instance Real Int32 where
+  toDouble x = toDoubleOf x
+
 instance Integral Int32 where
   div x y = divOf x y
   mod x y = modOf x y
@@ -205,6 +218,7 @@ instance Bits Int32 where
   shiftR a n = bitShiftR a n
   testBit a i = bitTest a i
   popCount a = bitCount a
+  rotateL a n = bitRotate a n
 
 instance FiniteBits Int32 where
   finiteBitSize a = bitSize a
@@ -238,6 +252,9 @@ instance Num Int64 where
   negate x = primNeg x
   fromInteger n = fromIntOf n
 
+instance Real Int64 where
+  toDouble x = toDoubleOf x
+
 instance Integral Int64 where
   div x y = divOf x y
   mod x y = modOf x y
@@ -264,6 +281,7 @@ instance Bits Int64 where
   shiftR a n = bitShiftR a n
   testBit a i = bitTest a i
   popCount a = bitCount a
+  rotateL a n = bitRotate a n
 
 instance FiniteBits Int64 where
   finiteBitSize a = bitSize a

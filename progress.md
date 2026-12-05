@@ -1263,28 +1263,28 @@ Bugs, each reproduced, and fixed (2026-12-05):
 What is left, decided one by one (2026-12-05); what Hago leaves out is under "Out of scope,
 on purpose":
 
-- [ ] **Language, small:** negative fractional literal patterns (`-1.5`); Unicode symbols in
-      operators (`⊕`); `main :: IO t` for any `t`, its result dropped; `module Main (foo)`
-      without `main` refused; a clear message for `~p` (suggesting `let (a, b) = p in ...`),
-      for a signature with a context in an expression, for `default (...)` and for a datatype
-      context (`data Ord a =>`), now bare syntax errors.
-- [ ] **Prelude:** `Floating`'s `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `asinh`,
-      `acosh`, `atanh`, and `atan2`; `recip`, `properFraction`, `(^^)`, `asTypeOf`, `FilePath`;
-      `seq` and `($!)`, documented as what they are in a strict language (`seq` forces a `Lazy`
-      value); `foldl1` and `foldr1` with a `Maybe`, as `maximum`; `putChar`, and `getChar` and
-      `readLn` with a `Maybe` at the end of input or for bad input. Document that
-      `fromInteger` takes an `Int` (a literal too big for one goes the `Integer` way) and that
-      `quotRem` and `divMod` are functions.
-- [ ] **Control.Monad:** `asum`, `msum`, and `MonadPlus` with `mzero` and `mplus` as
-      `Alternative`'s `empty` and `<|>`.
-- [ ] **Data.List:** `mapAccumL`, `mapAccumR`, `unionBy`, `intersectBy`, `deleteFirstsBy`; and
-      it re-exports the Prelude's list functions, so `L.map` and `L.foldr` work.
-- [ ] **Data.Char:** `isSeparator`, `isAsciiUpper`, `isAsciiLower`, `isLatin1`; later
-      `GeneralCategory` and `generalCategory`, from Go's tables.
-- [ ] **Data.Bits:** `rotate`, `rotateL`, `rotateR`, `instance Bits Integer`.
-- [ ] **Data.Int, Data.Word:** `Real` instances. **Data.Ratio:** `RealFrac Rational`.
-- [ ] **System.Environment:** `lookupEnv`, with a `Maybe`. **System.Exit:** `exitWith`,
-      `exitFailure` and `exitSuccess` at `IO a`.
+- [x] **Language, small** (done 2026-12-05): negative fractional literal patterns (`-1.5`);
+      Unicode symbols and punctuation in operators (`⊕`, `∘`); `main :: IO t` for any `t`,
+      its result dropped, and `main = pure ()` without a signature (its monad was ambiguous);
+      `module Main (foo)` without `main` refused; clear messages for `~p`, a context in an
+      expression's signature, `default (...)` and a context on a data type
+      (`examples/haskell-2010-syntax.hgo`, `rejected/lazy-pattern.hgo` and the others).
+- [x] **Prelude** (done 2026-12-05): the whole of `Floating`, with defaults in terms of the
+      rest for an instance of one's own (which defines `asin` or `atan`), and `atan2`;
+      `recip`, `properFraction`, `(^^)`, `asTypeOf`, `FilePath`; `seq` and `($!)`, which
+      only pass their argument on; `foldl1` and `foldr1` with a `Maybe`; `putChar`, and
+      `getChar` and `readLn` with a `Maybe`. The README says that `fromInteger` takes an `Int`
+      and that `quotRem` and `divMod` are functions (`examples/prelude-numeric.hgo`).
+- [x] **Library, small** (done 2026-12-05): `asum`, `msum`, `MonadPlus` (`mzero`, `mplus`),
+      for which a class's variable takes its kind from its superclasses when no method
+      mentions it; `mapAccumL`, `mapAccumR`, `unionBy`, `intersectBy`, `deleteFirstsBy`, and
+      `Data.List` giving the Prelude's list functions (`L.map`); `isSeparator`, `isLatin1`,
+      `isAsciiUpper`, `isAsciiLower`; `rotate`, `rotateL`, `rotateR` and `instance Bits
+      Integer`; `Real` for the integers of fixed size; `RealFrac Rational`; `lookupEnv`;
+      `exitWith`, `exitSuccess` and `exitFailure` at `IO a` (`examples/library-2010.hgo`).
+      Found on the way: generalising a top-level group bound the variables as they were
+      before solving, as local ones did (fixed for those before).
+- [ ] **Data.Char's `GeneralCategory`** and `generalCategory`, from Go's tables.
 - [ ] **Data.Ix and Data.Array,** with `deriving Ix`: immutable arrays over a vector, whose
       elements are `Lazy`, as in Haskell, so that a table defined in terms of itself works
       (dynamic programming).
