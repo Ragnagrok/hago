@@ -375,7 +375,7 @@ every name each one exports, with its type and what it does:
 | `Data.IORef` | `IORef`, a reference threads can share: `newIORef`, `readIORef`, `writeIORef`, `modifyIORef'` and `atomicModifyIORef'` (atomic) |
 | `Control.Monad.ST`, `Data.STRef` | `ST s`, `runST` (pure), `STRef` with `newSTRef`, `readSTRef`, `writeSTRef`, `modifySTRef'`; `PrimMonad`, the class of IO and `ST s` |
 | `Data.Vector.Mutable` | `MVector s a` (`IOVector a`, `STVector s a`), a Go slice changed in place: `replicate`, `generate`, `read`, `readMaybe`, `write`, `modify`, `swap`, `set`, `length`, `freeze` and `thaw` (copying to and from a `Vector`); import it qualified |
-| `Data.HashTable` | `HashTable s k v` (`IOHashTable k v`), a Go map: `new`, `fromList`, `insert`, `insertWith`, `alter`, `lookup` (with `Maybe`), `member`, `delete`, `size`, `toList`; keys are the types Go compares by value (`Key`); import it qualified |
+| `Data.HashTable` | `HashTable s k v` (`IOHashTable k v`), a Go map: `new`, `fromList`, `insert`, `insertWith`, `alter`, `lookup` (with `Maybe`), `member`, `delete`, `size`, `toList`; keys are the types Go compares by value (`Key`), and types of one field over them; import it qualified |
 
 The Prelude reads and writes files and standard input: `getContents` and `interact` (which
 read the whole input first), and `readFile`, `writeFile` and `appendFile`, which return an
@@ -909,7 +909,12 @@ main = do
   elements still undefined: `replicate` and `generate` give each one its value.
 - **The keys of a hash table are the types Go compares by value:** `Int`, `Char`, `String`,
   `Bool`, `()`, and tuples of keys, the instances of the class `Key`, which only
-  `Data.HashTable` can give. A Go map compares keys with `==`, which for a list or a tree, kept
+  `Data.HashTable` can give, and the types that wrap a key: a module may write `instance Key
+  UserId` for its `newtype UserId = UserId Int`, or `instance Key a => Key (Wrap a)` for its `data
+  Wrap a = Wrap a`, since a newtype, and a `data` of one constructor with one field that is not
+  `Lazy`, is erased and compared as what it wraps (one that contains itself is not erased, and
+  is refused).
+  A Go map compares keys with `==`, which for a list or a tree, kept
   as a pointer, is identity, and so it is for an `Integer`; a `Double` can be NaN, which is not
   equal to itself. Other keys go in a `Data.Map`. Generated generic functions take their types
   as `any`, and a Go map needs `comparable`, so the table keeps its map as an `any`: its

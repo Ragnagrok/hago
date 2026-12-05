@@ -1,0 +1,10 @@
+-- expects: a type of one field is a key when what it wraps is one, and Wrap wraps a, which is not a key unless the instance says so: write instance Key a => Key (Wrap a)
+import Data.HashTable (Key)
+
+-- Wrap [Int] would be a key: instance Key a => Key (Wrap a) is the one
+newtype Wrap a = Wrap a
+
+instance Key (Wrap a)
+
+main :: IO ()
+main = pure ()

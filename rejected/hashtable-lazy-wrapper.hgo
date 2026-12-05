@@ -1,0 +1,10 @@
+-- expects: only Data.HashTable gives instances of Key, and a module only for a type that wraps a key (a newtype, or a data type of one constructor with one field that is not Lazy): the keys are the types Go compares by value (Int, Char, String, Bool, () and tuples of them), and Go would compare others by identity; use one of those as the key, a type that wraps one, or a Data.Map
+import Data.HashTable (Key)
+
+-- a lazy field is a thunk, a pointer: the type is not erased
+data Later = Later (Lazy Int)
+
+instance Key Later
+
+main :: IO ()
+main = pure ()

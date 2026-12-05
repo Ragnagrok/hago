@@ -475,7 +475,8 @@ solveGen env gen0 = do
             throw ("no instance for Enum " ++ f ++ ": a range of floating-point numbers is not exact; map over a range of Int instead, as in map (\\i -> fromIntegral i / 10) [0 .. 10]")
           _ | c == "Data.HashTable.Key" ->
                 throw ("no instance for " ++ showPred p ++ ": the keys of a hash table are the types Go compares \
-                       \by value (Int, Char, String, Bool, () and tuples of them); use a Data.Map for other keys")
+                       \by value (Int, Char, String, Bool, () and tuples of them), and the types of one field \
+                       \that wrap one and give their own instance Key; use a Data.Map for other keys")
           _ -> do
             literal <- gets (IS.member h . stLiterals)
             throw ("no instance for " ++ showPred p ++ instanceHint literal p)

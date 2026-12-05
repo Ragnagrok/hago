@@ -1,0 +1,12 @@
+-- expects: a type of one field is a key when what it wraps is one, and Score wraps Maybe Int, which is not a key
+import qualified Data.HashTable as HashTable
+import Data.HashTable (Key)
+
+-- a Maybe is a pointer, which Go would compare by identity, and so would it
+-- through the newtype
+newtype Score = Score (Maybe Int)
+
+instance Key Score
+
+main :: IO ()
+main = pure ()

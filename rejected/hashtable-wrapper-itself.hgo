@@ -1,0 +1,11 @@
+-- expects: the type Pair contains itself, so it is not erased and Go would compare it by identity
+import Data.HashTable (Key)
+
+-- erasing Pair would make an infinite type, so it stays a struct
+newtype Pair = Pair Next
+newtype Next = Next (Pair, Int)
+
+instance Key Pair
+
+main :: IO ()
+main = pure ()

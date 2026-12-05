@@ -376,8 +376,15 @@ Next, more of Go's library (decided 2026-11-18), the easy ones first:
       1.65 s with the incremental `Data.Map` sieve; up to 10M, 2.3 s against 23 s (Go: 0.03 s).
       Frequencies of 1M numbers: `HashTable` in ST 0.33 s, `Data.Map` 1.0 s. Each operation is
       an IO action, some 60 ns; the sieve in IO takes 2 s, and 3.1 s in a program with threads.
-- [ ] **Keys that are newtypes over keys,** and maybe `Integer` (by its digits): `Key` is closed
-      for now.
+- [x] **Keys that wrap keys.** A module may give `instance Key T` for its own `T` of one
+      constructor with one field, a `newtype` or a `data` whose field is not `Lazy` (the two are
+      erased the same way), when what `T` wraps is a key given the instance's context
+      (`instance Key a => Key (Wrap a)`); erased, it is compared as what it wraps. One that
+      contains itself, through other such types too, is not erased and is refused, and so is
+      any other type (`examples/hashtable-wrapper-keys.hgo`, `rejected/hashtable-wrapper-*.hgo`,
+      `rejected/hashtable-lazy-wrapper.hgo`).
+- [ ] **`Integer` as a key,** by its digits: a `*big.Int` is compared by identity, so the table
+      would have to key it by its text, a conversion at each operation; `Data.Map` takes one now.
 - [ ] **`PrimMonad` through the transformers** (`StateT s IO`), which now have to `lift`.
 - [x] **Cheaper mutable loops.** Each read or write was an IO action allocated and run by the
       trampoline. Done by the compiler instead of the runtime: see "Actions run where they are

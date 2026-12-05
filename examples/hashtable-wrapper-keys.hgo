@@ -1,0 +1,46 @@
+-- A type that wraps a key is a key too: a newtype, or a data type of one
+-- constructor with one field, which is the same. It is erased, so Go
+-- compares it by value as it does the type it wraps.
+import Control.Monad.ST
+import qualified Data.HashTable as HashTable
+import Data.HashTable (Key)
+
+newtype UserId = UserId Int
+  deriving (Eq, Show)
+
+instance Key UserId
+
+-- a phantom type tells the keys of one table from those of another
+newtype Name t = Name String
+
+instance Key (Name t)
+
+data Admin
+
+-- a type over any key, given that it is one
+data Wrap a = Wrap a
+
+instance Key a => Key (Wrap a)
+
+visits :: [Maybe Int]
+visits = runST $ do
+  t <- HashTable.new
+  mapM_ (\i -> HashTable.insertWith (+) t (UserId (i `mod` 3)) 1) [1 .. 10]
+  mapM (HashTable.lookup t) [UserId 0, UserId 1, UserId 2, UserId 7]
+
+admins :: [Maybe Int]
+admins = runST $ do
+  t <- HashTable.fromList [(Name "ana" :: Name Admin, 1), (Name "bo", 2)]
+  -- a key made again, not the same value, is found
+  mapM (HashTable.lookup t) [Name ("an" ++ "a"), Name "cy"]
+
+wrapped :: Maybe Char
+wrapped = runST $ do
+  t <- HashTable.fromList [(Wrap (UserId 4, True), 'x')]
+  HashTable.lookup t (Wrap (UserId (2 + 2), True))
+
+main :: IO ()
+main = do
+  print visits
+  print admins
+  print wrapped

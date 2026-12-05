@@ -1298,6 +1298,28 @@ tyconId = \case
   k | Just n <- tupleArity k -> "Tup" ++ show n
   k -> k
 
+keyClass :: Name
+keyClass = "Data.HashTable.Key"
+
+-- | Whether a type is a key of a hash table, by the instances of Key and
+-- the type variables the context makes keys.
+isKey :: Env -> [Name] -> Type -> Bool
+isKey env givens = \case
+  TVar v -> v `elem` givens
+  t@(TCon k _) ->
+    or [ and [isKey env givens (substTV s p) | IsIn g [p] <- ihCtx ih, g == keyClass]
+       | ih <- instancesFor env keyClass k, [h] <- [ihHead ih], Just s <- [matchHead M.empty h t] ]
+  _ -> False
+  where
+    matchHead s h t = case (h, t) of
+      (TVar v, _) -> case M.lookup v s of
+        Nothing -> Just (M.insert v t s)
+        Just t' | t' == t -> Just s
+        _ -> Nothing
+      (TCon a as, TCon b bs) | a == b, length as == length bs -> foldM (\s' (x, y) -> matchHead s' x y) s (zip as bs)
+      (TFun a b, TFun c d) -> matchHead s a c >>= \s' -> matchHead s' b d
+      _ -> Nothing
+
 -- | At hago repl's prompt (the first argument) the expression typed, it, is
 -- generalised even when it is a plain value, so that :type shows its
 -- constraints; printing it defaults them.
@@ -1336,6 +1358,24 @@ tcModule interactive modName' before ds = do
              | d <- datas
              , let ar = M.unionsWith max [stypeArities st | ConDecl _ fs _ <- ddCons d, (_, st) <- fs] ]
       envC = envD {envCons = cons, envRecords = M.union (ckRecords before) ownRecords}
+      knownData = M.union dataInfos (ckData before)
+      -- a newtype, or a data type of one constructor with one strict field,
+      -- which is the same and erased the same way (Hago.Newtype)
+      isWrapper = \case
+        STCon n _ -> isJust (wrapperField n [])
+        _ -> False
+      -- the type such a wrapper applied to these types wraps
+      wrapperField n args = case M.lookup n knownData of
+        Just di | diForeign di == Nothing, [k] <- diCons di, Just ci <- M.lookup k cons, [(False, t)] <- ciFields ci ->
+          Just (substTV (M.fromList (zip (diParams di) args)) t)
+        _ -> Nothing
+      -- the wrappers a type is made of, through the wrappers in it
+      wrapped seen = \case
+        TCon n args
+          | n `elem` seen -> [n]
+          | Just t <- wrapperField n args -> n : wrapped (n : seen) t ++ concatMap (wrapped seen) args
+          | otherwise -> concatMap (wrapped seen) args
+        _ -> []
   -- classes
   let classDecls = [(sup, c, vs, deps, body) | DClass sup c vs deps body <- ds]
       kindOf body v = maximum (0 : [M.findWithDefault 0 v (stypeArities st) | DSig _ _ _ st <- body])
@@ -1378,11 +1418,13 @@ tcModule interactive modName' before ds = do
   instDecls <- forM [(l, ctx, c, sts, body) | DInstance l ctx c sts body <- ds] $ \(l, ctx, c, sts, body) -> atLoc l $ withCtx ("instance " ++ unqual c) $ do
     ci <- maybe (throw ("unknown class: " ++ c)) pure (M.lookup c (envClasses envCl))
     -- a Go map compares its keys with ==, which is identity for the types
-    -- kept as pointers, so the keys are the types the library chose
-    when (c == "Data.HashTable.Key" && modName' /= "Data.HashTable") $
-      throw "only Data.HashTable gives instances of Key: its keys are the types Go compares by value \
-            \(Int, Char, String, Bool, () and tuples of them), and Go would compare others by identity; \
-            \use one of those as the key, or a Data.Map"
+    -- kept as pointers, so the keys are the types the library chose, and
+    -- types that wrap them, which are erased (checked below)
+    when (c == keyClass && modName' /= "Data.HashTable" && not (any isWrapper (take 1 sts))) $
+      throw "only Data.HashTable gives instances of Key, and a module only for a type that wraps a key \
+            \(a newtype, or a data type of one constructor with one field that is not Lazy): \
+            \the keys are the types Go compares by value (Int, Char, String, Bool, () and tuples of them), \
+            \and Go would compare others by identity; use one of those as the key, a type that wraps one, or a Data.Map"
     unless (length sts == length (clsVars ci)) (throw (classArity c ci (length sts)))
     let vars = M.fromList [(v, TVar v) | st <- sts, v <- stypeVars st]
     ts <- mapM (fromSType envCl vars) sts
@@ -1422,6 +1464,25 @@ tcModule interactive modName' before ds = do
       [] -> pure ()
   let ownInsts = M.fromList [(key, ih) | (key, ih, _, _) <- instDecls]
       env0 = envCl {envInsts = M.union (ckInsts before) ownInsts}
+  -- a type that wraps another is a key when what it wraps is one, given
+  -- the instance's context, and it does not contain itself, which would
+  -- keep it a struct
+  when (modName' /= "Data.HashTable") $
+    forM_ [(ih, l) | ((c, _), ih, _, (l, _)) <- instDecls, c == keyClass] $ \(ih, l) -> atLoc l $
+      case ihHead ih of
+        [TCon n args] | Just field <- wrapperField n args -> do
+          when (n `elem` wrapped [] field) $
+            throw ("the type " ++ unqual n ++ " contains itself, so it is not erased and Go would compare it by identity")
+          let givens = [v | IsIn g [TVar v] <- ihCtx ih, g == keyClass]
+          let vs = nub (tyVarsOf field)
+              context = case [v | v <- vs, v `notElem` givens] of
+                [v] -> "Key " ++ v ++ " => "
+                more -> "(" ++ intercalate ", " ["Key " ++ v | v <- more] ++ ") => "
+          unless (isKey env0 givens field) $
+            throw ("a type of one field is a key when what it wraps is one, and " ++ unqual n ++ " wraps " ++ pretty field
+              ++ ", which is not a key"
+              ++ (if isKey env0 vs field then " unless the instance says so: write instance " ++ context ++ "Key " ++ prettyAtom (TCon n args) else ""))
+        _ -> pure ()
   -- foreign imports, signatures and bindings
   foreigns <- forM [(q, s, n, st) | DForeign q s n st <- ds] $ \(q, s, n, st) -> withCtx n $ do
     t <- fromSType env0 (rigid st) st
