@@ -83,13 +83,13 @@ builtinTypes = M.fromList
 
 builtinCons :: M.Map Name ConInfo
 builtinCons = M.fromList
-  [ ("[]", ConInfo "[]" ["a"] [] 0)
-  , (":", ConInfo "[]" ["a"] [(False, TVar "a"), (True, tList (TVar "a"))] 1)
-  , ("()", ConInfo "()" [] [] 0)
-  , ("False", ConInfo "Bool" [] [] 0)
-  , ("True", ConInfo "Bool" [] [] 1)
+  [ ("[]", ConInfo "[]" ["a"] [] 0 [] [])
+  , (":", ConInfo "[]" ["a"] [(False, TVar "a"), (True, tList (TVar "a"))] 1 [] [])
+  , ("()", ConInfo "()" [] [] 0 [] [])
+  , ("False", ConInfo "Bool" [] [] 0 [] [])
+  , ("True", ConInfo "Bool" [] [] 1 [] [])
   ]
-    `M.union` M.fromList [(k, ConInfo k vs [(False, TVar v) | v <- vs] 0) | n <- [2 .. maxTuple], let k = tupleCon n, let vs = ["t" ++ show i | i <- [1 .. n]]]
+    `M.union` M.fromList [(k, ConInfo k vs [(False, TVar v) | v <- vs] 0 [] []) | n <- [2 .. maxTuple], let k = tupleCon n, let vs = ["t" ++ show i | i <- [1 .. n]]]
 
 -- Types written by the programmer -----------------------------------------------
 
@@ -169,10 +169,12 @@ tooBig :: Int -> String
 tooBig n = "a tuple has at most " ++ show maxTuple ++ " elements, and this one has " ++ show n ++ ": use a record instead"
 
 -- | Field types (lazy ones wrapped in Lazy) and result type, for given type arguments.
+-- | A constructor's fields and result at these types: its type's
+-- parameters, then (for one that hides types) what it hides.
 conSig :: ConInfo -> [Type] -> ([Type], Type)
-conSig ci targs = (map field (ciFields ci), TCon (ciType ci) targs)
+conSig ci targs = (map field (ciFields ci), TCon (ciType ci) (take (length (ciParams ci)) targs))
   where
-    s = M.fromList (zip (ciParams ci) targs)
+    s = M.fromList (zip (ciParams ci ++ ciExists ci) targs)
     field (lz, t) = (if lz then tLazy else id) (substT s t)
 
 -- Records ---------------------------------------------------------------------------
@@ -423,9 +425,14 @@ infer env e = case e of
       _ -> pure (c, t)
   ECon k -> do
     ci <- lookupCon env k
-    targs <- mapM (const fresh) (ciParams ci)
+    targs <- mapM (const fresh) (ciParams ci ++ ciExists ci)
     let (fs, r) = conSig ci targs
         t = foldr TFun r fs
+        s = M.fromList (zip (ciParams ci ++ ciExists ci) targs)
+    -- what a constructor says of the types it hides must hold where a value
+    -- is made; nothing is kept in the value, since every type the program
+    -- hides there is known when it is compiled (see Hago.Specialize)
+    forM_ (ciContext ci) $ \(IsIn c ts) -> newHole (IsIn c (map (substT s) ts))
     pure (CCon k targs t, t)
   ELit (LInt n) -> do
     t <- fresh
@@ -789,8 +796,7 @@ check env e expected = do
       let several = length alts > 1 && and [isJust (firstLoc p) | Alt p _ <- alts]
       (cs, ts) <- infer env s
       rows <- forM alts $ \(Alt p r) -> do
-        (cp, bs) <- checkPat env p ts
-        (binds, guards) <- checkRhs several (extend env bs) r ex
+        ((cp, _), (binds, guards)) <- withHidden env (checkPat env p ts) (\env' (_, bs) -> checkRhs several (extend env' bs) r ex) ex
         pure (CRow [cp] binds guards)
       -- a pattern binding and a pattern bound with <- are cases too
       let what = case s of
@@ -940,10 +946,11 @@ checkPat env p t = do
       when (length ps /= length (ciFields ci)) $
         throw ("constructor " ++ k ++ " expects " ++ show (length (ciFields ci)) ++ " arguments")
       targs <- mapM (const fresh) (ciParams ci)
-      let (fs, r) = conSig ci targs
+      hidden <- if null (ciExists ci) then pure [] else openHidden k ci
+      let (fs, r) = conSig ci (targs ++ hidden)
       unify t' r
       subs <- zipWithM (checkPat env) ps fs
-      pure (CPCon k targs (map fst subs), concatMap snd subs)
+      pure (CPCon k (targs ++ hidden) (map fst subs), concatMap snd subs)
     -- C { x = p }: the other fields are not looked at; C {} is any C
     (PRec k fps, _) -> do
       ci <- lookupCon env k
@@ -954,6 +961,57 @@ checkPat env p t = do
         [] -> pure ()
       let ps = if null fps then map (const PWild) (ciFields ci) else [maybe PWild id (lookup l fps) | l <- labels]
       checkPat env (PCon k ps) t'
+
+-- | The types a constructor's pattern opens: new rigid variables, and its
+-- context given on them for what the pattern leads to (see 'withHidden').
+openHidden :: Name -> ConInfo -> TC [Type]
+openHidden k ci =
+  gets stHidden >>= \case
+    Nothing -> throw ("a constructor that hides types, as " ++ unqual k ++ " does, is matched in a case \
+                      \or a function's clause, which can use what it hides: match it there")
+    Just acc -> do
+      n <- next
+      let sks = map (hiddenVar n) (ciExists ci)
+          s = M.fromList (zip (ciExists ci) (map TVar sks))
+          givens = [(IsIn c (map (substT s) ts), hiddenVar n ("d" ++ show j)) | (j, IsIn c ts) <- zip [0 :: Int ..] (ciContext ci)]
+      modify (\st -> st {stHidden = Just (acc ++ [Hidden sks givens k])})
+      pure (map TVar sks)
+
+-- | Patterns, where constructors that hide types may be matched, and then
+-- what they lead to, given what those constructors say of what they hide;
+-- which must not leave it: the type of the result, ty, and those of the
+-- variables around may not mention it.
+withHidden :: Env -> TC a -> (Env -> a -> TC b) -> Type -> TC (a, b)
+withHidden env pats body ty = do
+  saved <- gets stHidden
+  modify (\st -> st {stHidden = Just []})
+  p <- pats
+  opened <- gets (fromMaybe [] . stHidden)
+  modify (\st -> st {stHidden = saved})
+  let givens = withSupers env [(g, DParam d) | h <- opened, (g, d) <- hGivens h]
+      env' = env {envGivens = envGivens env ++ givens}
+      skolems = concatMap hSkolems opened
+  before <- gets (S.fromList . map (\(h, _, _) -> h) . stWanted)
+  b <- body env' p
+  unless (null opened) $ do
+    -- what the body asks of the hidden types only the match's context can
+    -- give: solved here, where it is given; the rest waits as usual
+    ws <- gets stWanted
+    zonked <- forM ws $ \w@(h, IsIn _ ts, _) -> (,) w <$> fmap (\ts' -> not (S.member h before) && any (`elem` skolems) (concatMap tyVarsOf ts')) (mapM zonkT ts)
+    let (here, rest) = L.partition snd zonked
+    unless (null here) $ do
+      modify (\st -> st {stWanted = map fst here})
+      _ <- solve env' M.empty
+      modify (\st -> st {stWanted = map fst rest ++ stWanted st})
+    out <- zonkT ty
+    around <- mapM zonkT (envMono env)
+    forM_ opened $ \h -> forM_ (hSkolems h) $ \v ->
+      when (v `elem` concatMap tyVarsOf (out : around)) $
+        throw ("the type that " ++ unqual (hCon h) ++ " hides cannot leave the match that opens it: \
+               \what it holds can be used there, by what " ++ unqual (hCon h) ++ "'s context says of it, \
+               \but it cannot be given out (nor by a pattern binding, as let " ++ unqual (hCon h) ++ " x = e, \
+               \whose variables are the match's results: match it with case)")
+  pure (p, b)
 
 -- | A right-hand side; several when it is one of several alternatives or
 -- clauses of the program.
@@ -1059,8 +1117,12 @@ localBinds env0 ds = do
           ownOnly (IsIn _ ts) = all (\t -> all (`elem` gen) (metas t) && null (tyVarsOf t)) ts
           -- a value without parameters is generalised only if its signature
           -- asks for it, as Haskell's monomorphism restriction says
+          -- inside a match of a constructor that hides types, a function that
+          -- mentions them stays where it is: its copies are made with the
+          -- match's (see Hago.Specialize)
+          hiddenHere = any (any isHiddenVar . tyVarsOf) (zts ++ envTs)
           liftable = not (null gen) && and [ar > 0 || M.member n sigs | ((n, _), (ar, _)) <- zip members results] && all ownOnly newPreds
-            && not (any (`elem` ns) (coreBinders bodies))
+            && not (any (`elem` ns) (coreBinders bodies)) && not hiddenHere
           local = (envG, acc ++ [CBind n t ar body | ((n, t), (ar, body)) <- zip (zip ns tys) results])
       if not liftable then pure local else do
         -- the local variables the group uses, in a fixed order
@@ -1214,8 +1276,7 @@ tcClauses env cs t = do
       (ps, r) <- peel ar t
       let names = ["_arg" ++ show i | i <- [0 .. ar - 1]]
       rows <- forM cs $ \(Clause pats rhs) -> do
-        res <- zipWithM (checkPat env) pats ps
-        (bs, alts) <- checkRhs (length cs > 1) (extend env (concatMap snd res)) rhs r
+        (res, (bs, alts)) <- withHidden env (zipWithM (checkPat env) pats ps) (\env' res -> checkRhs (length cs > 1) (extend env' (concatMap snd res)) rhs r) r
         pure (CRow (map fst res) bs alts)
       let scruts = zipWith (\n p -> CVar n (Inst [] []) p) names ps
       atLoc (firstLoc cs) (covered env "the clauses do not cover every case" rows ar)
@@ -1434,8 +1495,13 @@ tcModule interactive modName' before ds = do
       _ -> throw "a newtype has one constructor with one field"
     cs <- forM (zip [0 ..] (ddCons d)) $ \(i, ConDecl k fields labels) -> do
       noRepeats ("declared in " ++ unqual k) labels
-      fts <- mapM (\(lz, st) -> (,) lz <$> fromSType envD (M.fromList [(p, TVar p) | p <- ps]) st) fields
-      pure (k, ConInfo n ps fts i, labels)
+      -- the types an existential constructor hides are variables of its
+      -- fields too, and its context speaks of them
+      let (hidden, hctx) = fromMaybe ([], []) (lookup k (ddExists d))
+          vars = M.fromList [(p, TVar p) | p <- ps ++ hidden]
+      fts <- mapM (\(lz, st) -> (,) lz <$> fromSType envD vars st) fields
+      preds <- forM hctx $ \(c, sts) -> IsIn c <$> mapM (fromSType envD vars) sts
+      pure (k, ConInfo n ps fts i hidden preds, labels)
     -- a field in several constructors must be the same in all of them
     let uses = M.fromListWith (flip (++)) [(l, [(k, j, f)]) | (k, ci, ls) <- cs, (j, l, f) <- zip3 [0 ..] ls (ciFields ci)]
     fields <- forM (M.toList uses) $ \(l, us) -> case nub [f | (_, _, f) <- us] of

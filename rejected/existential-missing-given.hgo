@@ -1,0 +1,10 @@
+-- expects: no instance for (Eq a)
+-- The hidden type has what the constructor's context says, and nothing more.
+data Showy where
+  Showy :: Show a => a -> Showy
+
+f :: Showy -> Bool
+f (Showy x) = x == x
+
+main :: IO ()
+main = print (f (Showy 'c'))

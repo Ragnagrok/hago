@@ -1,0 +1,8 @@
+-- expects: do not refine them
+-- A constructor's result is the type with its parameters as they are.
+data Expr a where
+  IntE :: Int -> Expr Int
+  BoolE :: Bool -> Expr Bool
+
+main :: IO ()
+main = putStrLn "x"

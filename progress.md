@@ -1007,15 +1007,30 @@ Next, tools around the language, in this order:
 Next, the language: what building real programs found missing, and what was talked about on
 2026-11-26. Not decided or ordered yet:
 
-- [ ] **GADTs,** for a typed syntax tree (`data Expr a where Lit :: Show a => a -> Expr a;
-      Cmp :: (Ord b, Show b) => CmpOp -> Expr b -> Expr b -> Expr Bool; ...`), which without
-      them is an untyped tree behind a phantom type and a run-time check. Two parts:
-      type refinement in the checker, and constraints kept in a constructor (`Cmp`'s `b` is
-      existential), whose dictionaries must travel in the value, against Hago's rule that
-      specialisation leaves none; GHC keeps them there. Existential types come with it.
+- [x] **Existential types,** the first part of GADTs, with their syntax: `data Shape where
+      Shape :: HasArea a => a -> Shape`. Decided with the user: a closed world, without
+      dictionaries. The checker gives a match on such a constructor rigid types for the hidden
+      ones and the context as given constraints, solves there the constraints that speak of
+      them, and refuses a hidden type that leaves the match (in its result, or in a variable
+      from outside). A lambda's pattern cannot open one, and a local function that speaks of a
+      hidden type is not lifted. The specialiser collects the types each constructor is given
+      (`K#0`, `K#1`, ..., a Go type each), copies a match's alternative for each with the
+      types and instances in place, and goes over the program again until no copy makes a type
+      not seen before; one that never settles (`Showy [x]` from `Showy x`) is refused, and so
+      is a value made at a type not known there. Not derived. hago check now specialises a
+      program too, for those errors. `:info` and hago doc show such a type in GADT syntax, and
+      hago fmt lays the block out (a `deriving` in its column). On the way: a value bound with
+      `<-` of a data type kept as a Go interface was declared with its constructor's struct
+      type, which Go refused in a match on it.
+- [ ] **GADTs' type refinement,** for a typed syntax tree (`data Expr a where IntE :: Int ->
+      Expr Int; Cmp :: (Ord b, Show b) => CmpOp -> Expr b -> Expr b -> Expr Bool; ...`),
+      which without it is an untyped tree behind a phantom type and a run-time check. The
+      existential part (`Cmp`'s `b`) is there; what is missing is a result type other than the
+      type's parameters, and the equalities a match on it gives.
 - [ ] **Rank-N types.** Not needed so far: `runST` has a rule of its own, and a lens library can
-      use `data Lens s a = Lens (s -> a) (a -> s -> s)`. Like GADTs, they would bring back
-      dictionaries where the function given is not known.
+      use `data Lens s a = Lens (s -> a) (a -> s -> s)`. Unlike existential types, whose types
+      the whole program shows, they would bring back dictionaries where the function given is
+      not known.
 - [x] **`FlexibleInstances`.** An instance's type may be a constructor applied to any types:
       `instance C [Int]` and `instance C [Bool]`, `instance Num (Length Meters)`, with
       contexts. The instances of a class for a constructor are kept by the constructor and

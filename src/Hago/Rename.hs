@@ -302,7 +302,8 @@ topDecl sc = \case
     cons' <- forM (ddCons d) $ \(ConDecl k fs ls) ->
       ConDecl (own sc k) <$> mapM (\(lz, t) -> (,) lz <$> rnType sc' t) fs <*> pure ls
     derivs <- mapM (resolveType sc') (ddDeriving d)
-    pure (DData d {ddName = own sc (ddName d), ddCons = cons', ddDeriving = derivs})
+    exists <- forM (ddExists d) $ \(k, (vs, ctx)) -> (,) (own sc k) . (,) vs <$> rnContext sc' ctx
+    pure (DData d {ddName = own sc (ddName d), ddCons = cons', ddDeriving = derivs, ddExists = exists})
   DType n ps t -> DType (own sc n) ps <$> rnType sc t
   DSig l ns ctx t -> let sc' = sc {scLoc = Just l} in DSig l (map (own sc) ns) <$> rnContext sc' ctx <*> rnType sc' t
   DBind n cs -> DBind (own sc n) <$> mapM (rnClause sc) cs

@@ -1,0 +1,10 @@
+-- expects: got the hidden a
+-- A type a pattern hides is known only inside the match that opens it.
+data Showy where
+  Showy :: Show a => a -> Showy
+
+open :: Showy -> a
+open (Showy x) = x
+
+main :: IO ()
+main = putStrLn "x"

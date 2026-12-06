@@ -8,6 +8,7 @@ module Hago.TcMonad where
 import Control.Monad
 import Control.Monad.Except
 import Control.Monad.State
+import Data.Char (isAlpha, isDigit)
 import Data.Data (Data)
 import qualified Data.IntMap as IM
 import qualified Data.IntSet as IS
@@ -58,6 +59,9 @@ data St = St
   , stArg :: Maybe String                  -- ^ which argument of which function is being checked, for an error to say
   , stArgOf :: IM.IntMap String            -- ^ that, for each waiting constraint that arose in an argument
   , stLiterals :: IS.IntSet                -- ^ the constraints of the literals with a decimal point, for an error's hint
+  , stHidden :: Maybe [Hidden]
+    -- ^ what the patterns being checked open of constructors that hide types;
+    -- Nothing where none may be matched (a lambda's patterns)
   , stBigLiterals :: [(Maybe Loc, Type, Integer)] -- ^ the integer literals too big for an Int, with their types, which must not be Int
   , stIn :: [Name]                         -- ^ the definitions being checked, innermost first
   , stReports :: [TcErr]                   -- ^ the holes reported so far, last first: errors once the module is checked
@@ -66,11 +70,24 @@ data St = St
   , stFields :: M.Map Name [Name]          -- ^ the record types whose fields are visible here, by field
   }
 
+-- | What a pattern of an existential constructor opens: the rigid type
+-- variables that stand for what it hides, the constraints its context gives
+-- on them with the names of their dictionaries, and the constructor.
+data Hidden = Hidden {hSkolems :: [Name], hGivens :: [(Pred, Name)], hCon :: Name}
+
+-- | The name of the rigid variable for the hidden type v of the n-th
+-- pattern that opens one, which errors show as v ('pretty').
+hiddenVar :: Int -> Name -> Name
+hiddenVar n v = "ex'" ++ show n ++ "'" ++ v
+
+isHiddenVar :: Name -> Bool
+isHiddenVar = isPrefixOf "ex'"
+
 -- | The state checking starts from.
 initialSt :: Bool -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> St
 initialSt marks m spelt fields = St
   { stNext = 0, stSub = IM.empty, stWanted = [], stSolved = IM.empty, stLoc = Nothing, stLifted = []
-  , stModule = m, stSpellings = spelt, stHoles = [], stArg = Nothing, stArgOf = IM.empty, stLiterals = IS.empty, stBigLiterals = [], stIn = []
+  , stModule = m, stSpellings = spelt, stHoles = [], stArg = Nothing, stArgOf = IM.empty, stLiterals = IS.empty, stHidden = Nothing, stBigLiterals = [], stIn = []
   , stReports = [], stDebug = [], stFields = fields, stMarks = marks }
 
 -- | A hole, _ or _name where an expression goes: where, its name, its type,
@@ -181,8 +198,12 @@ unifyIn whole x y = do
       let wholeTypes
             | (wx, wy) == (x', y') = ""
             | otherwise = "\n\nThe whole types:\n\n    expected: " ++ shown wy wx ++ "\n         got: " ++ shown wx wy
-          -- two types of the same name, from different modules, are told apart
-          shown a b = if pretty a == pretty b then prettyWith id a else pretty a
+          -- two types of the same name, from different modules, are told
+          -- apart, and so is a hidden type from a variable of its name
+          shown a b
+            | pretty a /= pretty b = pretty a
+            | hidden a = "the hidden " ++ pretty a
+            | otherwise = prettyWith id a
       throw ("type mismatch: expected " ++ shown y' x' ++ ", got " ++ shown x' y' ++ wholeTypes ++ mismatchHint x' y')
     -- what turns one into the other, for mixes common enough to name
     mismatchHint got want = case hint of
@@ -190,6 +211,10 @@ unifyIn whole x y = do
       h -> "\n\nHint: " ++ h
       where
         hint
+          | hidden got || hidden want =
+              let v = pretty (if hidden got then got else want)
+               in v ++ " here is a type a constructor's pattern hides (an existential type): it is known only inside \
+                  \the match that opens it, which can use it as the constructor's context says, but cannot give it out."
           | isString got && listLike want || isString want && listLike got =
               "a String is not a list: unpack turns it into a [Char], and pack turns one back."
           | TCon "Maybe" [t] <- got, t == want =
@@ -214,6 +239,9 @@ unifyIn whole x y = do
       TMeta _ -> False
       TVar _ -> False
       _ -> True
+    hidden = \case
+      TVar v -> isHiddenVar v
+      _ -> False
     isString t = t == TCon "String" []
     listLike = \case
       TCon "[]" [_] -> True
@@ -262,7 +290,11 @@ instantiate (Forall vs ps t) = do
 -- | An environment where the given constraints, and their superclasses, are
 -- available as dictionary parameters.
 withGivens :: Env -> [Pred] -> Env
-withGivens env ps = env {envGivens = concatMap close [(p, DParam (dictName p)) | p <- ps]}
+withGivens env ps = env {envGivens = withSupers env [(p, DParam (dictName p)) | p <- ps]}
+
+-- | Given constraints, and their superclasses, each with its dictionary.
+withSupers :: Env -> [(Pred, Dict)] -> [(Pred, Dict)]
+withSupers env = concatMap close
   where
     close (p@(IsIn c ts), d) =
       (p, d) : concat
@@ -303,6 +335,19 @@ predTexts f = \case
   IsIn c ts : rest -> unwords (unqual c : map (prettyAtom . f) ts) : predTexts f rest
 
 -- | A context as written: "", "Eq a => ", "(Eq a, Show a) => ".
+-- | A constructor's signature, as a data type with where declares it: K ::
+-- Show b => a -> b -> T a. The types with a constructor that hides one are
+-- shown so, since their other form has no place for the context.
+conSignature :: Name -> [Name] -> Name -> ConInfo -> String
+conSignature t params k ci =
+  named ++ " :: " ++ contextText id (ciContext ci)
+    ++ pretty (foldr TFun (TCon t (map TVar params)) [if lz then TCon "Lazy" [ft] else ft | (lz, ft) <- ciFields ci])
+  where
+    base = unqual k
+    named = case base of
+      c : _ | not (isAlpha c) -> "(" ++ base ++ ")"
+      _ -> base
+
 contextText :: (Type -> Type) -> [Pred] -> String
 contextText f ps = case predTexts f ps of
   [] -> ""
@@ -573,7 +618,9 @@ pretty = prettyWith unqual
 prettyWith :: (Name -> String) -> Type -> String
 prettyWith named = go (0 :: Int)
   where
-    go _ (TVar v) = v
+    go _ (TVar v)
+      | isHiddenVar v = drop 1 (dropWhile isDigit (drop 3 v))
+      | otherwise = v
     go _ (TMeta _) = "_"
     go _ (TCon "[]" [t]) = "[" ++ go 0 t ++ "]"
     go _ (TCon c ts) | take 2 c == "(,", length ts == length c - 1 = "(" ++ intercalate ", " (map (go 0) ts) ++ ")"

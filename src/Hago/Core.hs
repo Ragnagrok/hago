@@ -310,8 +310,10 @@ data CStmt
 data ConInfo = ConInfo
   { ciType :: Name
   , ciParams :: [Name]
-  , ciFields :: [(Bool, Type)]   -- ^ (lazy?, field type over ciParams)
+  , ciFields :: [(Bool, Type)]   -- ^ (lazy?, field type over ciParams and ciExists)
   , ciTag :: Int
+  , ciExists :: [Name]           -- ^ the type variables of the fields the type hides (existential)
+  , ciContext :: [Pred]          -- ^ what the constructor says of them, which a match on it gives
   }
   deriving (Show, Data)
 

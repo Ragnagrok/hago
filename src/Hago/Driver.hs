@@ -26,7 +26,7 @@ import Hago.Eta (etaValues)
 import Hago.Specialize (specialize)
 import Hago.Syntax
 import Hago.Typecheck (Checked (..), instanceText, overlappingHeads, programOf, typecheckModule)
-import Hago.Core (ClassInfo (..), reachableFromMain)
+import Hago.Core (ClassInfo (..), Program, reachableFromMain)
 import Hago.TcMonad (InstHead (..))
 import System.Directory (doesFileExist, getCurrentDirectory)
 import System.Environment (lookupEnv)
@@ -312,7 +312,7 @@ checkFile dirs file = do
       "Main" -> do
         checked <- checkProgram dirs M.empty file
         either (const (pure ())) warnDebug checked
-        pure (checked >>= duplicateInstances file . map snd)
+        pure (checked >>= fmap (const ()) . specializeProgram file)
       name -> fmap (const ()) <$> checkUnits ("Prelude.hgo", preludeSource) M.empty name (rootOf name : dirs) file
   either (fmap Left . quoteSource) (pure . Right) result
   where
@@ -368,10 +368,18 @@ duplicateInstances file checked =
 
 generateProgram :: Lines -> FilePath -> [(Name, Checked)] -> Either String String
 generateProgram lns file modules = do
+  prog <- specializeProgram file modules
+  pure (generate runtime lns (reachableFromMain (floatStatics (liftLocals (inlineSmall (etaValues (eraseNewtypes prog)))))))
+
+-- | The checked program as one, specialised: what hago build makes Go of,
+-- and where hago check finds the errors only the whole program shows (the
+-- types an existential constructor holds).
+specializeProgram :: FilePath -> [(Name, Checked)] -> Either String Program
+specializeProgram file modules = do
   let checked = map snd modules
   duplicateInstances file checked
-  prog <- either (Left . ((file ++ ": ") ++)) Right (specialize (sinkLocals (programOf (mconcat checked))))
-  pure (generate runtime lns (reachableFromMain (floatStatics (liftLocals (inlineSmall (etaValues (eraseNewtypes prog)))))))
+  -- an error with a place of its own keeps it; any other is the program's
+  either (\e -> Left (maybe (file ++ ": " ++ e) (const e) (location e))) Right (specialize (sinkLocals (programOf (mconcat checked))))
 
 -- | Compiles each module, dependencies first, reusing what the cache keeps
 -- for a module whose source and imports have not changed. Each module is

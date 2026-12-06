@@ -1,0 +1,7 @@
+-- expects: the context of a constructor speaks of the types its fields hide
+-- A constraint on the type's parameters goes on the functions that need it.
+data T a where
+  T :: Show a => a -> T a
+
+main :: IO ()
+main = putStrLn "x"

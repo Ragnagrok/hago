@@ -46,6 +46,10 @@ expandDeriving imported ds = do
 
 instanceFor :: (Name -> Int) -> DataDecl -> Name -> Either String Decl
 instanceFor precedenceOf d cls = either (Left . ((showLoc (ddLoc d) ++ ": cannot derive " ++ unqual cls ++ " for " ++ unqual n ++ ": ") ++)) Right $
+  if not (null (ddExists d))
+    then Left ("its constructor " ++ concatMap (unqual . fst) (take 1 (ddExists d)) ++ " hides a type (an existential type), \
+               \whose values a derived instance cannot compare, show or read: write the instance, as the constructor's context allows")
+    else
   if null cons && cls /= "Bounded" then emptyInstance else
   case cls of
     "Eq" -> plainInstance [DBind "==" (eqClauses cons)]

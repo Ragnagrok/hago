@@ -309,10 +309,61 @@ dataDecl = do
     \put the constraint on the functions that need it"
   name <- conId <?> "the type's name"
   params <- many varId
+  case nt of
+    False -> gadtDecl l name params <|> plainData l name params nt
+    True -> plainData l name params nt
+
+-- | data T a where K :: ctx => t1 -> t2 -> T a, a constructor a line: its
+-- fields' types and T a, of which the result must be T with its parameters
+-- as they are (the types are not refined: these are GADTs' syntax for
+-- existential types, whose fields have type variables T does not, which a
+-- value hides with what the context says of them).
+gadtDecl :: Loc -> Name -> [Name] -> Parser Decl
+gadtDecl l name params = do
+  key "where"
+  items <- block ((Left <$> derivingClause) <|> (Right <$> conSig <?> "a constructor's signature"))
+  -- checked once the block is read, so that the error is the refusal alone
+  sigs <- forM [sig | Right sig <- items] $ \(pos, ks, ctx, t) -> do
+    let (args, res) = splitArgs t
+        fields = map lazyField args
+        hidden = nub [v | (_, f) <- fields, v <- stypeVars f, v `notElem` params]
+        refuseAt msg = setPosition pos >> fail msg
+    when (res /= STCon name (map STVar params)) $
+      refuseAt ("a constructor of " ++ name ++ " gives " ++ unwords (name : params) ++ ", with its parameters as they are: \
+                \Hago's GADTs hide types (existential types) and do not refine them")
+    unless (all (\(_, ts) -> all (`elem` hidden) (concatMap stypeVars ts)) ctx) $
+      refuseAt "the context of a constructor speaks of the types its fields hide, not of the type's parameters: \
+               \put a constraint on those on the functions that need it"
+    pure [(ConDecl k fields [], if null hidden then Nothing else Just (k, (hidden, ctx))) | k <- ks]
+  after <- option [] derivingClause
+  let cons = concat sigs
+  pure (DData (DataDecl name params (map fst cons) (concat [d | Left d <- items] ++ after) False l Nothing [e | (_, Just e) <- cons]))
+  where
+    conSig = do
+      pos <- getPosition
+      ks <- (conId <|> try (parens conSym)) `sepBy1` special ","
+      key "::"
+      ctx <- context
+      t <- pType
+      pure (pos, ks, ctx, t)
+    splitArgs = \case
+      STFun a b -> let (as, r) = splitArgs b in (a : as, r)
+      t -> ([], t)
+    stypeVars = \case
+      STVar v -> [v]
+      STCon _ ts -> concatMap stypeVars ts
+      STFun a b -> stypeVars a ++ stypeVars b
+      STApp h ts -> stypeVars h ++ concatMap stypeVars ts
+
+plainData :: Loc -> Name -> [Name] -> Bool -> Parser Decl
+plainData l name params nt = do
   -- data Void, with no constructors (EmptyDataDecls); a newtype has one
   cons <- (if nt then id else option []) (key "=" *> (conDecl <?> "a constructor") `sepBy1` key "|")
-  derivs <- option [] (key "deriving" >> ((pure <$> conId) <|> parens (conId `sepBy` special ",")))
-  pure (DData (DataDecl name params cons derivs nt l Nothing))
+  derivs <- option [] derivingClause
+  pure (DData (DataDecl name params cons derivs nt l Nothing []))
+
+derivingClause :: Parser [Name]
+derivingClause = key "deriving" >> ((pure <$> conId) <|> parens (conId `sepBy` special ","))
 
 typeDecl :: Parser Decl
 typeDecl = do
@@ -436,7 +487,7 @@ foreignDecl = do
       -- foreign import go type "*net/http.Request" Request
       name <- conId
       params <- many varId
-      pure (DData (DataDecl name params [] [] False l (Just sym)))
+      pure (DData (DataDecl name params [] [] False l (Just sym) []))
     else do
       name <- var
       key "::"

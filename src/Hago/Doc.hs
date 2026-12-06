@@ -19,7 +19,7 @@ import Hago.Core (ClassInfo (..), ConInfo (..), DataInfo (..), Pred (..), Scheme
 import Hago.Lexer (Tok (..), Token (..), lexer)
 import Hago.Rename (Renamed (..), Table (..), builtins, moduleQualify)
 import Hago.Syntax
-import Hago.TcMonad (InstHead (..), Record (..), contextText, pretty, prettyAtom)
+import Hago.TcMonad (InstHead (..), Record (..), conSignature, contextText, pretty, prettyAtom)
 import Hago.Typecheck (Checked (..), primSchemes)
 
 -- | A module of the library: its name, file, source, and what compiling it
@@ -132,7 +132,10 @@ moduleDoc allChecked origins (name, path, src, iface) =
             let keyword = if diNewtype d then "newtype" else "data"
                 lhs = unwords (keyword : n : diParams d)
                 cons = [constructor i k | k <- diCons d, exported k]
+                shownCons = [(k, ci) | k <- diCons d, exported k, Just ci <- [M.lookup k (ckCons allChecked)]]
              in case cons of
+                  _ | any (not . null . ciExists . snd) shownCons ->
+                        (lhs ++ " where") : ["  " ++ conSignature i (diParams d) k ci | (k, ci) <- shownCons]
                   [] -> [lhs]
                   _ | length (lhs ++ concat cons) + 3 * length cons <= 90 -> [lhs ++ " = " ++ intercalate " | " cons]
                   c : cs -> lhs : ("  = " ++ c) : map ("  | " ++) cs

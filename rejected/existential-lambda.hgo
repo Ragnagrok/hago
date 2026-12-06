@@ -1,0 +1,7 @@
+-- expects: is matched in a case or a function's clause
+-- A lambda's pattern cannot open an existential constructor.
+data Showy where
+  Showy :: Show a => a -> Showy
+
+main :: IO ()
+main = mapM_ (\(Showy x) -> print x) [Showy 'a']

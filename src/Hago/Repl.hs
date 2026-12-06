@@ -27,7 +27,7 @@ import Hago.Driver (Virtual, checkProgram, checkProgramExports, generateProgram,
 import Hago.Parser (parseModule)
 import Hago.Rename (Renamed (..), Table (..))
 import Hago.Syntax
-import Hago.TcMonad (contextText, prettyAtom, pretty, prettyScheme, prettySchemeWith, prettyWith)
+import Hago.TcMonad (conSignature, contextText, prettyAtom, pretty, prettyScheme, prettySchemeWith, prettyWith)
 import Hago.Typecheck (Checked (..), primSchemes)
 import System.Directory (XdgDirectory (..), createDirectoryIfMissing, getTemporaryDirectory, getXdgDirectory, removeDirectoryRecursive, removeFile)
 import System.FilePath (takeBaseName, takeDirectory, (</>))
@@ -1000,16 +1000,21 @@ info s typed = do
 -- | A data type, a type synonym or a class, as it could be declared.
 describeType :: Checked -> M.Map Name ([Name], SType) -> Maybe [Name] -> Name -> [String]
 describeType everything syns visible t = case (M.lookup t (ckData everything), M.lookup t syns, M.lookup t (ckClasses everything)) of
-  (Just d, _, _) -> [dataLine everything visible t d]
+  (Just d, _, _) -> dataLines everything visible t d
   (_, Just (ps, st), _) -> ["type " ++ unwords (unqual t : ps) ++ " = " ++ prettySType st]
   (_, _, Just ci) -> classLines t ci
   _ -> []
 
-dataLine :: Checked -> Maybe [Name] -> Name -> DataInfo -> String
-dataLine everything visible t d = case diForeign d of
-  Just sym -> "foreign import go type " ++ show sym ++ " " ++ unwords (unqual t : diParams d)
-  Nothing -> keyword ++ unwords (unqual t : diParams d) ++ constructors
+dataLines :: Checked -> Maybe [Name] -> Name -> DataInfo -> [String]
+dataLines everything visible t d = case diForeign d of
+  Just sym -> ["foreign import go type " ++ show sym ++ " " ++ unwords (unqual t : diParams d)]
+  Nothing
+    | any hides shown ->
+        (keyword ++ unwords (unqual t : diParams d) ++ " where")
+          : ["  " ++ conSignature t (diParams d) k ci | k <- shown, Just ci <- [M.lookup k (ckCons everything)]]
+    | otherwise -> [keyword ++ unwords (unqual t : diParams d) ++ constructors]
   where
+    hides k = maybe False (not . null . ciExists) (M.lookup k (ckCons everything))
     keyword = if diNewtype d then "newtype " else "data "
     shown = [k | k <- diCons d, maybe True (k `elem`) visible]
     constructors

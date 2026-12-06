@@ -376,14 +376,15 @@ blockColAt env laid b = case M.lookup b (eBlocks env) of
 
 -- | The least column of a block for each line that ends it by being less
 -- indented: one more than the line's, or the same for a where, which ends a
--- block in its column.
+-- block in its column, and for the deriving of a data type's constructors
+-- given by their signatures, which can be one of them.
 endersOf :: Env -> Laid -> Int -> [Int]
 endersOf env laid b =
-  [ indentOf env laid l + (if startsWithWhere l then 0 else 1)
+  [ indentOf env laid l + (if startsWithKey l then 0 else 1)
   | l <- M.findWithDefault [] b (eClosers env) ]
   where
-    startsWithWhere l = case M.lookup l (eLines env) of
-      Just (Items is) | ITok {iTok = TKey "where"} : _ <- filter isTok is -> True
+    startsWithKey l = case M.lookup l (eLines env) of
+      Just (Items is) | ITok {iTok = TKey k} : _ <- filter isTok is -> k `elem` ["where", "deriving"]
       _ -> False
 
 -- | A comment on a line of its own: at the indentation of the code line after

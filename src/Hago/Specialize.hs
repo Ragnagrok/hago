@@ -25,7 +25,8 @@ import qualified Data.Map as M
 import Data.Maybe (fromMaybe)
 import qualified Data.Set as S
 import Hago.Core
-import Hago.Syntax (Lit (..), Loc, Name, tupleArity)
+import Hago.Syntax (Lit (..), Loc, Name, showLoc, tupleArity, unqual)
+import Hago.TcMonad (pretty)
 
 -- | Something compiled to a Go function or variable.
 data Ent = Ent
@@ -49,7 +50,16 @@ data SS = SS
   , ssJobs :: Int
   , ssPlain :: S.Set Name     -- ^ functions that need no copy, emitted or about to be
   , ssPlainQueue :: [Ent]
+  , ssPacked :: Packed       -- ^ the types each constructor that hides types holds somewhere
   }
+
+-- | For each constructor that hides types (an existential one), the types
+-- the program makes values of it with, each a constructor of its own after
+-- specialisation: K#0, K#1...
+type Packed = M.Map Name [[Type]]
+
+packedName :: Name -> Int -> Name
+packedName k i = k ++ "#" ++ show i
 
 type SM = StateT SS (Either String)
 
@@ -63,8 +73,54 @@ data RC = RC
 instMethodName :: Name -> Name -> Name
 instMethodName i m = i ++ "_m_" ++ m
 
+-- | A program is specialised until the types its existential constructors
+-- hold are all known: a match on one has a copy of its alternative for each
+-- type made anywhere, and a copy can make a value with a type not seen
+-- before, so it runs again with what it found, until nothing new is.
 specialize :: Program -> Either String Program
-specialize prog = do
+specialize prog = go (10 :: Int) M.empty
+  where
+    go n packed = do
+      (prog', packed') <- specializeWith packed prog
+      if packed' == packed
+        then pure (withPacked packed prog')
+        else if n > 1 then go (n - 1) packed' else Left (endless packed packed')
+    -- the constructor still given new types, as Showy [x] in a match on
+    -- Showy x makes [a] from each a, and [[a]] from that
+    endless old new = case [(k, ts) | (k, tss) <- M.toList new, ts <- tss, ts `notElem` M.findWithDefault [] k old] of
+      (k, ts) : _ ->
+        "the types " ++ unqual k ++ " hides never end: each pass over the program makes it hold one more, as "
+          ++ intercalate ", " (map pretty ts)
+          ++ ". A match on " ++ unqual k ++ " has a copy for each type it holds, and one of the copies makes a "
+          ++ unqual k ++ " of a type larger than the one it opened"
+      [] -> "the types existential constructors hold never settle"
+
+-- | The program with each existential constructor replaced in its type by
+-- one of its own for each type it holds, and the constructors' tags renumbered.
+withPacked :: Packed -> Program -> Program
+withPacked packed prog = prog {progCons = tagged, progData = datas}
+  where
+    datas = M.map retag (progData prog)
+    cons = M.union packedCons (progCons prog)
+    -- each constructor of a type whose constructors changed, at its place
+    tagged = M.union
+      (M.fromList [(k, ci {ciTag = i}) | (n, di) <- M.toList datas, any hides (maybe [] diCons (M.lookup n (progData prog))), (i, k) <- zip [0 ..] (diCons di), Just ci <- [M.lookup k cons]])
+      cons
+
+    packedCons = M.fromList
+      [ (packedName k i, ConInfo (ciType ci) (ciParams ci) [(lz, substTV s t) | (lz, t) <- ciFields ci] 0 [] [])
+      | (k, packs) <- M.toList packed, Just ci <- [M.lookup k (progCons prog)]
+      , (i, hs) <- zip [0 ..] packs, let s = M.fromList (zip (ciExists ci) hs) ]
+    retag di
+      | any hides (diCons di) = di {diCons = concatMap expand (diCons di)}
+      | otherwise = di
+    hides k = maybe False (not . null . ciExists) (M.lookup k (progCons prog))
+    expand k
+      | hides k = [packedName k i | i <- [0 .. length (M.findWithDefault [] k packed) - 1]]
+      | otherwise = [k]
+
+specializeWith :: Packed -> Program -> Either String (Program, Packed)
+specializeWith seed prog = do
   let sub = progSubst prog
       classes = progClasses prog
       instMap = M.fromList [(instId i, i) | i <- progInsts prog]
@@ -132,7 +188,20 @@ specialize prog = do
                 (Nothing, _)
                   | M.member x ents -> useEnt x ts' ds' t'
                   | otherwise -> pure (CVar x (Inst ts' ds') t')
-        CCon k ts t -> pure (CCon k (map (ty rc) ts) (ty rc t))
+        CCon k ts t
+          -- a value of a constructor that hides types: the constructor of
+          -- the types it holds here
+          | Just ci <- M.lookup k (progCons prog), not (null (ciExists ci)) -> do
+              let (ps, hs) = splitAt (length (ciParams ci)) (map (ty rc) ts)
+              unless (all known hs) $
+                lift (Left (maybe "" ((++ ": ") . showLoc) (eLoc (rcCur rc)) ++ "in " ++ unqual (eName (rcCur rc)) ++ ": "
+                  ++ unqual (eName (rcCur rc)) ++ " makes " ++ unqual k ++ " values of a type it is given, and the type "
+                  ++ unqual k ++ " hides must be known where its value is made: a match on " ++ unqual k
+                  ++ " has a copy for each type it holds. A class constraint on that type in "
+                  ++ unqual (eName (rcCur rc)) ++ "'s signature has it copied for each type it is used at"))
+              i <- packIndex k hs
+              pure (CCon (packedName k i) ps (ty rc t))
+          | otherwise -> pure (CCon k (map (ty rc) ts) (ty rc t))
         CLit l -> pure (CLit l)
         -- literals at Int, Double and Float are Go literals; elsewhere, a call
         CNum n t d -> case ty rc t of
@@ -150,7 +219,7 @@ specialize prog = do
         CLet bs b t -> do
           let rc' = locals rc [n | CBind n _ _ _ <- bs]
           CLet <$> mapM (rwBind rc') bs <*> rw rc' b <*> pure (ty rc t)
-        CMatch ss rows t -> CMatch <$> mapM (rw rc) ss <*> mapM (rwRow rc) rows <*> pure (ty rc t)
+        CMatch ss rows t -> CMatch <$> mapM (rw rc) ss <*> (concat <$> mapM (openRow rc) rows) <*> pure (ty rc t)
         CIf a b c t -> CIf <$> rw rc a <*> rw rc b <*> rw rc c <*> pure (ty rc t)
         CDelay t e -> CDelay (ty rc t) <$> rw rc e
         CForce e -> CForce <$> rw rc e
@@ -159,6 +228,87 @@ specialize prog = do
           _ -> rw rc (desugarDo m d r ss)
 
       rwBind rc (CBind n t ar b) = CBind n (ty rc t) ar <$> rw rc b
+
+      -- a row whose patterns open constructors that hide types: a copy for
+      -- each type each holds somewhere, with the hidden types those, and
+      -- what the constructor's context gave their instances
+      openRow rc row@(CRow pats bs gs) = do
+        packed <- gets ssPacked
+        let opens = concatMap (openings packed) pats
+        if null opens then pure <$> rwRow rc row else do
+          combos <- lift (mapM (choices rc) opens)
+          forM (sequence combos) $ \chosen -> do
+            let tsub = M.unions [t | (_, t, _) <- chosen]
+                dsub = M.unions [d | (_, _, d) <- chosen]
+                rc' = rc {rcTy = M.union tsub (rcTy rc), rcDict = M.union dsub (rcDict rc)}
+                pats' = map (renameOpened (M.fromList [(sk, k) | ((sk, k), _, _) <- chosen])) pats
+            rwRow rc' (CRow pats' bs gs)
+
+      -- the existential constructors a pattern opens: the first rigid
+      -- variable each stands for (which names it), the constructor, and
+      -- the types those variables are
+      openings packed = \case
+        CPCon k ts ps
+          | Just ci <- M.lookup k (progCons prog), not (null (ciExists ci)) ->
+              let hs = drop (length (ciParams ci)) ts
+               in (k, ci, [v | TVar v <- hs], M.findWithDefault [] k packed) : concatMap (openings packed) ps
+        CPCon _ _ ps -> concatMap (openings packed) ps
+        CPAs _ _ p -> openings packed p
+        CPForce p -> openings packed p
+        _ -> []
+
+      -- for one opening, each type it may hold: the name of its packed
+      -- constructor, the hidden variables as those types, and the
+      -- dictionaries of its context at them
+      choices rc (k, ci, sks, packs) = forM (zip [0 :: Int ..] packs) $ \(i, hs) -> do
+        let tsub = M.fromList (zip sks hs)
+            s = M.fromList (zip (ciExists ci) hs)
+            prefix = case sks of
+              v : _ -> takeWhile (/= '\'') (drop 3 v)
+              [] -> ""
+        ds <- forM (zip [0 :: Int ..] (ciContext ci)) $ \(j, IsIn c pts) -> do
+          d <- resolveInst (IsIn c (map (ty rc . substTV s) pts))
+          pure ("ex'" ++ prefix ++ "'d" ++ show j, d)
+        pure ((firstOr sks, packedName k i), tsub, M.fromList ds)
+      firstOr = \case
+        v : _ -> v
+        [] -> ""
+
+      -- the pattern with each opened constructor the packed one chosen,
+      -- told apart by its first hidden variable
+      renameOpened chosen = \case
+        CPCon k ts ps
+          | Just ci <- M.lookup k (progCons prog), not (null (ciExists ci))
+          , TVar v : _ <- drop (length (ciParams ci)) ts, Just k' <- M.lookup v chosen ->
+              CPCon k' (take (length (ciParams ci)) ts) (map (renameOpened chosen) ps)
+        CPCon k ts ps -> CPCon k ts (map (renameOpened chosen) ps)
+        CPAs x t p -> CPAs x t (renameOpened chosen p)
+        CPForce p -> CPForce (renameOpened chosen p)
+        p -> p
+
+      -- the instance of a class at concrete types, as the type checker
+      -- would have found it
+      resolveInst :: Pred -> Either String Dict
+      resolveInst p@(IsIn c ts) =
+        case [(inst, m) | inst <- progInsts prog, instClass inst == c, Just m <- [matchTypes (instHead inst) ts]] of
+          (inst, m) : _ -> DInst (instId inst) [M.findWithDefault tUnit v m | v <- instVars inst]
+            <$> mapM (\(IsIn c' pts) -> resolveInst (IsIn c' (map (norm . substTV m) pts))) (instCtx inst)
+          [] -> Left ("no instance for " ++ c ++ " " ++ unwords (map show ts) ++ " for a type an existential constructor holds (" ++ show p ++ ")")
+
+      packIndex k hs = do
+        packed <- gets ssPacked
+        let packs = M.findWithDefault [] k packed
+        case lookup hs (zip packs [0 ..]) of
+          Just i -> pure i
+          Nothing -> do
+            modify (\st -> st {ssPacked = M.insert k (packs ++ [hs]) packed})
+            pure (length packs)
+
+      known t = case t of
+        TCon _ ts -> all known ts
+        TFun a b -> known a && known b
+        TApp f x -> known f && known x
+        _ -> False
 
       rwRow rc (CRow pats bs gs) = do
         let rc1 = locals rc (concatMap patVars pats)
@@ -317,12 +467,14 @@ specialize prog = do
 
   final <- execStateT
     (mapM_ needPlain roots >> mainAtUnit >> drain)
-    (SS M.empty (M.keysSet ents) [] [] 0 S.empty [])
-  pure prog
-    { progBinds = reverse (ssOut final)
-    -- no dictionary is left at run time
-    , progInsts = []
-    }
+    (SS M.empty (M.keysSet ents) [] [] 0 S.empty [] seed)
+  pure
+    ( prog
+        { progBinds = reverse (ssOut final)
+        -- no dictionary is left at run time
+        , progInsts = []
+        }
+    , ssPacked final )
   where
     missing m t =
       let n = arrows t
@@ -342,6 +494,21 @@ specialize prog = do
       TFun a b -> hasMeta a || hasMeta b
       TApp f x -> hasMeta f || hasMeta x
       TVar _ -> False
+
+-- | The types of an instance's head matched against concrete ones: what its
+-- variables are.
+matchTypes :: [Type] -> [Type] -> Maybe (M.Map Name Type)
+matchTypes hs ts = foldM (\m (h, t) -> go m h t) M.empty (zip hs ts)
+  where
+    go m h t = case (h, t) of
+      (TVar v, _) -> case M.lookup v m of
+        Nothing -> Just (M.insert v t m)
+        Just t' | t' == t -> Just m
+        _ -> Nothing
+      (TCon a as, TCon b bs) | a == b, length as == length bs -> foldM (\m' (x, y) -> go m' x y) m (zip as bs)
+      (TFun a b, TFun c d) -> go m a c >>= \m' -> go m' b d
+      (TApp f x, TApp g y) -> go m f g >>= \m' -> go m' x y
+      _ -> Nothing
 
 -- | @do@ in a monad other than IO, as calls to (>>=).
 desugarDo :: Type -> Dict -> Type -> [CStmt] -> CExpr

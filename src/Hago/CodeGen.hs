@@ -377,9 +377,10 @@ mangle n
       , (':', "colon"), ('^', "caret"), ('%', "pct"), ('@', "at"), ('#', "hash"), ('?', "qm")
       , ('~', "tilde"), ('\\', "bslash") ]
 
--- | A constructor's part of its struct name: without its module, operators spelled out.
+-- | A constructor's part of its struct name: without its module, operators
+-- spelled out, and the # of an existential constructor's copies (K#0) too.
 conSuffix :: Name -> String
-conSuffix k = let b = unqual k in if isSymbolic b then mangle b else b
+conSuffix k = let b = unqual k in if isSymbolic b then mangle b else concatMap (\c -> if c == '#' then "_hash" else [c]) b
 
 -- | Operators and operator constructors, as opposed to alphanumeric names.
 isSymbolic :: Name -> Bool
@@ -1980,7 +1981,14 @@ genRun ctx k e = case e of
     finish v = case k of
       RReturn _ -> ["return " ++ v]
       RDiscard -> ["_ = " ++ v]
-      RBind x _ -> [mangle x ++ " := " ++ v, "_ = " ++ mangle x]
+      -- a constructor's Go value has its struct type, where a match on
+      -- the name needs the interface of its data type
+      RBind x t
+        | isInterface t -> ["var " ++ mangle x ++ " " ++ goTy ctx t ++ " = " ++ v, "_ = " ++ mangle x]
+        | otherwise -> [mangle x ++ " := " ++ v, "_ = " ++ mangle x]
+    isInterface t = case t of
+      TCon c _ | Just di <- M.lookup c (progData (cxProg ctx)) -> M.notMember c (cxUnboxed ctx) && length (diCons di) > 1
+      _ -> False
     finishValue v = case k of
       RDiscard | v == "struct{}{}" -> []
       _ -> finish v

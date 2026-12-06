@@ -1,0 +1,11 @@
+-- expects: the types Showy hides never end
+-- Each copy of the match makes Showy hold a larger type than it opened.
+data Showy where
+  Showy :: Show a => a -> Showy
+
+deeper :: Showy -> Showy
+deeper (Showy x) = Showy [x]
+
+main :: IO ()
+main = case deeper (Showy 'c') of
+  Showy x -> print x

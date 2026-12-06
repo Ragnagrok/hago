@@ -1,0 +1,11 @@
+-- expects: makes Any values of a type it is given
+-- Any's matches are compiled to one copy for each type it holds, so each must be known.
+data Any where
+  Any :: a -> Any
+
+wrap :: a -> Any
+wrap x = Any x
+
+main :: IO ()
+main = case wrap 'c' of
+  Any _ -> putStrLn "x"

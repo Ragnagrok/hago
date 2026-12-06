@@ -1,0 +1,10 @@
+-- expects: the type that Showy hides cannot leave the match that opens it
+-- Neither can a value of it, as the result of the match.
+data Showy where
+  Showy :: Show a => a -> Showy
+
+main :: IO ()
+main = do
+  let y = case Showy 'c' of
+        Showy x -> x
+  print y

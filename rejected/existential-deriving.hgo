@@ -1,0 +1,8 @@
+-- expects: cannot derive Show for Showy: its constructor Showy hides a type
+-- A derived instance cannot see what a constructor hides.
+data Showy where
+  Showy :: Show a => a -> Showy
+  deriving (Show)
+
+main :: IO ()
+main = putStrLn "x"

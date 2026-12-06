@@ -220,6 +220,36 @@ Classes compile by **specialisation**, as in Rust and MLton:
   monomorphic value would be. Only a use inside a generic function, at that function's own type
   variable, still recomputes it, because Go has no generic variables.
 
+### Existential types
+
+A constructor can hide the type of a field, with what a class says of it. It is declared
+with the syntax of Haskell's GADTs, a constructor a line with its signature:
+
+```haskell
+data Shape where
+  Shape :: HasArea a => a -> Shape
+
+describe :: Shape -> String
+describe (Shape x) = name x ++ " of area " ++ show (area x)
+
+shapes = [Shape (Circle 1), Shape (Square 2)]   -- circles and squares in one list
+```
+
+A match on `Shape` can use what it holds as the context says, and nothing more: its type
+cannot leave the match, and only a `case`, a function's clause or `p <- e` in a `do` opens
+it, not a lambda or a pattern binding (`let Shape x = s`). The context speaks of the hidden types only, and
+the result is the type with its parameters as they are (`Box a`, never `Box Int`): Hago's
+GADTs hide types but do not refine them. A type with a constructor that hides one is not
+derived; its instances are written, from what the context gives.
+
+**They compile without dictionaries, too.** Hago sees the whole program, so it knows every
+type each constructor is given: `Shape` becomes one Go type for each (a `Circle` in a
+`Shape`, a `Square` in a `Shape`), and a match on it a copy of the alternative for each, with
+`area` called directly. The price is that a value must be made where its type is known, at
+a concrete type or in a function with a constraint on it (which has a copy for each type),
+and that a match on one cannot make a larger type from the one it opens (`Shape [x]` from
+`Shape x`), which would make types without end. `examples/existentials.hgo` shows them.
+
 ## A hierarchy without Haskell's mistakes
 
 The Prelude keeps Haskell's classes, but not the decisions that Haskell itself had to undo or
@@ -1292,6 +1322,8 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
   local helper can be used at several types and have constraints. Go function literals cannot
   be generic, so such a function moves to the top level, taking the local variables it uses as
   extra parameters.
+- Existential types, declared as GADTs are (`data Shape where Shape :: HasArea a => a ->
+  Shape`), and compiled without dictionaries.
 - `foreign import go`, and `foreign import go type`.
 - Threads, MVars, Go's channels and `select`, `async`, and `parMap`.
 - Cleanups that run when an action fails or the program exits (`bracket`, `finally`), and
@@ -1302,6 +1334,8 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
 **Missing**
 - **Polymorphic recursion through a constraint** (a function that calls itself at a bigger
   type) cannot be specialised, and is rejected.
+- **GADTs do not refine types:** a constructor's result is its type with the parameters as
+  they are, so `data Expr a where IntE :: Int -> Expr Int` is refused. They hide types only.
 - **`String` is Go's `string`, not `[Char]`.** Convert with `pack` and `unpack`.
 - **There is no package manager,** and the Go output is one file: specialisation needs the
   whole program, so only the type checking of each module is kept between compilations.

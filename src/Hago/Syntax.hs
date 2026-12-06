@@ -121,6 +121,10 @@ data DataDecl = DataDecl
   , ddForeign :: Maybe String
     -- ^ a Go type declared with @foreign import go type@: no constructors,
     -- and values only Go functions make
+  , ddExists :: [(Name, ([Name], Context))]
+    -- ^ the constructors that hide types (existential), with the type
+    -- variables of their fields that the type does not have, and what the
+    -- context says of them: @K :: Show b => b -> T@ hides b
   }
   deriving (Eq, Show, Data)
 
