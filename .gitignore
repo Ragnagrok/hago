@@ -2,5 +2,6 @@ dist-newstyle/
 *.go
 !runtime/*.go
 !bench/*.go
+!bench/parsec/*.go
 !search-path/glue/*.go
 .hago-run-*/
