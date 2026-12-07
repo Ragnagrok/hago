@@ -2,11 +2,19 @@
 -- ("Strictly Pretty", 2000): a group is printed flat when it fits in what is
 -- left of the line, and the choice is made by measuring instead of by building
 -- both layouts lazily.
+--
+--   list ds = group (nest 2 (text "[" <> linebreak <> vsep (punctuate (text ",") ds)) <> linebreak <> text "]")
+--   render 80 (list (map text ["1", "2", "3"]))   -- "[1, 2, 3]"
+--   render 4 (list (map text ["1", "2", "3"]))    -- "[\n  1,\n  2,\n  3\n]"
 module Text.Pretty
-  ( Doc, text, line, linebreak, nest, group, hsep, punctuate, layout, render
+  ( Doc, text, line, linebreak, softline, softbreak, nest, group, (<+>)
+  , hsep, vsep, sep, hcat, vcat, cat, punctuate, enclose, parens, brackets, braces
+  , layout, render
   ) where
 
 import qualified Data.String as S
+
+infixr 6 <+>
 
 -- Line s is a line break, or s where its group is printed flat.
 data Doc = Nil | Text String | Line String | Cat Doc Doc | Nest Int Doc | Group Doc
@@ -34,10 +42,57 @@ nest i d = Nest i d
 group :: Doc -> Doc
 group d = Group d
 
+-- A space, or a line break where the line is full.
+softline :: Doc
+softline = Group line
+
+-- Nothing, or a line break where the line is full.
+softbreak :: Doc
+softbreak = Group linebreak
+
+-- Side by side, with a space between.
+(<+>) :: Doc -> Doc -> Doc
+a <+> b = a <> text " " <> b
+
+-- Joined by what is between each two.
+joinWith :: Doc -> [Doc] -> Doc
+joinWith _ [] = Nil
+joinWith _ [d] = d
+joinWith s (d : ds) = d <> s <> joinWith s ds
+
+-- On one line, with spaces between.
 hsep :: [Doc] -> Doc
-hsep [] = Nil
-hsep [d] = d
-hsep (d : ds) = d <> text " " <> hsep ds
+hsep ds = joinWith (text " ") ds
+
+-- One under the other, or, in a group that fits on the line, side by side
+-- with spaces between.
+vsep :: [Doc] -> Doc
+vsep ds = joinWith line ds
+
+-- On one line with spaces between if they all fit, else one under the other.
+sep :: [Doc] -> Doc
+sep ds = Group (vsep ds)
+
+-- On one line, nothing between.
+hcat :: [Doc] -> Doc
+hcat ds = joinWith Nil ds
+
+-- One under the other, or, in a group that fits on the line, side by side.
+vcat :: [Doc] -> Doc
+vcat ds = joinWith linebreak ds
+
+-- On one line, nothing between, if they all fit, else one under the other.
+cat :: [Doc] -> Doc
+cat ds = Group (vcat ds)
+
+-- d between l and r.
+enclose :: Doc -> Doc -> Doc -> Doc
+enclose l r d = l <> d <> r
+
+parens, brackets, braces :: Doc -> Doc
+parens d = enclose (text "(") (text ")") d
+brackets d = enclose (text "[") (text "]") d
+braces d = enclose (text "{") (text "}") d
 
 punctuate :: Doc -> [Doc] -> [Doc]
 punctuate _ [] = []

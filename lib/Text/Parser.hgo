@@ -1,7 +1,12 @@
 -- Parser combinators in the style of Parsec: a parser that fails after
 -- consuming input does not let <|> try the next one, so a choice looks at one
 -- character and errors point at the place where the input went wrong. An
--- error lists everything that would have been accepted there.
+-- error lists everything that would have been accepted there; try lets a
+-- choice go back to where an alternative began.
+--
+--   value = (\c -> ord c - ord '0') <$> digit
+--   total = chainl1 value ((+) <$ char '+')
+--   parse total "1+2+3"   -- Right 6
 --
 -- The input is a String, read from the front with Data.String.uncons and
 -- span, which take no copy: unpacking it into a [Char] first made parsing
@@ -9,7 +14,10 @@
 module Text.Parser
   ( Parser, Pos (..), ParseError (..), parse, showError
   , satisfy, takeWhileP, takeWhile1P, match, char, string, eof, oneOf, noneOf, label, (<?>)
-  , many, some, skipMany, sepBy, sepBy1, between, option, spaces, count
+  , anyChar, digit, letter, alphaNum, upper, lower, newline, spaces
+  , try, lookAhead, notFollowedBy, choice
+  , many, some, skipMany, skipSome, manyTill, sepBy, sepBy1, sepEndBy, sepEndBy1, endBy
+  , between, option, count, chainl1, chainr1
   ) where
 
 import qualified Data.String as S
@@ -21,6 +29,7 @@ data Pos = Pos { line :: Int, column :: Int } deriving (Eq, Ord, Show)
 -- The input left where the error is: only its first character is shown, but
 -- keeping it costs nothing, as it shares the text being parsed.
 data ParseError = ParseError { at :: Pos, expected :: [String], left :: String }
+  deriving (Eq, Show)
 
 -- What a parser gives: its value, or Nothing if it failed; the input left
 -- after it, or where it failed; and what would have been accepted there,
@@ -224,3 +233,97 @@ count n p = sequenceA (replicate n p)
 -- White space is never what an error says was expected.
 spaces :: Parser ()
 spaces = () <$ takeWhileP Nothing isSpace
+
+anyChar :: Parser Char
+anyChar = satisfy (\_ -> True) <?> "any character"
+
+digit :: Parser Char
+digit = satisfy isDigit <?> "a digit"
+
+letter :: Parser Char
+letter = satisfy isAlpha <?> "a letter"
+
+alphaNum :: Parser Char
+alphaNum = satisfy isAlphaNum <?> "a letter or a digit"
+
+upper :: Parser Char
+upper = satisfy isUpper <?> "an upper case letter"
+
+lower :: Parser Char
+lower = satisfy isLower <?> "a lower case letter"
+
+newline :: Parser Char
+newline = char '\n' <?> "a new line"
+
+-- Combinators -----------------------------------------------------------------
+
+-- p, but when it fails after consuming input, as if it had consumed none,
+-- so that <|> tries the next alternative from where p began. What p
+-- expected past that place is dropped, as the error is at the place it
+-- began: label the try with what it looks for (try p <?> "a keyword").
+try :: Parser a -> Parser a
+try p = Parser (\s -> case runP p s of
+  Reply Nothing rest e -> Reply Nothing s (if rest == s then e else [])
+  other -> other)
+
+-- p's value, without consuming the input: what follows is parsed from the
+-- same place. A p that fails after consuming still fails so.
+lookAhead :: Parser a -> Parser a
+lookAhead p = Parser (\s -> case runP p s of
+  Reply (Just x) _ _ -> Reply (Just x) s []
+  other -> other)
+
+-- Succeeds, consuming nothing, where p fails: keyword <* notFollowedBy
+-- alphaNum takes "let" but not the start of "letter".
+notFollowedBy :: Parser a -> Parser ()
+notFollowedBy p = Parser (\s -> case runP p s of
+  Reply (Just _) _ _ -> Reply Nothing s []
+  Reply Nothing _ _ -> Reply (Just ()) s [])
+
+-- The first of the parsers that succeeds, tried as <|> does.
+choice :: [Parser a] -> Parser a
+choice ps = foldr (<|>) empty ps
+
+-- One or more, without keeping what p returns.
+skipSome :: Parser a -> Parser ()
+skipSome p = p *> skipMany p
+
+-- p, zero or more times, until end succeeds, which consumes what it
+-- matches: manyTill anyChar (string "-->") reads a comment and its end.
+manyTill :: Parser a -> Parser e -> Parser [a]
+manyTill p end = Parser (\s -> go [] s)
+  where
+    go acc s = case runP end s of
+      Reply (Just _) rest e -> Reply (Just (reverse acc)) rest e
+      Reply Nothing rest1 e1
+        | rest1 /= s -> Reply Nothing rest1 e1
+        | otherwise -> case runP p s of
+          Reply (Just x) rest _
+            | rest /= s -> go (x : acc) rest
+            | otherwise -> error "manyTill: the parser succeeded without consuming input"
+          Reply Nothing rest2 e2 -> Reply Nothing rest2 (after s e1 rest2 e2)
+
+-- Separated by sep, and maybe ended by one too: 1,2,3 and 1,2,3, alike.
+sepEndBy :: Parser a -> Parser s -> Parser [a]
+sepEndBy p sep = sepEndBy1 p sep <|> pure []
+
+sepEndBy1 :: Parser a -> Parser s -> Parser [a]
+sepEndBy1 p sep = do
+  x <- p
+  (sep *> fmap (x :) (sepEndBy p sep)) <|> pure [x]
+
+-- Each ended by sep: statements and their semicolons.
+endBy :: Parser a -> Parser s -> Parser [a]
+endBy p sep = many (p <* sep)
+
+-- One or more p separated by op, whose functions combine them from the left:
+-- chainl1 number ((-) <$ char '-') reads 10-2-3 as (10-2)-3.
+chainl1 :: Parser a -> Parser (a -> a -> a) -> Parser a
+chainl1 p op = p >>= rest
+  where
+    rest x = (op >>= \f -> p >>= \y -> rest (f x y)) <|> pure x
+
+-- The same, from the right: chainr1 number ((^) <$ char '^') reads 2^3^2 as
+-- 2^(3^2).
+chainr1 :: Parser a -> Parser (a -> a -> a) -> Parser a
+chainr1 p op = p >>= \x -> (op >>= \f -> fmap (f x) (chainr1 p op)) <|> pure x

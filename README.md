@@ -393,6 +393,8 @@ every name each one exports, with its type and what it does:
 | `Data.Complex` | `Complex a` (`x :+ y`): `Num`, `Fractional`, `Floating`, `realPart`, `magnitude`, `phase`, `polar`, `mkPolar`, `cis`, `conjugate` |
 | `Data.Ratio` | `Rational` (Go's `*big.Rat`), exact: `%`, `numerator`, `denominator`, `Num`, `Fractional`, `fromRational`, `toRational` |
 | `Data.String.Builder` | `Builder`, a `Monoid` of pieces joined in one pass by `toString`, for long texts built from many pieces |
+| `Text.Parser` | parser combinators as Parsec's, whose errors say where and what was expected there: `satisfy`, `char`, `string`, `takeWhileP`, `many`, `sepBy`, `between`, `try`, `lookAhead`, `notFollowedBy`, `manyTill`, `chainl1`, `chainr1`, `<?>`, `parse`, `showError` |
+| `Text.Pretty` | Wadler's pretty printer: `text`, `line`, `nest`, `group`, `<+>`, `vsep`, `sep`, `punctuate`, `parens`; `render` puts on one line each group that fits in the width |
 | `Text.Regex` | Go's `regexp` (RE2, linear time): `compile`, `matches`, `find`, `findAll`, `groups`, `replaceAll` (with `$1`), `replaceAllWith`, `split`; import it qualified |
 | `Data.Time` | Go's `time.Time`: `getCurrentTime`, `diffSeconds`, `addSeconds`, `format` and `parse` with Go's layouts, `year`, `month`, `day`... |
 | `Crypto.Hash`, `Data.Encoding` | `sha1`, `sha256`, `sha512` in hexadecimal; `base64Encode`, `base64Decode`, `hexEncode`, `hexDecode` |
@@ -1271,8 +1273,8 @@ The `examples/` folder has lazy lists, ADTs with pattern matching and guards, ty
 monads (State, Maybe, Either, lists, reader, writer, Traversable), monad transformers, modules,
 records, newtypes, tuples, ranges, list comprehensions, calls to Go, files, and loops.
 `examples/json.hgo` is a bigger program: a JSON parser with errors that say where and what was
-expected (`examples/Text/Parser.hgo`, Parsec-style combinators) and a pretty printer
-(`examples/Text/Pretty.hgo`, Wadler's, in Lindig's strict form); given a file
+expected (the library's `Text.Parser`, Parsec-style combinators) and a pretty printer
+(`Text.Pretty`, Wadler's, in Lindig's strict form); given a file
 (`hago run examples/json.hgo FILE`), it pretty prints it, as `jq .` does. Each example has an `.out` file with its expected output. The `rejected/` folder has
 programs the type checker must refuse, each with the error it expects.
 

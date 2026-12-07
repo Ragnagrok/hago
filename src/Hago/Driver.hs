@@ -63,6 +63,8 @@ libraryModules = M.fromList
   , ("Debug.Trace", $(embedFile "lib/Debug/Trace.hgo"))
   , ("Data.Time", $(embedFile "lib/Data/Time.hgo"))
   , ("Text.Regex", $(embedFile "lib/Text/Regex.hgo"))
+  , ("Text.Parser", $(embedFile "lib/Text/Parser.hgo"))
+  , ("Text.Pretty", $(embedFile "lib/Text/Pretty.hgo"))
   , ("Data.String.Builder", $(embedFile "lib/Data/String/Builder.hgo"))
   , ("Crypto.Hash", $(embedFile "lib/Crypto/Hash.hgo"))
   , ("Data.Encoding", $(embedFile "lib/Data/Encoding.hgo"))

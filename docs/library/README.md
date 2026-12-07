@@ -61,4 +61,6 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [System.IO](System.IO.md) | Handles: the standard ones, and files opened to be read a line at a time or written in pieces. |
 | [System.Process](System.Process.md) | Running other programs. |
 | [System.Random](System.Random.md) | Pseudo-random numbers. |
+| [Text.Parser](Text.Parser.md) | Parser combinators in the style of Parsec: a parser that fails after consuming input does not let <\|> try the next one, so a choice looks at one character and errors point at the place where the input went wrong. |
+| [Text.Pretty](Text.Pretty.md) | Wadler's pretty printer, in the form Lindig gave it for strict languages ("Strictly Pretty", 2000): a group is printed flat when it fits in what is left of the line, and the choice is made by measuring instead of by building both layouts lazily. |
 | [Text.Regex](Text.Regex.md) | Regular expressions, Go's regexp: the syntax of RE2, as Go documents it. |

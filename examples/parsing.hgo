@@ -1,0 +1,81 @@
+-- A small language parsed with Text.Parser and printed with Text.Pretty:
+-- operators to the left (chainl1) and to the right (chainr1), keywords that
+-- are not the start of a name (try and notFollowedBy), and errors that say
+-- where the input went wrong and what was expected there.
+
+import Text.Parser
+import Text.Pretty
+
+data Expr = Num Int | Var String | Bin Char Expr Expr | Let String Expr Expr
+
+lexeme :: Parser a -> Parser a
+lexeme p = p <* spaces
+
+symbol :: Char -> Parser Char
+symbol c = lexeme (char c)
+
+keyword :: String -> Parser String
+keyword k = lexeme (try (string k <* notFollowedBy alphaNum) <?> show k)
+
+identifier :: Parser String
+identifier = lexeme (try (do
+  notFollowedBy (keyword "let" <|> keyword "in")
+  takeWhile1P (Just "a name") isAlpha) <?> "a name")
+
+expr :: Parser Expr
+expr = letExpr <|> sumE
+
+letExpr :: Parser Expr
+letExpr = do
+  _ <- keyword "let"
+  v <- identifier
+  _ <- symbol '='
+  e <- expr
+  _ <- keyword "in"
+  Let v e <$> expr
+
+sumE :: Parser Expr
+sumE = chainl1 term (Bin <$> (symbol '+' <|> symbol '-'))
+
+term :: Parser Expr
+term = chainr1 atom (Bin <$> symbol '^')
+
+atom :: Parser Expr
+atom = choice
+  [ Num . read' <$> lexeme (some digit)
+  , Var <$> identifier
+  , between (symbol '(') (symbol ')') expr
+  ]
+  where
+    read' ds = foldl (\n d -> n * 10 + ord d - ord '0') 0 ds
+
+eval :: [(String, Int)] -> Expr -> Int
+eval env e = case e of
+  Num n -> n
+  Var v -> maybe 0 id (lookup v env)
+  Bin '+' a b -> eval env a + eval env b
+  Bin '-' a b -> eval env a - eval env b
+  Bin _ a b -> eval env a ^ eval env b
+  Let v a b -> eval ((v, eval env a) : env) b
+
+doc :: Expr -> Doc
+doc e = case e of
+  Num n -> text (show n)
+  Var v -> text v
+  Bin o a b -> parens (sep [doc a, text (pack [o]) <+> doc b])
+  Let v a b -> group (nest 2 (text "let" <+> text v <+> text "=" <> line <> doc a) <> line <> text "in" <+> doc b)
+
+main :: IO ()
+main = do
+  let srcs = ["1 + 2 - 3", "2 ^ 3 ^ 2", "let x = 4 in x + letter", "let lettuce = 1 in lettuce + 10 - (2 + 3)", "1 + ", "let in 3", "(1 + 2"]
+  mapM_ (\s -> case parse (spaces *> expr <* eof) s of
+    Left err -> putStrLn (s ++ " => " ++ showError err)
+    Right e -> do
+      putStrLn (s ++ " => " ++ show (eval [("letter", 100)] e))
+      putStrLn (render 20 (doc e))) srcs
+  putStrLn (render 80 (brackets (hcat (punctuate (text ", ") (map (text . show) [1, 2, 3 :: Int])))))
+  putStrLn (render 6 (vcat [text "a", text "b"]) ++ "|" ++ render 6 (cat [text "a", text "b"]))
+  print (parse (manyTill anyChar (string "-->") *> many anyChar) "comment --> rest")
+  print (parse (sepEndBy (some digit) (char ',')) "1,22,3,")
+  print (parse (endBy (some letter) (char ';')) "ab;c;")
+  print (parse (lookAhead (string "ab") *> string "abc") "abc")

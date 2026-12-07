@@ -1,0 +1,23 @@
+1 + 2 - 3 => 0
+((1 + 2) - 3)
+2 ^ 3 ^ 2 => 512
+(2 ^ (3 ^ 2))
+let x = 4 in x + letter => 104
+let x =
+  4
+in (x + letter)
+let lettuce = 1 in lettuce + 10 - (2 + 3) => 6
+let lettuce =
+  1
+in ((lettuce + 10)
+- (2 + 3))
+1 +  => line 1, column 5: unexpected end of input, expected a digit, a name or '('
+let in 3 => line 1, column 5: unexpected 'i', expected a name
+(1 + 2 => line 1, column 7: unexpected end of input, expected a digit, '^', '+', '-' or ')'
+[1, 2, 3]
+a
+b|ab
+Right [' ','r','e','s','t']
+Right [['1'],['2','2'],['3']]
+Right [['a','b'],['c']]
+Right "abc"

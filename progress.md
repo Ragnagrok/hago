@@ -273,7 +273,14 @@ Next, found by the JSON program:
       again as much memory at the peak (86 → 129 MB, 94 → 145 MB), but made the small IO loops
       up to twice as slow (`mapM_` 0.08 → 0.12 s, the recursive loop 0.09 → 0.17 s, a few KB
       alive in both). Go's default stays; `GOGC=200` can be given to one program.
-- [ ] **Decide whether `Text.Parser` and `Text.Pretty` belong in the library.**
+- [x] **`Text.Parser` and `Text.Pretty` belong in the library** (decided 2026-12-07): with no
+      package manager, a program that parses something would have to copy them. They moved
+      from `examples/` to `lib/`, with what Parsec and Wadler-Leijen programs use most:
+      `try` (whose error is at the place the alternative began, labelled), `lookAhead`,
+      `notFollowedBy`, `choice`, `manyTill`, `sepEndBy`, `endBy`, `skipSome`, `chainl1`,
+      `chainr1`, `anyChar`, `digit`, `letter` and the like, `Show` for `ParseError`; and
+      `<+>`, `vsep`, `sep`, `hcat`, `vcat`, `cat`, `softline`, `softbreak`, `enclose`,
+      `parens`, `brackets`, `braces`. `examples/parsing.hgo` uses them.
 
 Next, concurrency (decided 2026-11-18), in this order:
 
