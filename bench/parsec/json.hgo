@@ -1,0 +1,23 @@
+-- The JSON of bench/json-input.go parsed with Data.Json (examples/Data,
+-- on Text.Parser), and its values and strings counted.
+import Data.Json
+import System.Environment (getArgs)
+
+count :: Json -> (Int, Int)
+count j = case j of
+  JArray xs -> foldl (\(n, s) x -> let (a, b) = count x in (n + a, s + b)) (1, 0) xs
+  JObject kvs -> foldl (\(n, s) (_, x) -> let (a, b) = count x in (n + a, s + b + 1)) (1, 0) kvs
+  JString _ -> (1, 1)
+  _ -> (1, 0)
+
+main :: IO ()
+main = do
+  args <- getArgs
+  case args of
+    [file] -> do
+       r <- readFile file
+       let src = either (\_ -> "") id r
+       case decode src of
+         Left err -> putStrLn err
+         Right j -> print (count j)
+    _ -> putStrLn "usage: json FILE"

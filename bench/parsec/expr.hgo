@@ -1,0 +1,77 @@
+-- The expressions of expr-input.go, parsed with Text.Parser and evaluated.
+import System.Environment (getArgs)
+import Text.Parser
+
+data Expr = Num Int | Var String | Bin Char Expr Expr | Let String Expr Expr
+
+lexeme :: Parser a -> Parser a
+lexeme p = p <* spaces
+
+symbol :: Char -> Parser Char
+symbol c = lexeme (char c)
+
+keyword :: String -> Parser String
+keyword k = lexeme (try (string k <* notFollowedBy alphaNum)) <?> show k
+
+identifier :: Parser String
+identifier = lexeme (try (notFollowedBy (keyword "let" <|> keyword "in") *> takeWhile1P (Just "a name") isAlpha)) <?> "a name"
+
+number :: Parser Int
+number = lexeme (fmap (\ds -> maybe 0 id (read ds)) (takeWhile1P (Just "a digit") isDigit))
+
+expr :: Parser Expr
+expr = letE <|> sumE
+
+letE :: Parser Expr
+letE = do
+  _ <- keyword "let"
+  v <- identifier
+  _ <- symbol '='
+  a <- expr
+  _ <- keyword "in"
+  Let v a <$> expr
+
+sumE :: Parser Expr
+sumE = chainl1 prodE (Bin <$> (symbol '+' <|> symbol '-'))
+
+prodE :: Parser Expr
+prodE = chainl1 powE (Bin <$> symbol '*')
+
+powE :: Parser Expr
+powE = chainr1 atom (Bin <$> symbol '^')
+
+atom :: Parser Expr
+atom = (Num <$> number) <|> (Var <$> identifier) <|> between (symbol '(') (symbol ')') expr
+
+program :: Parser [Expr]
+program = spaces *> endBy expr (symbol ';') <* eof
+
+modulus :: Int
+modulus = 1000003
+
+eval :: [(String, Int)] -> Expr -> Int
+eval env e = case e of
+  Num n -> n
+  Var v -> maybe 7 id (lookup v env)
+  Bin '+' a b -> (eval env a + eval env b) `mod` modulus
+  Bin '-' a b -> (eval env a - eval env b) `mod` modulus
+  Bin '*' a b -> (eval env a * eval env b) `mod` modulus
+  Bin _ a b -> power (eval env a) (eval env b `mod` 4)
+  Let v a b -> eval ((v, eval env a) : env) b
+
+power :: Int -> Int -> Int
+power b n = if n == 0 then 1 else (b * power b (n - 1)) `mod` modulus
+
+main :: IO ()
+main = do
+  args <- getArgs
+  case args of
+    [file] -> do
+       r <- readFile file
+       let src = either (\_ -> "") id r
+       case parse program src of
+         Left err -> putStrLn (showError err)
+         Right es -> do
+           print (length es)
+           print (foldl (\acc x -> (acc + eval [("x", 1), ("y", 2)] x) `mod` modulus) 0 es)
+    _ -> putStrLn "usage: expr FILE"

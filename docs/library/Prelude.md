@@ -725,6 +725,9 @@ isAlphaNum :: Char -> Bool
 ```haskell
 class Read a where
   readsPrec :: Int -> [Char] -> Maybe (a, [Char])
+  -- The whole of a String as a value, with spaces around it: what read
+  -- gives. The numbers read a plain one in one step, without readsPrec.
+  readWhole :: String -> Maybe a
 ```
 
 Values that can be read back from what show prints. readsPrec d reads
@@ -732,8 +735,26 @@ one at precedence d (11 is an argument of a constructor) from the start of
 the text, and gives what is left. Unlike Haskell's read, read says Nothing
 when the text is not a value of the type, instead of failing.
 
+Methods with a default definition: `readWhole`.
+
 ```haskell
 read :: Read a => String -> Maybe a
+```
+
+```haskell
+readWithPrec :: Read a => String -> Maybe a
+```
+
+What read gives, through readsPrec: a value with only spaces after it.
+
+```haskell
+readPlain :: Read a => Bool -> (String -> Maybe a) -> String -> Maybe a
+```
+
+A plain number, through the function given, or else through readsPrec.
+
+```haskell
+goPlainNumber :: String -> Bool -> Either String String
 ```
 
 ```haskell

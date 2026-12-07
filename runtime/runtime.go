@@ -810,6 +810,51 @@ func rt_integerParse(s string) (*rt_big.Int, error) {
 	return z, nil
 }
 
+var rt_notPlain = rt_errors.New("not a plain number")
+
+// A number as read takes the whole of a String, with spaces around it: a
+// sign, digits, and with fraction a point with digits after it and an
+// exponent. What has anything else (parentheses, a space after the sign)
+// is an error here, and left to readsPrec, which reads it to the same.
+func rt_plainNumber(s string, fraction bool) (string, error) {
+	t := rt_strings.TrimSpace(s)
+	i := 0
+	digits := func() bool {
+		d := i
+		for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+			i++
+		}
+		return i > d
+	}
+	if i < len(t) && (t[i] == '-' || t[i] == '+') {
+		i++
+	}
+	if !digits() {
+		return "", rt_notPlain
+	}
+	if fraction {
+		if i < len(t) && t[i] == '.' {
+			i++
+			if !digits() {
+				return "", rt_notPlain
+			}
+		}
+		if i < len(t) && (t[i] == 'e' || t[i] == 'E') {
+			i++
+			if i < len(t) && (t[i] == '-' || t[i] == '+') {
+				i++
+			}
+			if !digits() {
+				return "", rt_notPlain
+			}
+		}
+	}
+	if i != len(t) {
+		return "", rt_notPlain
+	}
+	return t, nil
+}
+
 func rt_integerAdd(a, b *rt_big.Int) *rt_big.Int  { return new(rt_big.Int).Add(a, b) }
 func rt_integerSub(a, b *rt_big.Int) *rt_big.Int  { return new(rt_big.Int).Sub(a, b) }
 func rt_integerMul(a, b *rt_big.Int) *rt_big.Int  { return new(rt_big.Int).Mul(a, b) }

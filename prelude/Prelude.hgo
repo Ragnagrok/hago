@@ -1182,11 +1182,29 @@ isAlphaNum c = isAlpha c || isDigit c
 -- when the text is not a value of the type, instead of failing.
 class Read a where
   readsPrec :: Int -> [Char] -> Maybe (a, [Char])
+  -- | The whole of a String as a value, with spaces around it: what read
+  -- gives. The numbers read a plain one in one step, without readsPrec.
+  readWhole :: String -> Maybe a
+  readWhole s = readWithPrec s
 
 read :: Read a => String -> Maybe a
-read s = case readsPrec 0 (unpack s) of
+read s = readWhole s
+
+-- | What read gives, through readsPrec: a value with only spaces after it.
+readWithPrec :: Read a => String -> Maybe a
+readWithPrec s = case readsPrec 0 (unpack s) of
   Just (x, rest) | all isSpace rest -> Just x
   _ -> Nothing
+
+-- | A plain number, through the function given, or else through readsPrec.
+readPlain :: Read a => Bool -> (String -> Maybe a) -> String -> Maybe a
+readPlain fraction number s = case goPlainNumber s fraction of
+  Right t -> case number t of
+    Just x -> Just x
+    Nothing -> readWithPrec s
+  Left _ -> readWithPrec s
+
+foreign import go "rt_plainNumber" goPlainNumber :: String -> Bool -> Either String String
 
 -- | The next token, Haskell style, after any spaces: a name, a number, a
 -- string or character literal, a parenthesis or bracket, or an operator.
@@ -1302,15 +1320,19 @@ fromRight (Left _) = Nothing
 
 instance Read Int where
   readsPrec = readParens (readNumber (\t -> fromRight (goAtoi t)))
+  readWhole s = readPlain False (\t -> fromRight (goAtoi t)) s
 
 instance Read Integer where
   readsPrec = readParens (readNumber (\t -> fromRight (integerParse t)))
+  readWhole s = readPlain False (\t -> fromRight (integerParse t)) s
 
 instance Read Double where
   readsPrec = readParens (readNumber (\t -> fromRight (goParseFloat t 64)))
+  readWhole s = readPlain True (\t -> fromRight (goParseFloat t 64)) s
 
 instance Read Float where
   readsPrec = readParens (readNumber (\t -> fmap goFloat32 (fromRight (goParseFloat t 32))))
+  readWhole s = readPlain True (\t -> fmap goFloat32 (fromRight (goParseFloat t 32))) s
 
 instance Read Char where
   readsPrec = readParens (\_ s -> do

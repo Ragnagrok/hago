@@ -200,7 +200,8 @@ chainl1 :: Parser a -> Parser (a -> a -> a) -> Parser a
 ```
 
 One or more p separated by op, whose functions combine them from the left:
-chainl1 number ((-) <$ char '-') reads 10-2-3 as (10-2)-3.
+chainl1 number ((-) <$ char '-') reads 10-2-3 as (10-2)-3. A loop, as many
+is, rather than a parser made for each operator.
 
 ```haskell
 chainr1 :: Parser a -> Parser (a -> a -> a) -> Parser a

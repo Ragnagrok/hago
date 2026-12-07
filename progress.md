@@ -281,6 +281,18 @@ Next, found by the JSON program:
       `chainr1`, `anyChar`, `digit`, `letter` and the like, `Show` for `ParseError`; and
       `<+>`, `vsep`, `sep`, `hcat`, `vcat`, `cat`, `softline`, `softbreak`, `enclose`,
       `parens`, `brackets`, `braces`. `examples/parsing.hgo` uses them.
+- [x] **`Text.Parser` against Parsec and megaparsec** (asked by the user, 2026-12-07):
+      `bench/parsec/`, the same grammars on GHC 9.12 `-O2` and `Data.Text`. JSON: 0.10 s
+      against 0.21 s (megaparsec) and 0.53 s (Parsec). Expressions with `let`, `chainl1`,
+      `chainr1`, `try` and `notFollowedBy`: first 1.01 s against 0.92 s and 1.47 s; the
+      profile showed two things, both fixed. `chainl1` and `chainr1` made a parser for each
+      operator (through `>>=` and `<|>`), and are loops now, as `many` is (0.95 → 0.84 s of
+      parsing). And `read` at `Int` took a quarter of the time: it unpacked the `String` and
+      lexed it twice. `Read` has a method with a default, `readWhole`, which `read` is; the
+      numbers' instances take a plain number (`rt_plainNumber`: sign, digits, fraction,
+      exponent, spaces around) in one step, and anything else (parentheses) through
+      `readsPrec`, to the same value. Now 0.51 s, against 0.75 s and 1.33 s with the GHC
+      programs at their quickest (`L.decimal`, digits folded).
 
 Next, concurrency (decided 2026-11-18), in this order:
 

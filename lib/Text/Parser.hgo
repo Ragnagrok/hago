@@ -317,13 +317,38 @@ endBy :: Parser a -> Parser s -> Parser [a]
 endBy p sep = many (p <* sep)
 
 -- One or more p separated by op, whose functions combine them from the left:
--- chainl1 number ((-) <$ char '-') reads 10-2-3 as (10-2)-3.
+-- chainl1 number ((-) <$ char '-') reads 10-2-3 as (10-2)-3. A loop, as many
+-- is, rather than a parser made for each operator.
 chainl1 :: Parser a -> Parser (a -> a -> a) -> Parser a
-chainl1 p op = p >>= rest
+chainl1 p op = Parser (\s -> case runP p s of
+  Reply (Just x) rest e -> go x rest e
+  failed -> failed)
   where
-    rest x = (op >>= \f -> p >>= \y -> rest (f x y)) <|> pure x
+    -- x read so far, at s, where e is what was expected
+    go x s e = case runP op s of
+      Reply (Just f) rest1 e1 ->
+        let e1' = after s e rest1 e1
+         in case runP p rest1 of
+              Reply (Just y) rest2 e2 -> go (f x y) rest2 (after rest1 e1' rest2 e2)
+              Reply Nothing rest2 e2 -> Reply Nothing rest2 (after rest1 e1' rest2 e2)
+      Reply Nothing rest1 e1
+        | rest1 == s -> Reply (Just x) s (after s e s e1)
+        | otherwise -> Reply Nothing rest1 e1
 
 -- The same, from the right: chainr1 number ((^) <$ char '^') reads 2^3^2 as
 -- 2^(3^2).
 chainr1 :: Parser a -> Parser (a -> a -> a) -> Parser a
-chainr1 p op = p >>= \x -> (op >>= \f -> fmap (f x) (chainr1 p op)) <|> pure x
+chainr1 p op = Parser (\s -> case runP p s of
+  Reply (Just x) rest e -> go [] x rest e
+  failed -> failed)
+  where
+    -- the operands before x with the operator after each, the last first
+    go before x s e = case runP op s of
+      Reply (Just f) rest1 e1 ->
+        let e1' = after s e rest1 e1
+         in case runP p rest1 of
+              Reply (Just y) rest2 e2 -> go ((x, f) : before) y rest2 (after rest1 e1' rest2 e2)
+              Reply Nothing rest2 e2 -> Reply Nothing rest2 (after rest1 e1' rest2 e2)
+      Reply Nothing rest1 e1
+        | rest1 == s -> Reply (Just (foldl (\r (l, f) -> f l r) x before)) s (after s e s e1)
+        | otherwise -> Reply Nothing rest1 e1

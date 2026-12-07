@@ -1132,6 +1132,25 @@ combinators, reply and pretty printer ported line by line onto `Data.Text`.
   than Go's. A program with little alive that allocates much takes up to 35 MB, the heap's
   floor.
 
+### Against Parsec
+
+`Text.Parser` against Parsec and megaparsec, the libraries Haskell programs parse with
+(GHC 9.12, `-O2`, on `Data.Text`), on the same grammars; `bench/parsec/run.sh` builds and
+times them. The JSON is parsed into a tree whose values are counted; the expressions
+(`let`, operators to the left and to the right, keywords that must not be the start of a
+name, so `chainl1`, `chainr1`, `try` and `notFollowedBy`) are parsed and evaluated.
+
+| Program | `Text.Parser` | megaparsec | Parsec |
+|---|---|---|---|
+| JSON, 3.7 MB | 0.10 s, 37 MB | 0.21 s, 75 MB | 0.53 s, 135 MB |
+| expressions, 5.9 MB | 0.51 s, 134 MB | 0.75 s, 204 MB | 1.33 s, 250 MB |
+
+Each library is written as it is best used: megaparsec takes runs of characters with
+`takeWhile1P` and numbers with `L.decimal`, as `Text.Parser` does with `takeWhileP` and
+`read`; Parsec, which has neither, a character at a time. A step of `Text.Parser` allocates
+nothing (its reply is kept by value), and `chainl1`, `chainr1`, `many` and `manyTill` are
+loops rather than parsers made for each element.
+
 ## Using it
 
 You need GHC (9.12 is tested) with cabal, and Go 1.25 or later (CI tests 1.25 and the newest).
