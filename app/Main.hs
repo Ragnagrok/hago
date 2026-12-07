@@ -7,6 +7,7 @@ import Hago.Driver (checkFile, compileFile, libraryInterfaces, quoteSource, repo
 import Hago.Format (format)
 import Hago.Repl (repl)
 import Control.Exception (finally)
+import Control.Monad (filterM)
 import Data.List (isPrefixOf, nub)
 import System.Directory (createDirectoryIfMissing, doesFileExist, findExecutable, getTemporaryDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile)
 import System.Environment (getArgs)
@@ -31,6 +32,54 @@ usage = unlines
 
 main :: IO ()
 main = getArgs >>= \args -> case args of
+  -- asked for: the usage on stdout, and success
+  _ | wantsHelp args -> putStr usage
+  -- an option no command has, which would be taken for a file
+  _ | cmd : rest <- args, bad : _ <- [a | a <- ours cmd rest, "-" `isPrefixOf` a, a `notElem` ["-i", "-o", "--check"]] ->
+        hPutStrLn stderr ("hago " ++ cmd ++ ": unknown option " ++ bad) >> hPutStr stderr usage >> exitFailure
+  -- a file that is not there, said so before anything reads it
+  cmd : rest | missing@(_ : _) <- filesOf cmd rest -> do
+    absent <- filterM (fmap not . doesFileExist) missing
+    case absent of
+      f : _ -> hPutStrLn stderr (f ++ ": no such file") >> exitFailure
+      [] -> dispatch args
+  _ -> dispatch args
+
+-- | Whether the arguments ask for the usage: --help, -h or help as the
+-- command, or among a command's own arguments (not a program's, after hago
+-- run's file).
+wantsHelp :: [String] -> Bool
+wantsHelp = \case
+  a : _ | isHelp a -> True
+  cmd : rest -> any isHelp (ours cmd rest)
+  [] -> False
+  where
+    isHelp a = a `elem` ["--help", "-h", "help"]
+
+-- | A command's own arguments: for hago run, those before the program's
+-- file, after which they are the program's.
+ours :: String -> [String] -> [String]
+ours cmd rest = case cmd of
+  "run" -> let (dirs, others) = leadingIncludes rest in concatMap (\d -> ["-i", d]) dirs ++ take 1 others
+  _ -> rest
+
+-- | The source files a command reads, as given.
+filesOf :: String -> [String] -> [FilePath]
+filesOf cmd rest = case cmd of
+  "build" -> take 1 (withoutOut (snd (includes rest)))
+  "run" -> take 1 (snd (leadingIncludes rest))
+  "check" -> snd (includes rest)
+  "repl" -> snd (includes rest)
+  "fmt" -> filter (/= "--check") rest
+  _ -> []
+  where
+    withoutOut = \case
+      "-o" : _ : more -> withoutOut more
+      a : more -> a : withoutOut more
+      [] -> []
+
+dispatch :: [String] -> IO ()
+dispatch args = case args of
   "build" : rest | (dirs, [file]) <- includes rest -> withPath dirs $ \path -> build path file (takeBaseName file ++ ".go") >> pure ()
   "build" : rest | (dirs, [file, "-o", out]) <- includes rest -> withPath dirs $ \path -> build path file out >> pure ()
   "run" : rest | (dirs, file : progArgs) <- leadingIncludes rest, not ("-" `isPrefixOf` file) -> withPath dirs $ \path -> run path file progArgs
