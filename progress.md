@@ -1213,6 +1213,12 @@ Next, the language: what building real programs found missing, and what was talk
       Ebitengine in its single thread mode, on Hago's main goroutine, so an `exitWith` in a
       callback runs the cleanups around `Hog.run`. `examples/callback-failures.hgo`,
       `failing/callback-failure.hgo`.
+- [x] **Performance looked at again** (2026-12-07): the README's tables measured anew, and a
+      section on compiling and the size of programs. `hago run` builds without the symbol
+      table and the debugger's information (`-ldflags=-s -w`): a third smaller, linked a
+      little sooner, and every program of `failing/` says the same where it failed. And
+      `HAGO_HEAP_MIN` sets the heap's floor, 32 MB unless it is given, in megabytes: a
+      program that makes and drops a million small maps takes 12 MB at 8, in the same time.
 - [ ] **Ideas for libraries, from the user:** lenses (simple ones, or van Laarhoven's at rank 1,
       to see how well they inline) and FRP (events over goroutines and channels, or Yampa's
       arrows at a fixed step, as Hög's update is).

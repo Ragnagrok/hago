@@ -134,8 +134,11 @@ run path file progArgs = do
                  , "  go get " ++ unwords pkgs ]
           pure (ExitFailure 1)
         _ -> do
-          -- from the module's root, so that its go.mod is the one Go reads
-          built <- withCreateProcess (proc "go" ["build", "-o", exe, out]) {cwd = modRoot} (\_ _ _ h -> waitForProcess h)
+          -- from the module's root, so that its go.mod is the one Go reads;
+          -- without the symbol table and the debugger's information, which
+          -- a program that is run and thrown away does not need (a failure
+          -- still says where it was): a third smaller, and linked sooner
+          built <- withCreateProcess (proc "go" ["build", "-ldflags=-s -w", "-o", exe, out]) {cwd = modRoot} (\_ _ _ h -> waitForProcess h)
           case built of
             ExitSuccess -> rawSystem exe progArgs
             failure -> pure failure)

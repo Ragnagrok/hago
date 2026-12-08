@@ -70,11 +70,15 @@ func rt_errorAt[T any](msg string, at string) T { panic(rt_failure{msg, at}) }
 // fewer. The heap reaches three times what is alive, as GHC's does by
 // default, and never less than rt_heapFloor: with little alive, Go's own
 // least goal (8 MB at 200%) made a cycle every few megabytes, each waking
-// a worker on every processor, which cost more than the marking (Hugen's
-// core, whose live heap is under a megabyte, ran in half the time at a
-// 32 MB goal). After each cycle the percentage is set again for the heap
-// left alive. GOGC still decides, if it is set.
-const rt_heapFloor = 32 << 20
+// a worker on every processor, which cost more than the marking (a program
+// whose live heap was under a megabyte ran in half the time at a 32 MB
+// goal). After each cycle the percentage is set again for the heap left
+// alive. GOGC still decides, if it is set.
+//
+// HAGO_HEAP_MIN sets the floor, in megabytes: less for a program that
+// should take little memory, at the price of more cycles; 0 or 8 leave
+// Go's own.
+var rt_heapFloor uint64 = 32 << 20
 
 // the percentage set last: only the finalizer's goroutine reads and sets it
 var rt_gcPercent = 200
@@ -83,8 +87,19 @@ func rt_startGC() {
 	if rt_os.Getenv("GOGC") != "" {
 		return
 	}
+	if v := rt_os.Getenv("HAGO_HEAP_MIN"); v != "" {
+		mb, err := rt_strconv.Atoi(v)
+		if err != nil || mb < 0 {
+			rt_fmt.Fprintln(rt_os.Stderr, "HAGO_HEAP_MIN must be a number of megabytes, not "+rt_strconv.Quote(v))
+			rt_os.Exit(1)
+		}
+		rt_heapFloor = uint64(mb) << 20
+	}
 	rt_debug.SetGCPercent(200)
-	rt_watchGC()
+	// below Go's least goal at 200%, there is nothing to raise
+	if rt_heapFloor > 8<<20 {
+		rt_watchGC()
+	}
 }
 
 // A finalizer runs after each cycle that finds its object dead.
@@ -108,7 +123,7 @@ func rt_tuneGC() {
 	scanned := live + sample[1].Value.Uint64() + sample[2].Value.Uint64()
 	percent := 200
 	if scanned > 0 && live+2*scanned < rt_heapFloor {
-		percent = min(int((rt_heapFloor-live)*100/scanned), rt_heapFloor/(4<<20)*100)
+		percent = min(int((rt_heapFloor-live)*100/scanned), int(rt_heapFloor/(4<<20)*100))
 	}
 	if percent != rt_gcPercent {
 		rt_gcPercent = percent
