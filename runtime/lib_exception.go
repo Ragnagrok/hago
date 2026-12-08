@@ -25,6 +25,20 @@ func rt_try[A any](m *rt_thunk[IO[A]]) (a A, err error) {
 	return rt_run(m.force()), nil
 }
 
+// The value, and why computing it failed if it did: Test.QuickCheck's,
+// for which a property that fails does not hold. An exit goes on.
+func rt_tryValue[A any](x *rt_thunk[A]) (a A, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if e, ok := r.(rt_exit); ok {
+				panic(e)
+			}
+			err = rt_fmt.Errorf("%v", r)
+		}
+	}()
+	return x.force(), nil
+}
+
 // The action, then the cleanup, whether the action ends, fails or exits.
 // The cleanup is made when it runs, so that a failure making it is one of
 // the cleanup's.

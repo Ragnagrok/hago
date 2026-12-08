@@ -1246,9 +1246,19 @@ Next, the language: what building real programs found missing, and what was talk
       time, `go build` too, and those binaries are smaller. The tree with a `Value` stays at
       0.33 s against GHC's 0.20 s: Hago allocates half the bytes GHC does (580 MB against
       1.16 GB), and each costs more in Go; `GOGC=off` is slower.
-- [ ] **`Test.QuickCheck`:** properties tested on random values (`Arbitrary`, `Gen` over
-      `System.Random`'s SplitMix, `quickCheck`), with shrinking if it stays simple. Hago has
-      no testing library at all, and it is the run-time side of what types cannot say.
+- [x] **`Test.QuickCheck`** (2026-12-08): properties tested on random values, as Haskell's,
+      in `lib/Test/QuickCheck.hgo`. `Gen` is a function of a size and a SplitMix generator;
+      `Arbitrary` with `shrink` for numbers, `Char`, `String`, lists, `Maybe`, `Either`,
+      tuples; `Testable` for `Bool`, `Property` and functions; `forAll`, `forAllShrink`,
+      `==>` (its property `Lazy`, or strictness computes it where the condition fails),
+      `===`, `counterexample`; `quickCheck`, `quickCheckWith` (`replay`), `runTests`, which
+      ends with status 1 if a property does not hold. A test is a rose tree whose children,
+      the smaller arguments, are lazy; a property that fails with an error does not hold
+      (`rt_tryValue`, internal, catches it), and the arguments and notes are shown only for
+      a test that fails (computing them for every test was 15% of a run).
+      `examples/properties.hgo`. 100,000 tests of a property that sorts a list: 0.87 s
+      against GHC's QuickCheck's 0.35 s, nearly all of it the property (Hago's lists and
+      `sort`), not the library. Left out: `CoArbitrary`, labels and coverage.
 - [ ] **Ideas for libraries, from the user:** lenses (simple ones, or van Laarhoven's at rank 1,
       to see how well they inline) and FRP (events over goroutines and channels, or Yampa's
       arrows at a fixed step, as Hög's update is).

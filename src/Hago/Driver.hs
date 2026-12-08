@@ -65,6 +65,7 @@ libraryModules = M.fromList
   , ("Text.Regex", $(embedFile "lib/Text/Regex.hgo"))
   , ("Text.Parser", $(embedFile "lib/Text/Parser.hgo"))
   , ("Text.Pretty", $(embedFile "lib/Text/Pretty.hgo"))
+  , ("Test.QuickCheck", $(embedFile "lib/Test/QuickCheck.hgo"))
   , ("Data.String.Builder", $(embedFile "lib/Data/String/Builder.hgo"))
   , ("Crypto.Hash", $(embedFile "lib/Crypto/Hash.hgo"))
   , ("Data.Encoding", $(embedFile "lib/Data/Encoding.hgo"))

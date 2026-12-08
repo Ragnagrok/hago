@@ -38,6 +38,7 @@ instance Ord a => Ord (Maybe a)
 instance Read a => Read (Maybe a)
 instance Semigroup a => Semigroup (Maybe a)
 instance Show a => Show (Maybe a)
+instance Arbitrary a => Arbitrary (Maybe a)  -- in Test.QuickCheck
 instance Traversable Maybe
 ```
 
@@ -53,6 +54,7 @@ instance MonadRec (Either e)
 instance (Ord a, Ord b) => Ord (Either a b)
 instance (Read a, Read b) => Read (Either a b)
 instance (Show a, Show b) => Show (Either a b)
+instance (Arbitrary a, Arbitrary b) => Arbitrary (Either a b)  -- in Test.QuickCheck
 ```
 
 ```haskell
@@ -67,6 +69,7 @@ instance Ord Ordering
 instance Read Ordering
 instance Semigroup Ordering
 instance Show Ordering
+instance Arbitrary Ordering  -- in Test.QuickCheck
 ```
 
 ## Functions

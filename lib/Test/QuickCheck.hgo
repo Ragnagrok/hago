@@ -1,0 +1,444 @@
+-- Properties tested on random values, as Haskell's QuickCheck (Claessen and
+-- Hughes, "QuickCheck: a lightweight tool for random testing of Haskell
+-- programs", 2000). A property is a function whose result says whether it
+-- holds; quickCheck gives it a hundred random arguments, and if one makes
+-- it fail, shrinks that argument to a smaller one that still does:
+--
+--   prop_reverse :: [Int] -> Bool
+--   prop_reverse xs = reverse (reverse xs) == xs
+--
+--   quickCheck prop_reverse      -- +++ OK, passed 100 tests.
+--
+-- A type gives its random values and how to shrink one with Arbitrary; a
+-- property can pick its own with forAll. A property that fails with an
+-- error, a division by zero or the like does not hold, and is shrunk too.
+-- runTests checks a list of them by name and ends the program with status
+-- 1 if one does not hold, so a test suite is a program.
+--
+-- What is not here: CoArbitrary (random functions), labels and coverage,
+-- and Template Haskell's quickCheckAll, which runTests stands for.
+module Test.QuickCheck
+  ( Gen, generate, sample, choose, elements, oneof, frequency, sized, getSize, resize
+  , listOf, listOf1, vectorOf, suchThat
+  , Arbitrary (..), shrinkIntegral, shrinkList
+  , Property, Testable (..), forAll, forAllShrink, (==>), (===), counterexample
+  , Args (..), stdArgs, Result (..), isSuccess
+  , quickCheck, quickCheckWith, quickCheckResult, quickCheckWithResult, runTests
+  ) where
+
+import System.Random
+import System.Exit (exitFailure)
+import Data.Char (isDigit, isLower, isUpper, toLower)
+
+infixr 0 ==>
+infix 4 ===
+
+-- Generators ----------------------------------------------------------------------------
+
+-- A random value, given a size (how large a list or a number may be) and a
+-- generator of random numbers.
+newtype Gen a = Gen (Int -> StdGen -> a)
+
+runGen :: Gen a -> Int -> StdGen -> a
+runGen (Gen f) n g = f n g
+
+instance Functor Gen where
+  fmap f (Gen h) = Gen (\n g -> f (h n g))
+
+instance Applicative Gen where
+  pure x = Gen (\_ _ -> x)
+  Gen f <*> Gen x = Gen (\n g -> let (g1, g2) = split g in f n g1 (x n g2))
+
+instance Monad Gen where
+  Gen m >>= k = Gen (\n g -> let (g1, g2) = split g in runGen (k (m n g1)) n g2)
+
+-- A value, at size 30.
+generate :: Gen a -> IO a
+generate gen = do
+  g <- newStdGen
+  pure (runGen gen 30 g)
+
+-- Eleven values, at sizes from 0 to 20, printed.
+sample :: Show a => Gen a -> IO ()
+sample gen = do
+  g <- newStdGen
+  mapM_ print (vectorOfSizes [0, 2 .. 20] g)
+  where
+    vectorOfSizes ns g = case ns of
+      [] -> []
+      n : rest -> let (g1, g2) = split g in runGen gen n g1 : vectorOfSizes rest g2
+
+-- A value from lo to hi, both included.
+choose :: Random a => (a, a) -> Gen a
+choose r = Gen (\_ g -> fst (randomR r g))
+
+-- One of the values, which must not be none.
+elements :: [a] -> Gen a
+elements xs = case xs of
+  [] -> error "elements: no values to choose from"
+  _ -> fmap (pick xs) (choose (0, length xs - 1))
+
+-- One of the generators, which must not be none.
+oneof :: [Gen a] -> Gen a
+oneof gs = case gs of
+  [] -> error "oneof: no generators to choose from"
+  _ -> choose (0, length gs - 1) >>= \i -> pick gs i
+
+-- One of the generators, each as often as its weight says.
+frequency :: [(Int, Gen a)] -> Gen a
+frequency wgs
+  | total <= 0 = error "frequency: the weights must add up to more than 0"
+  | otherwise = choose (1, total) >>= \i -> weighted i wgs
+  where
+    total = sum (map fst wgs)
+    weighted i ws = case ws of
+      (w, gen) : rest -> if i <= w then gen else weighted (i - w) rest
+      [] -> error "frequency: no generators to choose from"
+
+pick :: [a] -> Int -> a
+pick xs i = case xs of
+  x : rest -> if i == 0 then x else pick rest (i - 1)
+  [] -> error "pick: past the end"
+
+-- A generator that depends on the size.
+sized :: (Int -> Gen a) -> Gen a
+sized f = Gen (\n g -> runGen (f n) n g)
+
+getSize :: Gen Int
+getSize = Gen (\n _ -> n)
+
+-- The generator at another size.
+resize :: Int -> Gen a -> Gen a
+resize n (Gen f) = Gen (\_ g -> f n g)
+
+-- A list as long as the size at most.
+listOf :: Gen a -> Gen [a]
+listOf gen = sized (\n -> choose (0, n) >>= \k -> vectorOf k gen)
+
+-- The same, not empty.
+listOf1 :: Gen a -> Gen [a]
+listOf1 gen = sized (\n -> choose (1, max 1 n) >>= \k -> vectorOf k gen)
+
+-- A list of k values.
+vectorOf :: Int -> Gen a -> Gen [a]
+vectorOf k gen = Gen (\n g -> build k n g)
+  where
+    build i n g
+      | i <= 0 = []
+      | otherwise = let (g1, g2) = split g in runGen gen n g1 : build (i - 1) n g2
+
+-- A value for which p holds, trying again, at a larger size, until one does.
+suchThat :: Gen a -> (a -> Bool) -> Gen a
+suchThat gen p = gen >>= \x -> if p x then pure x else sized (\n -> resize (n + 1) (suchThat gen p))
+
+-- Arbitrary values --------------------------------------------------------------------
+
+-- A type's random values, and the smaller values to try in place of one
+-- that makes a property fail, smallest first.
+class Arbitrary a where
+  arbitrary :: Gen a
+  shrink :: a -> [a]
+  shrink _ = []
+
+instance Arbitrary () where
+  arbitrary = pure ()
+
+instance Arbitrary Bool where
+  arbitrary = choose (False, True)
+  shrink b = if b then [False] else []
+
+instance Arbitrary Ordering where
+  arbitrary = elements [LT, EQ, GT]
+  shrink o = case o of
+    GT -> [LT, EQ]
+    EQ -> [LT]
+    LT -> []
+
+-- From minus the size to the size.
+instance Arbitrary Int where
+  arbitrary = sized (\n -> choose (negate n, n))
+  shrink x = shrinkIntegral x
+
+instance Arbitrary Integer where
+  arbitrary = sized (\n -> choose (negate (toInteger n), toInteger n))
+  shrink x = shrinkIntegral x
+
+instance Arbitrary Double where
+  arbitrary = sized (\n -> choose (negate (fromIntegral n), fromIntegral n))
+  shrink x = shrinkFractional x
+
+instance Arbitrary Float where
+  arbitrary = sized (\n -> choose (negate (fromIntegral n), fromIntegral n))
+  shrink x = shrinkFractional x
+
+-- Mostly small letters, and any printable ASCII character.
+instance Arbitrary Char where
+  arbitrary = frequency [(3, choose ('a', 'z')), (1, choose (' ', '~'))]
+  shrink c = [d | d <- ['a', 'b', 'c'] ++ [toLower c | isUpper c] ++ ['A', 'B', 'C', '1', '2', '3', ' '], simpler d c]
+
+-- A small letter is simpler than a capital, a capital than a digit, a digit
+-- than a space, and a space than anything else; then, the smaller one.
+simpler :: Char -> Char -> Bool
+simpler d c = (kind d, d) < (kind c, c)
+  where
+    kind x
+      | isLower x = 0 :: Int
+      | isUpper x = 1
+      | isDigit x = 2
+      | x == ' ' = 3
+      | otherwise = 4
+
+instance Arbitrary String where
+  arbitrary = fmap pack (listOf arbitrary)
+  shrink s = map pack (shrink (unpack s))
+
+instance Arbitrary a => Arbitrary [a] where
+  arbitrary = listOf arbitrary
+  shrink xs = shrinkList shrink xs
+
+instance Arbitrary a => Arbitrary (Maybe a) where
+  arbitrary = frequency [(1, pure Nothing), (3, fmap Just arbitrary)]
+  shrink m = case m of
+    Nothing -> []
+    Just x -> Nothing : map Just (shrink x)
+
+instance (Arbitrary a, Arbitrary b) => Arbitrary (Either a b) where
+  arbitrary = oneof [fmap Left arbitrary, fmap Right arbitrary]
+  shrink e = case e of
+    Left x -> map Left (shrink x)
+    Right y -> map Right (shrink y)
+
+instance (Arbitrary a, Arbitrary b) => Arbitrary (a, b) where
+  arbitrary = (,) <$> arbitrary <*> arbitrary
+  shrink (a, b) = [(a', b) | a' <- shrink a] ++ [(a, b') | b' <- shrink b]
+
+instance (Arbitrary a, Arbitrary b, Arbitrary c) => Arbitrary (a, b, c) where
+  arbitrary = (,,) <$> arbitrary <*> arbitrary <*> arbitrary
+  shrink (a, b, c) =
+    [(a', b, c) | a' <- shrink a] ++ [(a, b', c) | b' <- shrink b] ++ [(a, b, c') | c' <- shrink c]
+
+-- 0, then numbers between it and x, closer to x each time; and -x for a
+-- negative x.
+shrinkIntegral :: Integral a => a -> [a]
+shrinkIntegral x
+  | x == 0 = []
+  | otherwise = [negate x | x < 0, negate x > 0] ++ towards (0 : [x - i | i <- drop 1 (halves x)])
+  where
+    halves i = if i == 0 then [] else i : halves (quot i 2)
+    towards ys = case ys of
+      y : rest -> if abs y < abs x then y : towards rest else []
+      [] -> []
+
+-- 0, and the number without its fraction.
+shrinkFractional :: RealFrac a => a -> [a]
+shrinkFractional x = [0 | x /= 0] ++ [t | t /= x, abs t < abs x]
+  where
+    t = fromIntegral (truncate x :: Integer)
+
+-- Lists without chunks of half their length, then a quarter, down to one
+-- element; then with one element shrunk.
+shrinkList :: (a -> [a]) -> [a] -> [[a]]
+shrinkList shr xs = concat [removes k n xs | k <- takeWhile (> 0) (iterate (\i -> div i 2) n)] ++ shrinkOne xs
+  where
+    n = length xs
+    removes k m ys
+      | k > m = []
+      | null (drop k ys) = [[]]
+      | otherwise = drop k ys : map (take k ys ++) (removes k (m - k) (drop k ys))
+    shrinkOne ys = case ys of
+      [] -> []
+      y : rest -> [y' : rest | y' <- shr y] ++ [y : rest' | rest' <- shrinkOne rest]
+
+-- Properties --------------------------------------------------------------------------
+
+data Verdict = Pass | Fail | Discard | Threw String
+
+-- What a test found, with the arguments it was given and the notes added
+-- by counterexample. Both are lazy: they are shown only for a test that
+-- fails, so the others do not make them.
+data Outcome = Outcome Verdict (Lazy [String]) (Lazy [String])
+
+verdictOf :: Outcome -> Verdict
+verdictOf (Outcome v _ _) = v
+
+argsOf :: Outcome -> [String]
+argsOf (Outcome _ as _) = as
+
+notesOf :: Outcome -> [String]
+notesOf (Outcome _ _ ns) = ns
+
+-- A test, and the tests of the smaller arguments to try if it fails, made
+-- when they are looked at.
+data Rose = Rose Outcome (Lazy [Rose])
+
+newtype Property = Property (Gen Rose)
+
+runProperty :: Property -> Int -> StdGen -> Rose
+runProperty (Property gen) n g = runGen gen n g
+
+-- What can be tested: a Bool, a Property, and a function of an argument
+-- that is Arbitrary to one of them.
+class Testable p where
+  property :: p -> Property
+
+instance Testable Bool where
+  property b = Property (pure (Rose (Outcome (if b then Pass else Fail) [] []) []))
+
+instance Testable Property where
+  property p = p
+
+instance (Arbitrary a, Show a, Testable b) => Testable (a -> b) where
+  property f = forAllShrink arbitrary shrink f
+
+-- The property, for values of the generator, which are not shrunk.
+forAll :: (Show a, Testable b) => Gen a -> (a -> b) -> Property
+forAll gen f = forAllShrink gen (\_ -> []) f
+
+foreign import go "rt_tryValue" tryValue :: Lazy a -> Either String a
+
+-- The property, for values of the generator, shrunk with shr.
+forAllShrink :: (Show a, Testable b) => Gen a -> (a -> [a]) -> (a -> b) -> Property
+forAllShrink gen shr f = Property (Gen (\n g -> let (g1, g2) = split g in tree n g2 (runGen gen n g1)))
+  where
+    -- the test of f x, and of each smaller x after it; the rest of the
+    -- arguments come from the same generator g, so they stay as they were
+    tree n g x =
+      let inner = protect (runProperty (property (f x)) n g)
+       in Rose (withArg (show x) (rootOf inner))
+            (map (tree n g) (shr x) ++ map (mapRose (withArg (show x))) (childrenOf inner))
+
+-- A property that fails, as a test that does not hold.
+protect :: Lazy Rose -> Rose
+protect r = case tryValue r of
+  Right t -> t
+  Left e -> Rose (Outcome (Threw e) [] []) []
+
+rootOf :: Rose -> Outcome
+rootOf (Rose o _) = o
+
+childrenOf :: Rose -> [Rose]
+childrenOf (Rose _ cs) = cs
+
+withArg :: Lazy String -> Outcome -> Outcome
+withArg a o = Outcome (verdictOf o) (a : argsOf o) (notesOf o)
+
+-- The children are read inside Rose's lazy field, so that they are made
+-- only if they are looked at.
+mapRose :: (Outcome -> Outcome) -> Rose -> Rose
+mapRose f t = Rose (f (rootOf t)) (map (mapRose f) (childrenOf t))
+
+-- The property, tested only where the condition holds: the others are
+-- discarded, and do not count. The property is Lazy, as && takes its
+-- second argument, so that it is not computed where the condition does not
+-- hold (y /= 0 ==> div x y > 0).
+(==>) :: Testable p => Bool -> Lazy p -> Property
+c ==> p = if c then property p else Property (pure (Rose (Outcome Discard [] []) []))
+
+-- Equal, and both shown if they are not.
+(===) :: (Eq a, Show a) => a -> a -> Property
+x === y = counterexample (show x ++ (if x == y then " == " else " /= ") ++ show y) (x == y)
+
+-- The property, with a line to show when it fails.
+counterexample :: Testable p => Lazy String -> p -> Property
+counterexample note p = Property (fmap (mapRose (\o -> Outcome (verdictOf o) (argsOf o) (notesOf o ++ [note]))) g)
+  where
+    Property g = property p
+
+-- Running them ----------------------------------------------------------------------------
+
+-- How many tests pass for a property to hold, the largest size, how many
+-- smaller arguments to try at most, and a seed to repeat a run with (a run
+-- that fails gives its seed).
+data Args = Args { maxSuccess :: Int, maxSize :: Int, maxShrinks :: Int, replay :: Maybe Int }
+
+stdArgs :: Args
+stdArgs = Args { maxSuccess = 100, maxSize = 100, maxShrinks = 1000, replay = Nothing }
+
+-- Held, gave up (too many tests discarded by ==>), or failed.
+data Result = Success | GaveUp | Failure deriving (Eq, Show)
+
+isSuccess :: Result -> Bool
+isSuccess r = r == Success
+
+quickCheck :: Testable p => p -> IO ()
+quickCheck p = quickCheckWith stdArgs p
+
+quickCheckWith :: Testable p => Args -> p -> IO ()
+quickCheckWith args p = do
+  _ <- quickCheckWithResult args p
+  pure ()
+
+quickCheckResult :: Testable p => p -> IO Result
+quickCheckResult p = quickCheckWithResult stdArgs p
+
+quickCheckWithResult :: Testable p => Args -> p -> IO Result
+quickCheckWithResult args p = do
+  (r, report) <- check args (property p)
+  putStrLn report
+  pure r
+
+-- Each property, by name, and the program ends with status 1 if one of them
+-- does not hold: a test suite.
+--
+--   main = runTests
+--     [ ("reverse twice", property prop_reverse)
+--     , ("sort keeps the length", property prop_sortLength) ]
+runTests :: [(String, Property)] -> IO ()
+runTests tests = do
+  results <- mapM (\(name, p) -> do
+    (r, report) <- check stdArgs p
+    putStrLn (name ++ ": " ++ report)
+    pure r) tests
+  let failed = length (filter (\r -> r /= Success) results)
+  if failed == 0
+    then pure ()
+    else do
+      putStrLn (show failed ++ " of " ++ show (length tests) ++ " properties do not hold")
+      exitFailure
+
+check :: Args -> Property -> IO (Result, String)
+check args p = do
+  seed <- case args.replay of
+    Just s -> pure s
+    Nothing -> randomRIO (0, 1000000000)
+  pure (loop seed 0 0 (mkStdGen seed))
+  where
+    loop seed passed discarded g
+      | passed >= args.maxSuccess = (Success, "+++ OK, passed " ++ tests passed ++ discards discarded ++ ".")
+      | discarded >= 10 * args.maxSuccess =
+          (GaveUp, "*** Gave up! Passed only " ++ tests passed ++ "; " ++ show discarded ++ " discarded.")
+      | otherwise =
+          let (g1, g2) = split g
+              size = min args.maxSize (div (passed * args.maxSize) (max 1 args.maxSuccess) + div discarded 10)
+              t = protect (runProperty p size g1)
+           in case rootOf t of
+                Outcome Pass _ _ -> loop seed (passed + 1) discarded g2
+                Outcome Discard _ _ -> loop seed passed (discarded + 1) g2
+                _ ->
+                  let (shrinks, Outcome v as ns) = smallest args.maxShrinks 0 t
+                   in (Failure, unlines (failure v (passed + 1) shrinks : as ++ ns) ++ "(seed " ++ show seed ++ ")")
+    tests k = show k ++ (if k == 1 then " test" else " tests")
+    discards d = if d == 0 then "" else "; " ++ show d ++ " discarded"
+    failure v k shrinks =
+      let why = case v of
+            Threw e -> "Exception: " ++ e
+            _ -> "Falsified"
+          shrunk = if shrinks == 0 then "" else " and " ++ show shrinks ++ (if shrinks == 1 then " shrink" else " shrinks")
+       in "*** Failed! " ++ why ++ " (after " ++ tests k ++ shrunk ++ "):"
+
+-- The smallest failing test under t, trying at most budget smaller ones,
+-- and how many steps down it is.
+smallest :: Int -> Int -> Rose -> (Int, Outcome)
+smallest budget done t = case firstFailing budget (childrenOf t) of
+  Just (c, left) -> smallest left (done + 1) c
+  Nothing -> (done, rootOf t)
+  where
+    firstFailing b cs
+      | b <= 0 = Nothing
+      | otherwise = case cs of
+        [] -> Nothing
+        c : rest -> if fails (rootOf c) then Just (c, b - 1) else firstFailing (b - 1) rest
+    fails (Outcome v _ _) = case v of
+      Fail -> True
+      Threw _ -> True
+      _ -> False

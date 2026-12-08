@@ -1,0 +1,70 @@
+-- Properties tested on random values, with Test.QuickCheck: a function from
+-- its arguments to whether it holds. quickCheck gives it a hundred random
+-- arguments, and if one makes it fail, shrinks that argument to a smaller
+-- one that still does, which is the one shown.
+--
+-- A run draws its numbers from a new seed each time; this one gives a seed
+-- (replay) so that it prints the same each time it runs. runTests checks a
+-- list of properties by name and ends the program with status 1 if one
+-- does not hold: a test suite is a program.
+import Test.QuickCheck
+import qualified Data.Map as Map
+import Data.List (sort, nub)
+
+-- Properties of the library's own code.
+prop_reverse :: [Int] -> Bool
+prop_reverse xs = reverse (reverse xs) == xs
+
+prop_sortKeepsLength :: [Int] -> Property
+prop_sortKeepsLength xs = length (sort xs) === length xs
+
+-- A map built from pairs is a balanced search tree, and has a key for each
+-- distinct key of the pairs.
+prop_mapValid :: [(Int, Char)] -> Bool
+prop_mapValid kvs = Map.valid (Map.fromList kvs)
+
+prop_mapSize :: [(Int, Char)] -> Property
+prop_mapSize kvs = Map.size (Map.fromList kvs) === length (nub (map fst kvs))
+
+-- Deleting a key leaves a valid map without it.
+prop_mapDelete :: Int -> [(Int, Char)] -> Bool
+prop_mapDelete k kvs =
+  let m = Map.delete k (Map.fromList kvs)
+   in Map.valid m && not (Map.member k m)
+
+-- A property with a condition: the cases where it does not hold are
+-- discarded, and do not count.
+prop_divMod :: Int -> Int -> Property
+prop_divMod x y = y /= 0 ==> div x y * y + mod x y === x
+
+-- Arguments from a generator of its own.
+prop_smallSquares :: Property
+prop_smallSquares = forAll (choose (0, 30)) (\n -> n * n <= (900 :: Int))
+
+-- Two that do not hold. The first fails for a list whose average is not
+-- one of its elements, shrunk to the smallest such list it finds; the
+-- second fails with an error, which counts as not holding.
+prop_average :: [Int] -> Property
+prop_average xs = not (null xs) ==> elem (div (sum xs) (length xs)) xs
+
+prop_head :: [Int] -> Bool
+prop_head xs = headOf xs == headOf xs
+  where
+    headOf ys = case ys of
+      y : _ -> y
+      [] -> error "the list is empty"
+
+args :: Args
+args = stdArgs { replay = Just 2026 }
+
+main :: IO ()
+main = do
+  quickCheckWith args prop_reverse
+  quickCheckWith args prop_sortKeepsLength
+  quickCheckWith args prop_mapValid
+  quickCheckWith args prop_mapSize
+  quickCheckWith args prop_mapDelete
+  quickCheckWith args prop_divMod
+  quickCheckWith args prop_smallSquares
+  quickCheckWith args prop_average
+  quickCheckWith args prop_head
