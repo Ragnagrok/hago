@@ -1489,6 +1489,15 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
   This is a decision, not a gap to fill: see
   [Typed languages, without GADTs that refine types](#typed-languages-without-gadts-that-refine-types)
   for why, and for tagless final, which gives the same guarantee.
+- **There is no Template Haskell, by choice.** Code run while compiling would make the
+  compiler much larger and fit badly with specialising the whole program, and most of what
+  it is used for Hago has otherwise: `deriving` (`Eq`, `Ord`, `Show`, `Read`, ...) writes
+  instances, and records are read with a dot, without lenses. What is left is code written
+  once (an instance, a list of properties for `runTests`), which a person, a script or an
+  LLM can write and check in as `.hgo` files, as `go generate` does: plain code anyone can
+  read. What that loses is staying in step by itself: generated code does not change when
+  the type does, so it is written again, and `runTests` does not find a new property as
+  `quickCheckAll` would.
 - **`String` is Go's `string`, not `[Char]`.** Convert with `pack` and `unpack`.
 - **There is no package manager,** and the Go output is one file: specialisation needs the
   whole program, so only the type checking of each module is kept between compilations.

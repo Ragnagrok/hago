@@ -1051,6 +1051,14 @@ Next, the language: what building real programs found missing, and what was talk
       Hago specialises to the Go of what a term computes (0.02 s, `bench/interp-tagless.hgo`),
       and for a tree, a phantom type over an untyped tree with its constructor hidden. The
       README's "Typed languages, without GADTs that refine types" says all this.
+- [x] **No Template Haskell,** decided 2026-12-08. Code run while compiling would make the
+      compiler much larger, and fit badly with specialising the whole program; `deriving`
+      and records with a dot cover what it is mostly used for. With LLMs, code written once
+      (an instance, the list `runTests` takes) is cheap to write and check in, as
+      `go generate` does; what that does not give is code that follows the type by itself,
+      which deriving does. The README's "Missing" says so, and `{-# LANGUAGE
+      TemplateHaskell #-}` and `QuasiQuotes` are refused with that reason
+      (`rejected/template-haskell.hgo`).
 - [ ] **Rank-N types.** Not needed so far: `runST` has a rule of its own, and a lens library can
       use `data Lens s a = Lens (s -> a) (a -> s -> s)`. Unlike existential types, whose types
       the whole program shows, they would bring back dictionaries where the function given is
@@ -1416,6 +1424,10 @@ L); `examples/syntax-*.hgo` hold the tricky cases. Where it differs:
   `showLitChar` and its kin; `Enum Rational`, `approxRational` and a `Ratio a` of any `a`
   (`Rational` is Go's `*big.Rat`); `floatToDigits`, `lexDigits`, `fromRat`; a `getEnv` that
   fails (`lookupEnv` instead); `fromInteger` at `Integer` (it takes an `Int`).
+- **GADTs that refine types** (decided 2026-12-08): tagless final instead; see the entry above
+  and the README's "Typed languages, without GADTs that refine types".
+- **Template Haskell and quasi-quotes** (decided 2026-12-08): `deriving`, and code written
+  once and checked in; see the entry above and the README's "Missing".
 - **`Integer` as a hash table's key** (decided 2026-12-05). A `*big.Int` is compared by identity,
   so the table would key it by its bytes, allocating at each operation and rebuilding each
   number in `toList`, and `Key`, which has no methods, would need a conversion or the runtime

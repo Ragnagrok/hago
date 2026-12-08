@@ -66,7 +66,11 @@ lexerWithEnd src = lambdaCase . fieldDots . bangs src <$> go (1, 1) 1 1 src
     go e l c ('{' : '-' : '#' : cs) = case languagePragma cs of
       Just exts | bad : _ <- filter (`notElem` extensions) exts ->
         Left (show l ++ ":" ++ show c ++ ": Hago does not have the extension " ++ bad
-          ++ "; the README's \"What is there and what isn't\" says what it has")
+          ++ if bad `elem` ["TemplateHaskell", "QuasiQuotes"]
+               then ", by choice\n\nHint: deriving writes instances, and code that a tool or an LLM writes\n"
+                 ++ "once is checked in as .hgo files, as go generate does; the README's\n"
+                 ++ "\"Missing\" says why."
+               else "; the README's \"What is there and what isn't\" says what it has")
       _ -> blockComment e l (c + 3) (1 :: Int) cs
     go e l c ('{' : '-' : cs) = blockComment e l (c + 2) (1 :: Int) cs
     go _ l c s@(ch : cs)
