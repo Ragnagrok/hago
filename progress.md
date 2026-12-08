@@ -1219,6 +1219,17 @@ Next, the language: what building real programs found missing, and what was talk
       little sooner, and every program of `failing/` says the same where it failed. And
       `HAGO_HEAP_MIN` sets the heap's floor, 32 MB unless it is given, in megabytes: a
       program that makes and drops a million small maps takes 12 MB at 8, in the same time.
+- [x] **The sieve on a map** (2026-12-08): a prime goes in at its square only if that is at
+      most n, in `examples/sieve.hgo` and in GHC's, as O'Neill has it: up to ten million, 5.1 s
+      and 120 MB to 2.5 s and 37 MB (GHC 3.8 s to 2.2 s), and in both bench scripts now. GHC
+      is a sixth ahead; the collector takes under 1% (`GOGC=off` is no faster), and what is
+      left is allocating. Two changes to `Data.Map`'s Go, tried by hand, were no faster: a
+      `compare` at `Int` as `<` and `==`, and an overwrite of a node writing only the fields
+      that change. Nor was a `++` whose second list is computed already (`rt_ready` around
+      it, a second allocation): the only `rt_ready` a profile of `bench/` finds (6.6% of the
+      sieve on a map, 8% of the expressions against Parsec, nothing elsewhere), and a cell and
+      its thunk made in one allocation instead took the same time. A cell whose tail is
+      lazy is one allocation already, with its thunk.
 - [ ] **Ideas for libraries, from the user:** lenses (simple ones, or van Laarhoven's at rank 1,
       to see how well they inline) and FRP (events over goroutines and channels, or Yampa's
       arrows at a fixed step, as Hög's update is).

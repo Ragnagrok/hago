@@ -921,7 +921,7 @@ main = do
 - **Most code does not need it:** a fold, a `Data.Map` or the `State` monad say the same without
   changing anything. Mutation pays when the algorithm is written in terms of it, reaching and
   changing elements by position or by key: a sieve, a dynamic programming table, the visited
-  set of a graph search, counts in buckets. `examples/sieve.hgo` is 6 to 10 times faster on a
+  set of a graph search, counts in buckets. `examples/sieve.hgo` is eighty times faster on a
   mutable vector than with a `Data.Map`, and `examples/frequencies.hgo` 3 times faster on a hash
   table (see [Performance](#performance)).
 - **In IO:** `Data.IORef`, `Data.Vector.Mutable` (`IOVector a`) and `Data.HashTable`
@@ -1013,11 +1013,11 @@ side by side with others (`bench/run.sh OLD_HAGO NEW_HAGO`).
 | a million `Data.Map` inserts, then half a million deletes with `foldl`, and lookups | 0.35 s | ~81 MB |
 | the same with a `Data.Set` | 0.34 s | ~80 MB |
 | the primes up to a million, sieve of Eratosthenes on an `STVector` (`examples/sieve.hgo`) | <0.01 s | ~3 MB |
-| the same with a `Data.Map` (the incremental sieve) | 0.35 s | ~35 MB |
+| the same with a `Data.Map` (the incremental sieve) | 0.22 s | ~37 MB |
 | the primes up to ten million, on an `STVector` | 0.03 s | ~11 MB |
 | the same on an `IOVector` | 0.03 s | ~12 MB |
 | the same on an `IOVector`, in a program with threads | 0.03 s | ~12 MB |
-| the same with a `Data.Map` | 5.1 s | ~120 MB |
+| the same with a `Data.Map` | 2.5 s | ~37 MB |
 | the same, hand-written Go | 0.03 s | ~12 MB |
 | how often each of a million numbers appears, in a `HashTable` in ST (`examples/frequencies.hgo`) | 0.10 s | ~35 MB |
 | the same with a `Data.Map` | 0.38 s | ~35 MB |
@@ -1136,7 +1136,8 @@ combinators, reply and pretty printer ported line by line onto `Data.Text`.
 | the same with `parMap`, on 16 processors | 0.01 s | 0.03 s |
 | a million `Data.Map` inserts, half a million deletes, lookups | 0.35 s, 81 MB | 1.42 s, 218 MB |
 | a million `Data.Set` inserts, half a million deletes, lookups | 0.35 s, 81 MB | 1.16 s, 156 MB |
-| the primes up to a million with a `Data.Map` | 0.37 s, 35 MB | 0.31 s, 16 MB |
+| the primes up to a million with a `Data.Map` | 0.22 s, 37 MB | 0.18 s, 8 MB |
+| the same up to ten million | 2.5 s, 37 MB | 2.2 s, 9 MB |
 | the primes up to ten million, on an `STVector` (`STUArray` in GHC) | 0.03 s, 12 MB | 0.04 s, 5 MB |
 | the same on an `IOVector` (`IOUArray`) | 0.03 s | 0.04 s |
 | the same, in a program with threads | 0.03 s | 0.04 s |
@@ -1152,9 +1153,9 @@ combinators, reply and pretty printer ported line by line onto `Data.Text`.
   recursion, taken from the last element back (five times faster, with half the memory, or
   none over a range); the JSON parser and printer; the hash table; and memory where much is
   alive.
-- **GHC ahead:** the sieve on a map, by a fifth: what is left is the map's own work, the nodes
-  of the keys it inserts and the rebalancing, where GHC's generational collector does better
-  than Go's; and the vector of three million, which GHC keeps unboxed and fuses away. A
+- **GHC ahead:** the sieve on a map, by a sixth: the collector does almost nothing there (the
+  map holds the primes up to the square root), and what is left is the map's work and
+  allocating its nodes and the lists it keeps, which GHC does by moving a pointer; and the vector of three million, which GHC keeps unboxed and fuses away. A
   program with little alive that allocates much takes up to 35 MB, the heap's floor, which
   `HAGO_HEAP_MIN` lowers.
 

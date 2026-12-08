@@ -8,8 +8,7 @@
 #   bench/run.sh OLD_HAGO NEW_HAGO       # two compilers, side by side
 #
 # One column of time and one of peak memory per compiler. The JSON input is
-# made by bench/json-input.go; the sieve with Data.Map up to ten million,
-# 20 s a run, is left out unless SLOW=1.
+# made by bench/json-input.go.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 here=$(pwd)
@@ -47,12 +46,12 @@ progs=(
   "sieve to 1M, STVector|examples/sieve.hgo|1000000 st"
   "sieve to 1M, Data.Map|examples/sieve.hgo|1000000 map"
   "sieve to 10M, STVector|examples/sieve.hgo|10000000 st"
+  "sieve to 10M, Data.Map|examples/sieve.hgo|10000000 map"
   "sieve to 10M, in IO|bench/sieve-io.hgo|"
   "sieve to 10M, in IO, with threads|bench/sieve-io-threads.hgo|"
   "frequencies of 1M, HashTable|examples/frequencies.hgo|1000000 table"
   "frequencies of 1M, Data.Map|examples/frequencies.hgo|1000000 map"
 )
-[ "${SLOW:-0}" == 1 ] && progs+=("sieve to 10M, Data.Map|examples/sieve.hgo|10000000 map")
 
 for p in "${progs[@]}"; do
   IFS='|' read -r label src args <<<"$p"

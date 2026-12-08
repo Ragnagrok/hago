@@ -30,7 +30,9 @@ sieveFrom :: Int -> Int -> Map.Map Int [Int] -> Int -> Int
 sieveFrom n i next found
   | i > n = found
   | otherwise = case Map.lookup i next of
-      Nothing -> sieveFrom n (i + 1) (Map.insert (i * i) [i] next) (found + 1)
+      Nothing
+        | i * i <= n -> sieveFrom n (i + 1) (Map.insert (i * i) [i] next) (found + 1)
+        | otherwise -> sieveFrom n (i + 1) next (found + 1)
       Just ps -> sieveFrom n (i + 1) (foldl' (\m p -> Map.insertWith (++) (i + p) [p] m) (Map.delete i next) ps) found
 
 main :: IO ()

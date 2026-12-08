@@ -27,6 +27,8 @@ primesST n = runST $ do
   count 2 0
 
 -- The same, keeping for each prime found the next multiple to cross out.
+-- A prime goes in at its square, and only if that is at most n: a larger
+-- one would never be reached, and would only make the map bigger.
 primesMap :: Int -> Int
 primesMap n = sieveFrom n 2 Map.empty 0
 
@@ -34,7 +36,9 @@ sieveFrom :: Int -> Int -> Map.Map Int [Int] -> Int -> Int
 sieveFrom n i next found
   | i > n = found
   | otherwise = case Map.lookup i next of
-    Nothing -> sieveFrom n (i + 1) (Map.insert (i * i) [i] next) (found + 1)
+    Nothing
+      | i * i <= n -> sieveFrom n (i + 1) (Map.insert (i * i) [i] next) (found + 1)
+      | otherwise -> sieveFrom n (i + 1) next (found + 1)
     Just ps -> sieveFrom n (i + 1) (foldl (\m p -> Map.insertWith (++) (i + p) [p] m) (Map.delete i next) ps) found
 
 main :: IO ()
