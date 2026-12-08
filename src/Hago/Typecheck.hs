@@ -101,17 +101,61 @@ stypeVars = nub . go
     go (STFun a b) = go a ++ go b
     go (STApp h ts) = go h ++ concatMap go ts
 
--- | How many arguments each type variable is applied to: its kind, roughly.
-stypeArities :: SType -> M.Map Name Int
-stypeArities = \case
-  STApp (STVar v) ts -> M.unionsWith max (M.singleton v (length ts) : map stypeArities ts)
-  STApp h ts -> M.unionsWith max (stypeArities h : map stypeArities ts)
-  STCon _ ts -> M.unionsWith max (map stypeArities ts)
-  STFun a b -> M.unionWith max (stypeArities a) (stypeArities b)
-  STVar _ -> M.empty
+-- | How many arguments each type variable takes: those it is applied to, or
+-- those that the parameter of the data type it is given to takes.
+stypeArities :: M.Map Name [Int] -> SType -> M.Map Name Int
+stypeArities kinds = go
+  where
+    go = \case
+      STApp (STVar v) ts -> M.unionsWith max (M.singleton v (length ts) : map go ts)
+      STApp h ts -> M.unionsWith max (go h : map go ts)
+      STCon c ts -> M.unionsWith max ([M.singleton v k | (STVar v, k) <- zip ts (M.findWithDefault [] c kinds), k > 0] ++ map go ts)
+      STFun a b -> M.unionWith max (go a) (go b)
+      STVar _ -> M.empty
+
+-- | The parameters' kinds of the data types, with those known already: a
+-- type's follow from those it uses, itself too, so until nothing changes.
+dataKinds :: M.Map Name [Int] -> [DataDecl] -> M.Map Name [Int]
+dataKinds known datas = if grown == known then known else dataKinds grown datas
+  where
+    grown = M.union (M.fromList [(ddName d, ks) | d <- datas, let ks = kindsOf d, any (> 0) ks]) known
+    kindsOf d =
+      let ar = M.unionsWith max [stypeArities known st | ConDecl _ fs _ <- ddCons d, (_, st) <- fs]
+       in [M.findWithDefault 0 p ar | p <- ddParams d]
+
+-- | A type constructor where a type goes, or the other way round: Fix Int,
+-- [Maybe], or a variable used as both.
+kindError :: Env -> SType -> Maybe String
+kindError env whole = go whole
+  where
+    vars = stypeArities (envKinds env) whole
+    go t = case t of
+      STCon c ts -> firstJust (zipWith (at (Just c)) (M.findWithDefault [] c (envKinds env) ++ repeat 0) ts ++ map go ts)
+      -- what a variable takes is not known: the m of t m a is a constructor
+      STApp h ts -> firstJust (go h : map go ts)
+      STFun a b -> firstJust [at Nothing 0 a, at Nothing 0 b, go a, go b]
+      STVar _ -> Nothing
+    at c want t
+      | have == want = Nothing
+      | want == 0 = Just (shown ++ " still takes " ++ count have ++ ", and " ++ maybe "here goes a type" (\c' -> unqual c' ++ " takes a type there") c)
+      | otherwise = Just (shown ++ (if have == 0 then " is a type" else " takes " ++ count have) ++ ", and " ++ maybe "" unqual c
+          ++ " takes there a type constructor that takes " ++ count want ++ ", as " ++ (if want == 1 then "Maybe" else "Either"))
+      where
+        have = case t of
+          STCon d ds -> M.findWithDefault 0 d (envTypes env) - length ds
+          STVar v -> M.findWithDefault 0 v vars
+          _ -> 0
+        shown = case t of
+          STCon d _ -> unqual d
+          STVar v -> v
+          _ -> "this"
+    count n = show n ++ (if n == 1 then " type" else " types")
+    firstJust xs = listToMaybe (catMaybes xs)
 
 fromSType :: Env -> M.Map Name Type -> SType -> TC Type
-fromSType env vars = go
+fromSType env vars = \st -> do
+  t <- go st
+  maybe (pure t) throw (kindError env st)
   where
     go (STVar v) = maybe (throw ("type variable not in scope: " ++ v)) pure (M.lookup v vars)
     go (STFun a b) = TFun <$> go a <*> go b
@@ -128,6 +172,25 @@ fromSType env vars = go
 
 rigid :: SType -> M.Map Name Type
 rigid st = M.fromList [(v, TVar v) | v <- stypeVars st]
+
+-- | A type of values, not a type constructor, as a signature's is; and the
+-- kinds of the variables its context constrains.
+valueType :: Env -> M.Map Name Type -> Context -> SType -> TC Type
+valueType env vars ctx st = do
+  contextKinds env ctx st
+  t <- fromSType env vars st
+  maybe (pure t) throw (kindError env (STFun st st))
+
+-- | Show f where f takes a type: the variables of a context, as the type it
+-- is the context of has them.
+contextKinds :: Env -> Context -> SType -> TC ()
+contextKinds env ctx st = forM_ ctx $ \(c, sts) -> forM_ (M.lookup c (envClasses env)) $ \ci ->
+  forM_ (zip sts (clsKinds ci)) $ \case
+    (STVar v, k) | v `elem` stypeVars st, k /= have -> throw
+      ( "the class " ++ unqual c ++ " is over " ++ (if k == 0 then "types" else "type constructors") ++ ", and " ++ v
+          ++ (if have == 0 then " is a type" else " takes " ++ show have ++ (if have == 1 then " type" else " types")) )
+      where have = M.findWithDefault 0 v (stypeArities (envKinds env) st)
+    _ -> pure ()
 
 -- | The constraints of a context, over the given type variables. Each
 -- constrains a type variable, as in Haskell 98; in a class with several
@@ -1096,7 +1159,7 @@ localBinds env0 ds = do
           -- the context only has to make sense
           _ <- contextPreds env (M.fromList [(v, TVar v) | v <- stypeVars st ++ contextVars ctx]) ctx
           vs <- mapM (\v -> (,) v <$> fresh) (stypeVars st)
-          fromSType env (M.fromList vs) st
+          valueType env (M.fromList vs) ctx st
         Nothing -> fresh
       let envG = extend env (zip ns tys)
       before <- gets (S.fromList . map (\(h, _, _) -> h) . stWanted)
@@ -1484,7 +1547,8 @@ tcModule interactive modName' before ds = do
   let datas = [d | DData d <- ds]
       ownTypes = M.fromList [(ddName d, length (ddParams d)) | d <- datas]
       types = M.unions [builtinTypes, ckTypes before, ownTypes]
-      envD = Env M.empty (M.union builtinCons (ckCons before)) types M.empty M.empty [] (ckRecords before) S.empty [] M.empty
+      kinds = dataKinds (M.fromList [(n, diKinds di) | (n, di) <- M.toList (ckData before), any (> 0) (diKinds di)]) [d | DData d <- ds]
+      envD = Env M.empty (M.union builtinCons (ckCons before)) types kinds M.empty M.empty [] (ckRecords before) S.empty [] M.empty
   -- data types
   checked <- forM datas $ \d -> atLoc (Just (ddLoc d)) $ withCtx (ddName d) $ do
     let n = ddName d
@@ -1499,6 +1563,8 @@ tcModule interactive modName' before ds = do
       -- fields too, and its context speaks of them
       let (hidden, hctx) = fromMaybe ([], []) (lookup k (ddExists d))
           vars = M.fromList [(p, TVar p) | p <- ps ++ hidden]
+      -- together, since a parameter is one thing in all of them
+      mapM_ throw (kindError envD (foldr (STFun . snd) (STCon n (map STVar ps)) fields))
       fts <- mapM (\(lz, st) -> (,) lz <$> fromSType envD vars st) fields
       preds <- forM hctx $ \(c, sts) -> IsIn c <$> mapM (fromSType envD vars) sts
       pure (k, ConInfo n ps fts i hidden preds, labels)
@@ -1515,9 +1581,9 @@ tcModule interactive modName' before ds = do
       ownRecords = M.fromList (concatMap snd checked)
       cons = M.unions [builtinCons, ckCons before, M.fromList userCons]
       dataInfos = M.fromList
-          [ (ddName d, DataInfo (ddParams d) [M.findWithDefault 0 p ar | p <- ddParams d] [k | ConDecl k _ _ <- ddCons d] (ddNewtype d) (ddForeign d))
+          [ (ddName d, DataInfo (ddParams d) ks [k | ConDecl k _ _ <- ddCons d] (ddNewtype d) (ddForeign d))
              | d <- datas
-             , let ar = M.unionsWith max [stypeArities st | ConDecl _ fs _ <- ddCons d, (_, st) <- fs] ]
+             , let ks = M.findWithDefault (map (const 0) (ddParams d)) (ddName d) kinds ]
       envC = envD {envCons = cons, envRecords = M.union (ckRecords before) ownRecords}
       knownData = M.union dataInfos (ckData before)
       -- a newtype, or a data type of one constructor with one strict field,
@@ -1542,7 +1608,7 @@ tcModule interactive modName' before ds = do
       -- a variable's kind is what the methods apply it to, or, in a class
       -- without methods that mention it (class (Alternative m, Monad m) =>
       -- MonadPlus m), what its superclasses take
-      kindOf sup body v = maximum (0 : [M.findWithDefault 0 v (stypeArities st) | DSig _ _ _ st <- body]
+      kindOf sup body v = maximum (0 : [M.findWithDefault 0 v (stypeArities kinds st) | DSig _ _ _ st <- body]
         ++ [k | (s, sts) <- sup, Just ci <- [M.lookup s (ckClasses before)], (STVar v', k) <- zip sts (clsKinds ci), v' == v])
   keys <- fmap M.fromList . forM classDecls $ \(_, c, vs, deps, _) -> withCtx c $ do
     forM_ (take 1 (vs \\ nub vs)) $ \v -> throw ("the class parameter " ++ v ++ " appears twice")
@@ -1553,13 +1619,13 @@ tcModule interactive modName' before ds = do
     pure (c, k)
   let envK = envC {envClasses = M.union (ckClasses before) (M.fromList [(c, ClassInfo vs (map (kindOf sup body) vs) (keys M.! c) [] [] [] []) | (sup, c, vs, _, body) <- classDecls])}
   classes <- fmap M.fromList . forM classDecls $ \(sup, c, vs, _, body) -> withCtx c $ do
-    let kinds = map (kindOf sup body) vs
+    let ownKinds = map (kindOf sup body) vs
         key = keys M.! c
         vmap = M.fromList [(v, TVar v) | v <- vs]
     supers <- contextPreds envK vmap sup
     forM_ supers $ \(IsIn s sts) ->
       forM_ (zip sts (clsKinds (envClasses envK M.! s))) $ \case
-        (TVar v, k) | lookup v (zip vs kinds) == Just k -> pure ()
+        (TVar v, k) | lookup v (zip vs ownKinds) == Just k -> pure ()
         (TVar _, _) -> throw ("superclass " ++ s ++ " is over a different kind")
         _ -> throw "a superclass must constrain the class variables"
     let supNames = [s | IsIn s _ <- supers]
@@ -1568,16 +1634,16 @@ tcModule interactive modName' before ds = do
       let own = filter (`notElem` vs) (stypeVars st)
       -- a dictionary of a class over plain types is a Go struct at run time,
       -- and struct fields cannot be generic
-      when (kinds !! key == 0 && (not (null own) || not (null ctx))) $
+      when (ownKinds !! key == 0 && (not (null own) || not (null ctx))) $
         throw "methods of a class over plain types may only mention the class variable"
-      t <- fromSType envK (rigid st) st
+      t <- valueType envK (rigid st) ctx st
       mpreds <- contextPreds envK (rigid st) ctx
       when (any (\(IsIn _ pts) -> any (`elem` map TVar vs) pts) mpreds) (throw "a method cannot constrain the class variable again")
       pure [(n, Forall (vs ++ own) (IsIn c (map TVar vs) : mpreds) t) | n <- ns]
     let defaults = [n | DBind n _ <- body]
     forM_ defaults $ \n -> unless (n `elem` map fst methods) (throw (n ++ " is not a method of " ++ c))
     let uses = [(n, nub (filter (`elem` map fst methods) (clausesRefs cs))) | DBind n cs <- body]
-    pure (c, ClassInfo vs kinds key supers methods defaults uses)
+    pure (c, ClassInfo vs ownKinds key supers methods defaults uses)
   let envCl = envK {envClasses = M.union (ckClasses before) classes}
   -- instance heads
   instDecls <- forM [(l, ctx, c, sts, body) | DInstance l ctx c sts body <- ds] $ \(l, ctx, c, sts, body) -> atLoc l $ withCtx ("instance " ++ unqual c) $ do
@@ -1606,6 +1672,7 @@ tcModule interactive modName' before ds = do
         arity = M.findWithDefault 0 k (envTypes envCl)
     unless (length args + kind == arity) $
       throw ("the instance type must take " ++ show kind ++ " more argument(s) to match the class")
+    mapM_ (contextKinds envCl ctx) sts
     preds <- contextPreds envCl vars ctx
     -- the other types may only use what the chosen type, or the context, fixes
     let rest = nub (concat [tyVarsOf t | (i, t) <- zip [0 ..] ts, i /= clsKey ci]) \\ vs
@@ -1666,7 +1733,7 @@ tcModule interactive modName' before ds = do
     -- MonadState s m => m ()
     let vs = nub (stypeVars st ++ contextVars ctx)
         vars = M.fromList [(v, TVar v) | v <- vs]
-    t <- fromSType env0 vars st
+    t <- valueType env0 vars ctx st
     preds <- contextPreds env0 vars ctx
     pure (n, Forall vs preds t)
   let env1 = env0

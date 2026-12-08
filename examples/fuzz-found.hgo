@@ -1,0 +1,24 @@
+-- Programs fuzz/ found that Hago made wrong Go of, or crashed on.
+data H f e = K e | L (f Int)
+
+-- H Maybe is only in a field.
+data D = D (H Maybe Int) | E
+
+data P t r = P (t r) (t r)
+
+class Size a where
+  size :: a -> Int
+
+instance Size Int where
+  size n = n
+
+main :: IO ()
+main = do
+  -- loops over lists with no elements: a label and a counter nothing uses
+  print (foldr (\_ rest -> rest) 'a' (takeWhile (\_ -> True) []))
+  print (elem 3 (drop 0 ([] :: [Int])))
+  print (foldr (\_ rest -> rest + 1) 0 (take 2 ([] :: [Char])))
+  -- nothing says what f is in K 'b' :: H f Char
+  print (size (length (Just (K 'b'))))
+  -- a constructor bound in a fused loop, then matched
+  print (foldl (\n p -> case p of { P a b -> n + length a + length b }) 0 [P (Just 'x') Nothing])

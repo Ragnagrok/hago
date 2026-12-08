@@ -1,0 +1,8 @@
+-- expects: Int is a type, and H takes there a type constructor that takes 1 type
+data H f a = H (f a)
+
+x :: H Int Int -> Int
+x _ = 1
+
+main :: IO ()
+main = pure ()

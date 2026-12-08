@@ -5,3 +5,4 @@ dist-newstyle/
 !bench/parsec/*.go
 !search-path/glue/*.go
 .hago-run-*/
+fuzz/out/

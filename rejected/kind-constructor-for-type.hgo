@@ -1,0 +1,8 @@
+-- expects: Maybe still takes 1 type, and P takes a type there
+data P f a = P a
+
+x :: P Maybe Int -> Int
+x _ = 1
+
+main :: IO ()
+main = pure ()

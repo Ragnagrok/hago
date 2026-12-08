@@ -1,0 +1,5 @@
+-- expects: the class Show is over types, and f takes 1 type
+data H f a = H (f a) deriving Show
+
+main :: IO ()
+main = pure ()

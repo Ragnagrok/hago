@@ -1071,6 +1071,22 @@ Next, the language: what building real programs found missing, and what was talk
       the Go type now (`canonArgs`, `examples/recursion-schemes.hgo`). And `property` is
       `Lazy`, so a test that fails with an error no longer ends `runTests`
       (`examples/run-tests.hgo`).
+- [x] **`fuzz/`: random programs against Hago, stage 1** (2026-12-08). `fuzz/fuzz.sh [COUNT
+      [FROM]]` makes well-typed programs that end (`Gen.hs`: data types, of a higher kind too,
+      classes, instances, constrained and recursive functions, `Fix`, a state monad, signal
+      functions, with type variables whose names clash), and each must compile, be Go that Go
+      accepts, and run. A failure is shrunk (`Shrink.hs`) and left in `fuzz/out`, one for each
+      kind of message. Of the first 200, 49 failed. Found and fixed: there was no check of
+      kinds (`H Int Int`, `P Maybe Int`, `deriving Show` on `H f a`: `kindError`,
+      `contextKinds`); loops over empty lists left a label or a counter unused; a type
+      constructor nothing fixes crashed the compiler; a type over constructors used only in a
+      field was not emitted; a constructor bound in a fused loop had its struct's type
+      (`examples/fuzz-found.hgo`, `rejected/kind-*.hgo`).
+- [ ] **`fuzz/`, stage 2:** a mode of the compiler without optimisations, and the same output
+      with and without them. **Stage 3:** GHC as the judge, and programs made ill typed on
+      purpose, which must be rejected. Also a short run with fixed seeds in `check.sh`.
+      Known and not fixed: a local signature's variables are not rigid (`let f :: a -> a; f x =
+      x + 1` is accepted).
 - [ ] **Methods with type variables of their own in a class over plain types** (`class ListFn t
       where apply :: t -> [a] -> [a]`), refused today: it would stand in for most of what
       Rank-N types are used for, which is giving a polymorphic function to another.

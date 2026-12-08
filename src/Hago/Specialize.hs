@@ -189,7 +189,22 @@ specializeWith seed prog = do
       isValue e = eArity e == 0 && arrows (eType e) == 0
       isTemplate e = not (null (hkParams e))
 
-      ty rc t = norm (substTV (rcTy rc) (zonk sub t))
+      ty rc t = fixed (norm (substTV (rcTy rc) (zonk sub t)))
+
+      -- a type constructor nothing fixes (the f of K 'b' :: H f Char) is [],
+      -- as a type nothing fixes is ()
+      fixed t = case t of
+        TApp (TMeta _) x -> TCon "[]" [fixed x]
+        TApp (TApp (TMeta _) x) y -> TCon "Either" [fixed x, fixed y]
+        TApp f x -> TApp (fixed f) (fixed x)
+        TFun a b -> TFun (fixed a) (fixed b)
+        TCon c ts -> TCon c (zipWith constructor (maybe [] diKinds (M.lookup c (progData prog)) ++ repeat 0) ts)
+        _ -> t
+      -- a constructor's type arguments, each of the kind its type has there
+      conTypes rc k ts = zipWith constructor (fromMaybe [] (M.lookup k (progCons prog) >>= \ci -> diKinds <$> M.lookup (ciType ci) (progData prog)) ++ repeat 0) (map (ty rc) ts)
+      constructor k t = case t of
+        TMeta _ | k > 0 -> TCon (if k == 1 then "[]" else "Either") []
+        _ -> fixed t
 
       dict rc = \case
         DHole h -> dict rc (fromMaybe (error ("unsolved constraint " ++ show h)) (IM.lookup h (progSolved prog)))
@@ -239,7 +254,7 @@ specializeWith seed prog = do
                   ++ unqual (eName (rcCur rc)) ++ "'s signature has it copied for each type it is used at"))
               i <- packIndex k hs
               pure (CCon (packedName k i) ps (ty rc t))
-          | otherwise -> pure (CCon k (map (ty rc) ts) (ty rc t))
+          | otherwise -> pure (CCon k (conTypes rc k ts) (ty rc t))
         CLit l -> pure (CLit l)
         -- literals at Int, Double and Float are Go literals; elsewhere, a call
         CNum n t d -> case ty rc t of
@@ -362,7 +377,7 @@ specializeWith seed prog = do
           t'@(TCon c []) | c `elem` ["Int", "Double", "Float"] -> pure (CPNum n t' (dict rc a) (dict rc b))
           _ -> CPEq <$> rw rc (CVar "==" (Inst [t] [a]) (TFun t (TFun t tBool))) <*> rw rc (CNum n t b)
         CPEq f v -> CPEq <$> rw rc f <*> rw rc v
-        CPCon k ts ps -> CPCon k (map (ty rc) ts) <$> mapM (rwPat rc) ps
+        CPCon k ts ps -> CPCon k (conTypes rc k ts) <$> mapM (rwPat rc) ps
         CPForce p -> CPForce <$> rwPat rc p
         CPAs x t p -> CPAs x (ty rc t) <$> rwPat rc p
 
@@ -384,7 +399,9 @@ specializeWith seed prog = do
         let ent = ents M.! x
             hk = hkParams ent
             -- a type nothing fixes is (), as everywhere else
-            ts = if isValue ent then map defaultMetas ts0 else ts0
+            ts = [ if isValue ent then defaultMetas u else if v `elem` hk then defaultMetas u else u
+                 | (v, u0) <- zip (eTParams ent) ts0
+                 , let u = constructor (if v `elem` headVars (eType ent) || v `elem` dataHkVars (progData prog) (eType ent) then 1 else 0) u0 ]
         -- before anything goes through the types: f at (a, a), then at
         -- ((a, a), (a, a)), doubles them at each copy
         unless (null hk || withinLimits ts ds) $

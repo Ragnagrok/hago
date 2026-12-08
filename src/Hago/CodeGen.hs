@@ -510,6 +510,8 @@ hkInstances prog = go [] (concatMap found allTypes)
   where
     sub = progSubst prog
     allTypes = concat [tbType b : exprTypes (tbBody b) | b <- progBinds prog]
+      -- and the fields of the other data types, which may be all that uses one
+      ++ [t | (c, di) <- M.toList (progData prog), null (hkPositions prog c), k <- diCons di, Just ci <- [M.lookup k (progCons prog)], (_, t) <- ciFields ci]
     found t = case zonk sub t of
       TCon c ts
         | not (null (hkPositions prog c)), Just di <- M.lookup c (progData prog), length ts == length (diParams di) ->
@@ -881,20 +883,22 @@ genMatch tl ctx scruts rows = do
     s -> do
       n <- freshName "s"
       s' <- genExpr ctx s
-      -- a constructor's Go value has its struct type; matching needs the
-      -- interface of its data type
-      -- (only for a constructor given all its fields: one given fewer is a
-      -- function)
-      let decl = case conHead s of
-            Just (k, targs) | tupleArity k == Nothing, k `notElem` ["()", "True", "False"]
-                            , Just ci <- M.lookup k (progCons (cxProg ctx)), conArgs s == length (ciFields ci) ->
-              "var " ++ n ++ " " ++ goTy ctx (TCon (ciType (progCons (cxProg ctx) M.! k)) targs) ++ " = " ++ s'
-            _ -> n ++ " := " ++ s'
-      pure ([decl, "_ = " ++ n], n)
+      pure ([declare ctx n s s', "_ = " ++ n], n)
   rowLines <- forM rows $ \(CRow pats binds guards) -> do
     ls <- genPats ctx (zip (map snd prepared) pats) (\ctx' -> genRow tl ctx' binds guards)
     pure (["{"] ++ ls ++ ["}"])
   pure (concatMap fst prepared ++ concat rowLines ++ ["panic(\"pattern match failure\")"])
+
+-- | A Go variable for an expression, given its Go. A constructor's Go value
+-- has its struct type, and matching needs the interface of its data type
+-- (only for a constructor given all its fields: one given fewer is a
+-- function).
+declare :: Ctx -> String -> CExpr -> String -> String
+declare ctx n e e' = case conHead e of
+  Just (k, targs) | tupleArity k == Nothing, k `notElem` ["()", "True", "False"]
+                  , Just ci <- M.lookup k (progCons (cxProg ctx)), conArgs e == length (ciFields ci) ->
+    "var " ++ n ++ " " ++ goTy ctx (TCon (ciType ci) targs) ++ " = " ++ e'
+  _ -> n ++ " := " ++ e'
 
 -- | How many arguments a constructor application gives.
 conArgs :: CExpr -> Int
@@ -2551,21 +2555,21 @@ genLoop ctx p k = case p of
     inner <- genLoop ctx q $ \c x -> do
       b <- k c x
       pure (b ++ [cnt ++ "--", "if " ++ cnt ++ " <= 0 {", "break " ++ lab, "}"])
-    pure ([cnt ++ " := " ++ n', "if " ++ cnt ++ " > 0 {", lab ++ ":", "for {"] ++ inner ++ ["break", "}", "}"])
+    pure ([cnt ++ " := " ++ n', "if " ++ cnt ++ " > 0 {"] ++ labelled lab inner ++ ["for {"] ++ inner ++ ["break", "}", "}"])
   PTakeWhile f q -> do
     lab <- freshName "L"
     inner <- genLoop ctx q $ \c x -> do
       (ls, c', y) <- applyNew c f [x]
       b <- k c' x
       pure (ls ++ ["if !" ++ mangle y ++ " {", "break " ++ lab, "}"] ++ b)
-    pure ([lab ++ ":", "for {"] ++ inner ++ ["break", "}"])
+    pure (labelled lab inner ++ ["for {"] ++ inner ++ ["break", "}"])
   PDrop n q -> do
     cnt <- freshName "n"
     n' <- genExpr ctx n
     inner <- genLoop ctx q $ \c x -> do
       b <- k c x
       pure (["if " ++ cnt ++ " > 0 {", cnt ++ "--", "} else {"] ++ b ++ ["}"])
-    pure (["{", cnt ++ " := " ++ n'] ++ inner ++ ["}"])
+    pure (["{", cnt ++ " := " ++ n', "_ = " ++ cnt] ++ inner ++ ["}"])
   -- dropWhile: the test is computed only while dropping
   PDropWhile f q -> do
     dropping <- freshName "dropping"
@@ -2573,7 +2577,7 @@ genLoop ctx p k = case p of
       (ls, _, y) <- applyNew c f [x]
       b <- k c x
       pure (["if " ++ dropping ++ " {"] ++ ls ++ ["if !" ++ mangle y ++ " {", dropping ++ " = false", "}", "}", "if !" ++ dropping ++ " {"] ++ b ++ ["}"])
-    pure (["{", dropping ++ " := true"] ++ inner ++ ["}"])
+    pure (["{", dropping ++ " := true", "_ = " ++ dropping] ++ inner ++ ["}"])
   PRepeat e -> do
     (ls, c, y) <- bindNew ctx e
     b <- visit c y
@@ -2657,6 +2661,8 @@ genLoop ctx p k = case p of
         pure (each ++ after)
   where
     visit c x = (\b -> ["{"] ++ b ++ ["}"]) <$> k c x
+    -- Go refuses a label nothing jumps to, as of a takeWhile of no elements
+    labelled lab ls = [lab ++ ":" | any (elem lab . words) (concatMap lines ls)]
 
 -- | Lists that can be visited a step at a time, from outside a loop.
 pullable :: Prod -> Bool
@@ -2767,7 +2773,7 @@ bindNew :: Ctx -> CExpr -> Gen ([String], Ctx, Name)
 bindNew ctx e = do
   y <- freshName "e"
   e' <- genExpr ctx e
-  pure ([mangle y ++ " := " ++ e', "_ = " ++ mangle y], bindLocals ctx [(y, 0)], y)
+  pure ([declare ctx (mangle y) e e', "_ = " ++ mangle y], bindLocals ctx [(y, 0)], y)
 
 -- | A new variable holding g applied to variables: a lambda's parameters
 -- are bound to them (its names are new, see 'renamed'), anything else is
@@ -3148,7 +3154,7 @@ fuseFoldrBack ctx0 t k0 z xs0 = do
           let unpack = if single
                 then concat [[mangle f ++ " := " ++ ch ++ "[" ++ i ++ "]", "_ = " ++ mangle f] | (f, _) <- fields]
                 else concat [[mangle f ++ " := " ++ el ++ ".f" ++ show j, "_ = " ++ mangle f] | (j, (f, _)) <- zip [0 :: Int ..] fields]
-              getEl = if single then [] else [el ++ " := " ++ ch ++ "[" ++ i ++ "]"]
+              getEl = if single || null fields then [] else [el ++ " := " ++ ch ++ "[" ++ i ++ "]"]
           pure $ intercalate "\n"
             ( start
                 ++ ["var " ++ chunks ++ " [][]" ++ ty, "var " ++ top ++ " []" ++ ty]

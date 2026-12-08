@@ -28,6 +28,7 @@ data Env = Env
   { envVars :: M.Map Name (Scheme, Bool)   -- ^ scheme, and whether it is a recursive group member
   , envCons :: M.Map Name ConInfo
   , envTypes :: M.Map Name Int             -- ^ type constructors and their arity
+  , envKinds :: M.Map Name [Int]           -- ^ how many arguments each parameter of a data type takes, where one takes any
   , envClasses :: M.Map Name ClassInfo
   , envInsts :: M.Map (Name, Name) InstHead
       -- ^ by class and type constructor; an instance whose type is not the
