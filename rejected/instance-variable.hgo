@@ -1,0 +1,9 @@
+-- expects: in instance Functor (Pair a), in fmap: type mismatch: expected a, got a'
+-- The instance's a is not the a of fmap's signature.
+data Pair a b = Pair a b
+
+instance Functor (Pair a) where
+  fmap f (Pair x y) = Pair y (f y)
+
+main :: IO ()
+main = pure ()

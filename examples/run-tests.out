@@ -1,0 +1,4 @@
+*** Failed! Exception: odd (after 1 test):
+(seed 1)
+False
+half: +++ OK, passed 100 tests.

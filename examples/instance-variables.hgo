@@ -1,0 +1,24 @@
+-- An instance's variables are its own: the a of Functor (Pair a) is not the
+-- a of fmap :: (a -> b) -> f a -> f b.
+data Pair a b = Pair a b deriving (Show, Functor, Foldable, Traversable)
+
+newtype Reader a b = Reader (a -> b)
+
+run :: Reader a b -> a -> b
+run (Reader f) x = f x
+
+instance Functor (Reader a) where
+  fmap f r = Reader (\x -> f (run r x))
+
+instance Applicative (Reader a) where
+  pure b = Reader (\_ -> b)
+  f <*> r = Reader (\x -> (run f x) (run r x))
+
+instance Monad (Reader a) where
+  r >>= f = Reader (\x -> run (f (run r x)) x)
+
+main :: IO ()
+main = do
+  print (fmap (+ 1) (Pair 'a' 2))
+  print (traverse (\n -> [n, n * 10]) (Pair "x" 3))
+  print (run (Reader (+ 1) >>= \n -> Reader (* n)) 4)

@@ -1051,6 +1051,29 @@ Next, the language: what building real programs found missing, and what was talk
       Hago specialises to the Go of what a term computes (0.02 s, `bench/interp-tagless.hgo`),
       and for a tree, a phantom type over an untyped tree with its constructor hidden. The
       README's "Typed languages, without GADTs that refine types" says all this.
+- [x] **Polymorphic recursion is an error, and more last calls are loops** (2026-12-08). With a
+      class constraint the specialiser was meant to stop at 5,000 copies, but at types that
+      double each time it ran out of memory first; now a copy's types have a limit (a hundred
+      deep, ten thousand parts). Without one, Go refused the program ("instantiation cycle");
+      `Hago.Tail.endless` finds the circle as Go does, in Hago's terms
+      (`rejected/polymorphic-recursion*.hgo`). And a call to itself on the right of `&&` or
+      `||` (`tailBools`), in the function given to `maybe` or `either`, in a `Lazy` argument or
+      at the end of a `do` in `Maybe` or `Either` (`Inline.applied`) is a loop
+      (`examples/tail-calls.hgo`). `bench/` takes the same time; `hago build` 0.01 to 0.02 s more.
+- [x] **What the course on advanced functional programming found** (2026-12-08). An
+      instance's variable with the name of one in a method's signature (`instance Functor
+      (Pair a)`, as fmap's `a`) was taken for it: Go refused the program, and an ill-typed
+      `fmap` was accepted (`methodFor`, `examples/instance-variables.hgo`,
+      `rejected/instance-variable.hgo`). And a function whose only parameter is a function it
+      passes to itself (`arr f = SF (\a -> (f a, arr f))`) crashed the compiler
+      (`examples/signal-functions.hgo`). `Fix (ListF a)` in a generic function and `Fix (ListF
+      Int)` were two Go types: the types inside a type constructor are always parameters of
+      the Go type now (`canonArgs`, `examples/recursion-schemes.hgo`). And `property` is
+      `Lazy`, so a test that fails with an error no longer ends `runTests`
+      (`examples/run-tests.hgo`).
+- [ ] **Methods with type variables of their own in a class over plain types** (`class ListFn t
+      where apply :: t -> [a] -> [a]`), refused today: it would stand in for most of what
+      Rank-N types are used for, which is giving a polymorphic function to another.
 - [x] **No Template Haskell,** decided 2026-12-08. Code run while compiling would make the
       compiler much larger, and fit badly with specialising the whole program; `deriving`
       and records with a dot cover what it is mostly used for. With LLMs, code written once
@@ -1406,8 +1429,8 @@ L); `examples/syntax-*.hgo` hold the tricky cases. Where it differs:
 - **Running existing Haskell code unchanged.** Hago is strict; laziness is opt-in (`Lazy` fields
   and parameters).
 - **`String` as `[Char]`.** `String` is Go's `string`; `pack`/`unpack` convert.
-- **Polymorphic recursion through a constraint.** It cannot be specialised and is rejected; allowing
-  it would bring back run-time dictionaries.
+- **Polymorphic recursion.** It cannot be specialised and is rejected, with a constraint or
+  without one; allowing it would bring back run-time dictionaries.
 - **Record fields as functions.** `p.name` and `(.name)` instead; see the README.
 - **`Enum Double`.** Floating-point ranges cannot be exact; map over a range of `Int`.
 - **Partial Prelude functions** (`head`, `tail`, `fromJust`, ...) and Haskell's old class hierarchy.

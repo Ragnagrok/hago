@@ -1,0 +1,7 @@
+-- expects: in pairs: the types it is used at never end
+-- With a constraint, at a type twice as large each time.
+pairs :: Show a => Int -> a -> String
+pairs n x = if n == 0 then show x else pairs (n - 1) (x, x)
+
+main :: IO ()
+main = putStrLn (pairs 3 'a')

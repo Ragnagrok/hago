@@ -1,0 +1,23 @@
+-- A type over a type constructor, with a type inside that a generic function
+-- leaves open and another knows: Fix (ListF a) at Int is Fix (ListF Int).
+newtype Fix f = Fix (f (Fix f))
+
+data ListF a r = Nil | Cons a r deriving Functor
+
+cata :: Functor f => (f a -> a) -> Fix f -> a
+cata alg (Fix t) = alg (fmap (cata alg) t)
+
+ana :: Functor f => (a -> f a) -> a -> Fix f
+ana coalg a = Fix (fmap (ana coalg) (coalg a))
+
+fromL :: [a] -> Fix (ListF a)
+fromL xs = ana (\l -> case l of { [] -> Nil; y : ys -> Cons y ys }) xs
+
+total :: Fix (ListF Int) -> Int
+total (Fix Nil) = 0
+total (Fix (Cons x rest)) = x + total rest
+
+main :: IO ()
+main = do
+  print (total (fromL [1, 2, 3]))
+  print (cata (\c -> case c of { Nil -> ""; Cons x r -> x ++ r }) (fromL ["a", "b"]))

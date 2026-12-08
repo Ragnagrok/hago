@@ -1,0 +1,10 @@
+-- expects: in size: the types it is used at never end
+-- Without a constraint: a generic Go function would need types without end.
+data Perfect a = Zero a | Succ (Perfect (a, a))
+
+size :: Perfect a -> Int
+size (Zero _) = 1
+size (Succ p) = 2 * size p
+
+main :: IO ()
+main = print (size (Succ (Zero (1 :: Int, 2))))

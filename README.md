@@ -740,7 +740,9 @@ func map_[T_a any, T_b any](_arg0 func(T_a) T_b, _arg1 List[T_a]) List[T_b] {
 - **Self tail calls** become a `for` loop, so `filter` skips elements and accumulator loops run
   in constant stack. Functions that end calling each other in a circle (a state machine,
   `isEven` and `isOdd`) are one `for` loop over which of them is running, at the top level or
-  local (`examples/loops.hgo`).
+  local (`examples/loops.hgo`). A call is at the end also on the right of `&&` and
+  `||`, in the function given to `maybe` or `either`, in a `Lazy` argument forced at the end, and
+  at the end of a `do` block in `Maybe` or `Either` (`examples/tail-calls.hgo`).
 
 ## Calling Go
 
@@ -1482,8 +1484,14 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
 - Mutable references, vectors and hash tables, in IO and in ST, with a pure `runST`.
 
 **Missing**
-- **Polymorphic recursion through a constraint** (a function that calls itself at a bigger
-  type) cannot be specialised, and is rejected.
+- **There is no polymorphic recursion:** a function that calls itself at a larger type, as
+  `size :: Perfect a -> Int` does on `data Perfect a = Zero a | Succ (Perfect (a, a))`, would
+  need a copy for each type, without end. It is an error that names the function, with a
+  class constraint or without one, and `deriving` on such a type is one too. The type itself
+  is allowed.
+- **Recursion that is not a tail call uses Go's stack,** which ends at 1 GB: ten million calls
+  deep is fine for a small function, a hundred million is not, and `try` does not catch it. So
+  do continuations, and `mapM` in `Maybe` or `Either` over millions of elements.
 - **GADTs do not refine types:** a constructor's result is its type with the parameters as
   they are, so `data Expr a where IntE :: Int -> Expr Int` is refused. They hide types only.
   This is a decision, not a gap to fill: see
@@ -1532,6 +1540,7 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
 | `src/Hago/Specialize.hs` | copies of code over type constructors; instance methods become functions |
 | `src/Hago/Newtype.hs` | newtypes replaced by the type they wrap |
 | `src/Hago/Inline.hs` | small functions copied into the code that calls them |
+| `src/Hago/Tail.hs` | `&&` and `\|\|` that end in a recursive call as `if`s, and polymorphic recursion found |
 | `src/Hago/Lift.hs` | local functions that are only called, moved to the top |
 | `src/Hago/CodeGen.hs` | Go generation |
 | `src/Hago/Cache.hs` | separate compilation: what each module gives, kept on disk |

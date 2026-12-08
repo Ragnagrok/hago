@@ -466,21 +466,30 @@ hkPositions prog c = maybe [] (\di -> [i | (i, k) <- zip [0 ..] (diKinds di), k 
 
 -- | Go has no type parameters of a higher kind, so a data type applied to a
 -- type constructor gets one Go type per constructor: StateT s IO a becomes
--- StateT__IO[S, A]. Variables inside the constructor become extra type
--- parameters. Returns the Go name and its type arguments.
+-- StateT__IO[S, A]. The types inside the constructor (the Int of Fix (ListF
+-- Int)) become extra type parameters. Returns the Go name and its type
+-- arguments.
 dataInst :: Program -> Name -> [Type] -> (String, [Type])
 dataInst prog c ts =
   let pos = hkPositions prog c
       hk = [t | (i, t) <- zip [0 :: Int ..] ts, i `elem` pos]
       rest = [t | (i, t) <- zip [0 :: Int ..] ts, i `notElem` pos]
-      (canon, extras) = canonVars hk
-   in (instName c canon, rest ++ map TVar extras)
+      (canon, extras) = canonArgs prog hk
+   in (instName c canon, rest ++ extras)
 
-canonVars :: [Type] -> ([Type], [Name])
-canonVars hk =
-  let vs = nub (concatMap tyVarsOf hk)
-      s = M.fromList [(v, TVar ("_hk" ++ show i)) | (i, v) <- zip [0 :: Int ..] vs]
-   in (map (substTV s) hk, vs)
+-- | Type constructors with each type they are applied to as a variable, and
+-- those types, in order: known or a variable, they are always parameters of
+-- the Go type, so that Fix (ListF a), in a generic function, at Int is the
+-- same Go type as Fix (ListF Int). What is itself a constructor (the IO of
+-- StateT s IO) stays in the name.
+canonArgs :: Program -> [Type] -> ([Type], [Type])
+canonArgs prog hk = let (hk', (_, extras)) = runState (mapM constructor hk) (0 :: Int, []) in (hk', reverse extras)
+  where
+    constructor = \case
+      TCon c ts -> TCon c <$> mapM (\(i, t) -> if i `elem` hkPositions prog c then constructor t else argument t) (zip [0 ..] ts)
+      t -> argument t
+    argument :: Type -> State (Int, [Type]) Type
+    argument t = state (\(n, extras) -> (TVar ("_hk" ++ show n), (n + 1, t : extras)))
 
 instName :: Name -> [Type] -> String
 instName c canon = typeName c ++ "__" ++ intercalate "_" (map typeTag canon)
@@ -504,7 +513,7 @@ hkInstances prog = go [] (concatMap found allTypes)
     found t = case zonk sub t of
       TCon c ts
         | not (null (hkPositions prog c)), Just di <- M.lookup c (progData prog), length ts == length (diParams di) ->
-            (c, fst (canonVars [x | (i, x) <- zip [0 :: Int ..] ts, i `elem` hkPositions prog c])) : concatMap found ts
+            (c, fst (canonArgs prog [x | (i, x) <- zip [0 :: Int ..] ts, i `elem` hkPositions prog c])) : concatMap found ts
         | otherwise -> concatMap found ts
       TFun a b -> found a ++ found b
       TApp f x -> found f ++ found x

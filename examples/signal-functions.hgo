@@ -1,0 +1,28 @@
+-- A function that gives back what to do next time: a newtype that contains
+-- itself under a function, as Yampa's signal functions at a fixed step.
+newtype SF a b = SF (a -> (b, SF a b))
+
+step :: SF a b -> a -> (b, SF a b)
+step (SF f) a = f a
+
+-- Its only parameter is the function, which it gives to itself as it is.
+arr :: (a -> b) -> SF a b
+arr f = SF (\a -> (f a, arr f))
+
+infixr 1 >>>
+
+(>>>) :: SF a b -> SF b c -> SF a c
+f >>> g = SF (\a ->
+  let (b, f') = step f a
+      (c, g') = step g b
+   in (c, f' >>> g'))
+
+total :: Int -> SF Int Int
+total n = SF (\v -> (n + v, total (n + v)))
+
+run :: SF a b -> [a] -> [b]
+run _ [] = []
+run f (a : as) = let (b, f') = step f a in b : run f' as
+
+main :: IO ()
+main = print (run (arr (* 2) >>> total 0) [1, 2, 3])

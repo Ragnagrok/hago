@@ -148,11 +148,13 @@ instance Testable Property
 
 ```haskell
 class Testable p where
-  property :: p -> Property
+  property :: Lazy p -> Property
 ```
 
 What can be tested: a Bool, a Property, and a function of an argument
-that is Arbitrary to one of them.
+that is Arbitrary to one of them. What it is given is computed when the
+test runs, so in property (parse "1+" === Right 1) a parse that fails with
+an error is a test that does not hold, and the others of runTests still run.
 
 ```haskell
 forAll :: (Show a, Testable b) => Gen a -> (a -> b) -> Property

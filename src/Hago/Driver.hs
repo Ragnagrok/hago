@@ -16,6 +16,7 @@ import Hago.Derive (expandDeriving)
 import Hago.Embed (embedFile)
 import Hago.Expand (expandSynonyms, synonymsOf)
 import Hago.Inline (inlineSmall)
+import Hago.Tail (endless, tailBools)
 import Hago.Lift (floatStatics, liftLocals)
 import Hago.Newtype (eraseNewtypes)
 import Hago.Parser (fixityConflict, fixitiesOf, parseModule, resolveFixity)
@@ -23,10 +24,10 @@ import Hago.Cache
 import Hago.Rename (Renamed (..), Table (..), renameModule)
 import Hago.Sink (sinkLocals)
 import Hago.Eta (etaValues)
-import Hago.Specialize (specialize)
+import Hago.Specialize (endlessTypes, specialize)
 import Hago.Syntax
 import Hago.Typecheck (Checked (..), instanceText, overlappingHeads, programOf, typecheckModule)
-import Hago.Core (ClassInfo (..), Program, reachableFromMain)
+import Hago.Core (ClassInfo (..), Program, TopBind (..), reachableFromMain)
 import Hago.TcMonad (InstHead (..))
 import System.Directory (doesFileExist, getCurrentDirectory)
 import System.Environment (lookupEnv)
@@ -372,7 +373,7 @@ duplicateInstances file checked =
 generateProgram :: Lines -> FilePath -> [(Name, Checked)] -> Either String String
 generateProgram lns file modules = do
   prog <- specializeProgram file modules
-  pure (generate runtime lns (reachableFromMain (floatStatics (liftLocals (inlineSmall (etaValues (eraseNewtypes prog)))))))
+  pure (generate runtime lns (reachableFromMain (tailBools (floatStatics (liftLocals (inlineSmall (etaValues (eraseNewtypes prog))))))))
 
 -- | The checked program as one, specialised: what hago build makes Go of,
 -- and where hago check finds the errors only the whole program shows (the
@@ -382,7 +383,13 @@ specializeProgram file modules = do
   let checked = map snd modules
   duplicateInstances file checked
   -- an error with a place of its own keeps it; any other is the program's
-  either (\e -> Left (maybe (file ++ ": " ++ e) (const e) (location e))) Right (specialize (sinkLocals (programOf (mconcat checked))))
+  either (\e -> Left (maybe (file ++ ": " ++ e) (const e) (location e))) Right $ do
+    prog <- specialize (sinkLocals (programOf (mconcat checked)))
+    -- a newtype is what it holds in the Go, so f at Identity a is f at a:
+    -- looked at again without them only if there is something to look at
+    case endless prog >> endless (eraseNewtypes prog) of
+      Just (tb, t) -> Left (endlessTypes (tbName tb) (tbLoc tb) (Just t))
+      Nothing -> pure prog
 
 -- | Compiles each module, dependencies first, reusing what the cache keeps
 -- for a module whose source and imports have not changed. Each module is

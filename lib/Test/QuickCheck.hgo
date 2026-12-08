@@ -277,15 +277,17 @@ runProperty :: Property -> Int -> StdGen -> Rose
 runProperty (Property gen) n g = runGen gen n g
 
 -- What can be tested: a Bool, a Property, and a function of an argument
--- that is Arbitrary to one of them.
+-- that is Arbitrary to one of them. What it is given is computed when the
+-- test runs, so in property (parse "1+" === Right 1) a parse that fails with
+-- an error is a test that does not hold, and the others of runTests still run.
 class Testable p where
-  property :: p -> Property
+  property :: Lazy p -> Property
 
 instance Testable Bool where
-  property b = Property (pure (Rose (Outcome (if b then Pass else Fail) [] []) []))
+  property b = Property (Gen (\_ _ -> Rose (Outcome (if b then Pass else Fail) [] []) []))
 
 instance Testable Property where
-  property p = p
+  property p = Property (Gen (\n g -> runProperty p n g))
 
 instance (Arbitrary a, Show a, Testable b) => Testable (a -> b) where
   property f = forAllShrink arbitrary shrink f

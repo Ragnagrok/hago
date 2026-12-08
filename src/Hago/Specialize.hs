@@ -15,14 +15,14 @@
 -- The pass also turns instance methods into ordinary top-level functions,
 -- resolves every method call whose instance is known into a direct call,
 -- fills in solved constraints, and turns do blocks outside IO into (>>=).
-module Hago.Specialize (specialize, instMethodName, typeTag) where
+module Hago.Specialize (specialize, endlessTypes, instMethodName, typeTag) where
 
 import Control.Monad
 import Control.Monad.State
 import qualified Data.IntMap as IM
-import Data.List (intercalate)
+import Data.List (intercalate, isPrefixOf, stripPrefix, tails)
 import qualified Data.Map as M
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import qualified Data.Set as S
 import Hago.Core
 import Hago.Syntax (Lit (..), Loc, Name, showLoc, tupleArity, unqual)
@@ -72,6 +72,43 @@ data RC = RC
 
 instMethodName :: Name -> Name -> Name
 instMethodName i m = i ++ "_m_" ++ m
+
+-- | The error for polymorphic recursion: a function that calls itself at a
+-- larger type each time, of which there would be a copy for each, without end.
+endlessTypes :: Name -> Maybe Loc -> Maybe Type -> String
+endlessTypes x loc t =
+  maybe "" ((++ ": ") . showLoc) loc ++ "in " ++ called ++ ": the types it is used at never end: it calls itself, directly or through other functions, at a larger type each time"
+    ++ maybe "" (\u -> " (" ++ pretty u ++ ")") t
+    ++ "\n\nHint: Hago makes a copy of a function for each type, so it has no polymorphic recursion.\n"
+    ++ "A type that holds itself at the same parameter (Tree a inside Tree a, not Tree [a]) needs none."
+  where
+    -- an instance's method, which may be derived: inst_Show_Main.Nested_m_showsPrec
+    called = case stripPrefix "inst_" x of
+      Just rest | (i, '_' : 'm' : '_' : m) <- splitMethod rest -> m ++ " of the instance " ++ unwords (map unqual (parts i))
+      _ -> unqual x
+    splitMethod s = case [splitAt n s | (n, after) <- zip [0 ..] (tails s), "_m_" `isPrefixOf` after] of
+      hit : _ -> hit
+      [] -> (s, "")
+    parts s = case break (== '_') s of
+      (a, _ : b) -> a : parts b
+      (a, _) -> [a]
+
+-- | Whether the types of a copy are of a size a program writes: at most a
+-- hundred deep and ten thousand parts. It stops looking where they are not.
+withinLimits :: [Type] -> [Dict] -> Bool
+withinLimits ts ds = isJust (foldM (type' (100 :: Int)) (10000 :: Int) ts >>= \n -> foldM dict' n ds)
+  where
+    type' d n t
+      | d <= 0 || n <= 0 = Nothing
+      | otherwise = case t of
+          TCon _ as -> foldM (type' (d - 1)) (n - 1) as
+          TFun a b -> foldM (type' (d - 1)) (n - 1) [a, b]
+          TApp a b -> foldM (type' (d - 1)) (n - 1) [a, b]
+          _ -> Just (n - 1)
+    dict' n = \case
+      DInst _ as subs -> foldM (type' (100 :: Int)) n as >>= \m -> foldM dict' m subs
+      DSuper s _ -> dict' n s
+      _ -> Just n
 
 -- | A program is specialised until the types its existential constructors
 -- hold are all known: a match on one has a copy of its alternative for each
@@ -135,7 +172,8 @@ specializeWith seed prog = do
               (fromMaybe (missing m t) mbody) False (instLoc inst)
         | inst <- progInsts prog
         , let ci = classes M.! instClass inst
-        , ((m, Forall vs ps mt), (_, mbody)) <- zip (clsMethods ci) (instMethods inst)
+        , ((m, sc), (_, mbody)) <- zip (clsMethods ci) (instMethods inst)
+        , let Forall vs ps mt = methodFor (instVars inst) (length (clsVars ci)) sc
         , let own = drop (length (clsVars ci)) vs
         , let mpreds = drop 1 ps
         , let t = norm (substTV (M.fromList (zip (clsVars ci) (instHead inst))) (zonk sub mt)) ]
@@ -347,6 +385,10 @@ specializeWith seed prog = do
             hk = hkParams ent
             -- a type nothing fixes is (), as everywhere else
             ts = if isValue ent then map defaultMetas ts0 else ts0
+        -- before anything goes through the types: f at (a, a), then at
+        -- ((a, a), (a, a)), doubles them at each copy
+        unless (null hk || withinLimits ts ds) $
+          lift (Left (endlessTypes x (eLoc ent) Nothing))
         if null hk
           then do
             needPlain x
@@ -449,7 +491,8 @@ specializeWith seed prog = do
               [] -> pure ()
               (j : rest) -> do
                 n <- gets ssJobs
-                when (n > 5000) $ lift (Left "specialisation does not terminate (polymorphic recursion over a type constructor?)")
+                when (n > 5000) $ case j of
+                  Job e _ _ _ _ _ -> lift (Left (endlessTypes (eName e) (eLoc e) Nothing))
                 modify (\s -> s {ssQueue = rest, ssJobs = n + 1})
                 runJob j
                 drain

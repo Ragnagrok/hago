@@ -353,6 +353,19 @@ data InstInfo = InstInfo
   }
   deriving (Show, Data)
 
+-- | A method's scheme as an instance with these variables sees it: the
+-- method's own variables (the a and b of fmap) renamed where the instance
+-- uses the same names, as in @instance Functor (Pair a)@, whose a is
+-- another. The first n are the class's.
+methodFor :: [Name] -> Int -> Scheme -> Scheme
+methodFor ivs n (Forall vs ps t) = Forall (map new vs) [IsIn c (map (substTV s) ts) | IsIn c ts <- ps] (substTV s t)
+  where
+    names = M.fromList [(v, other v) | v <- drop n vs, v `elem` ivs]
+    other v = head' [w | k <- [1 :: Int ..], let w = v ++ replicate k '\'', w `notElem` ivs, w `notElem` vs]
+    head' = foldr const ""
+    new v = M.findWithDefault v v names
+    s = M.map TVar names
+
 data TopBind = TopBind
   { tbName :: Name
   , tbParams :: [Name]           -- ^ quantified type variables, in order

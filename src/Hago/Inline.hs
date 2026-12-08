@@ -170,8 +170,9 @@ simpAt ret d = \case
   CLam ps r b -> CLam ps r <$> simpAt True d b
   CLet bs b t -> CLet <$> mapM (simpBind d) bs <*> simpAt ret d b <*> pure t
   CMatch ss rows t -> do
-    ss' <- mapM (simp d) ss
-    rows' <- mapM (simpRow ret d) rows
+    ss0 <- mapM (simp d) ss
+    let (ss', rows0) = applied ss0 rows
+    rows' <- mapM (simpRow ret d) rows0
     pure (match ss' rows' t)
   CIf a b c t -> CIf <$> simp d a <*> simpAt ret d b <*> simpAt ret d c <*> pure t
   CDelay t x -> CDelay t <$> simp d x
@@ -265,7 +266,9 @@ app ret d f as0 = case f of
 staticParam :: TopBind -> Maybe Int
 staticParam tb = case tbBody tb of
   CLam ps _ inner0
-    | length ps == tbArity tb, tbArity tb > 0, size inner <= 300, not (null calls), saturatedOnly
+    -- another parameter too: the copy of a function of only this one would
+    -- be a value (arr f = SF (\a -> (f a, arr f)))
+    | length ps == tbArity tb, tbArity tb > 1, size inner <= 300, not (null calls), saturatedOnly
     , tbName tb `notElem` fused ->
         case [j | (j, (_, t)) <- zip [0 ..] ps, isFun t, all (\args -> passed j (args !! j)) calls] of
           j : _ -> Just j
@@ -473,6 +476,40 @@ underLam p e = or [uses p b > 0 | CLam _ _ b <- everything e]
 -- after the actions before them.
 inDo :: Name -> CExpr -> Bool
 inDo p e = or [p `elem` coreRefs d | d@CDo {} <- everything e]
+
+-- | A @case@ without the functions and suspensions among its scrutinees
+-- that its rows only name, each put where it is used: what is left of maybe
+-- d f m, or of Maybe's m >>= f, once copied, whose f is then a lambda applied
+-- at once. A call in it that the caller returns is then returned by the
+-- caller itself, so go n = maybe 0 (\m -> go m) (step n) is a loop. Only one
+-- used once in all the rows, so that no code is copied; a suspension, not
+-- inside a lambda, which could make it many times.
+applied :: [CExpr] -> [CRow] -> ([CExpr], [CRow])
+applied ss rows = case [(j, s) | (j, s) <- zip [0 ..] ss, length ss > 1, movable s, all (names j s) rows, sum (map (used j) rows) <= 1, all (placed j s) rows] of
+  (j, s) : _ -> applied (dropAt j ss) (map (put' j s) rows)
+  [] -> (ss, rows)
+  where
+    movable = \case
+      CLam {} -> True
+      CDelay {} -> True
+      _ -> False
+    nth j ps = take 1 (drop j ps)
+    names j s row@(CRow ps _ _) = case nth j ps of
+      [CPVar x _] -> S.disjoint (S.fromList (x : coreBinders (rest j row) ++ concatMap patBinders (dropAt j ps))) (S.fromList (coreRefs s))
+        && x `notElem` coreBinders (rest j row)
+      [CPWild] -> True
+      _ -> False
+    used j row@(CRow ps _ _) = case nth j ps of
+      [CPVar x _] -> length [() | CVar y _ _ <- everything (rest j row), y == x]
+      _ -> 0
+    placed j s row@(CRow ps _ _) = case (s, nth j ps) of
+      (CDelay {}, [CPVar x _]) -> not (or [uses x b > 0 | CLam _ _ b <- everything (rest j row)])
+      _ -> True
+    put' j s row@(CRow ps _ _) = case nth j ps of
+      [CPVar x _] -> everywhere (\case { CVar y _ _ | y == x -> s; e -> e }) (rest j row)
+      _ -> rest j row
+    rest j (CRow ps bs gs) = CRow (dropAt j ps) bs gs
+    dropAt j xs = take j xs ++ drop (j + 1) xs
 
 -- | A @case@ whose one row only names its scrutinees, which are variables,
 -- is its body with the names replaced, when nothing in it binds them again.

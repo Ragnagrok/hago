@@ -1,0 +1,67 @@
+-- Calls at the end of a function that Go would not see as such, and Hago
+-- makes loops of: each of these goes round ten million times, or more, in
+-- constant stack.
+
+-- The right side of || and &&, also inside each other.
+allPositive :: Int -> Bool
+allPositive n = n == 0 || (n > 0 && allPositive (n - 1))
+
+-- Two functions that end in each other.
+isEven, isOdd :: Int -> Bool
+isEven n = n == 0 || isOdd (n - 1)
+isOdd n = n /= 0 && isEven (n - 1)
+
+-- A local function.
+above :: Int -> Int -> Bool
+above k m = go m
+  where
+    go n = n <= k || go (n - 1)
+
+-- Through maybe and either, in the function they are given.
+step :: Int -> Maybe Int
+step n = if n == 0 then Nothing else Just (n - 1)
+
+down :: Int -> Int
+down n = maybe 42 (\m -> down m) (step n)
+
+check :: Int -> Either String Int
+check n = if n == 0 then Left "done" else Right (n - 1)
+
+untilDone :: Int -> String
+untilDone n = either (\e -> e) (\m -> untilDone m) (check n)
+
+-- At the end of a do block in Maybe and in Either.
+inMaybe :: Int -> Maybe Int
+inMaybe n = do
+  m <- step n
+  if m == 0 then pure 7 else inMaybe m
+
+inEither :: Int -> Either String Int
+inEither n = do
+  m <- check n
+  inEither m
+
+-- In a Lazy argument that is forced at the end.
+orElse :: Maybe a -> Lazy a -> a
+orElse (Just x) _ = x
+orElse Nothing y = y
+
+search :: Int -> Int
+search n = orElse (if n == 0 then Just 8 else Nothing) (search (n - 1))
+
+-- What the operators give is the same, and the right side is still computed
+-- only when it is needed.
+safe :: Int -> Bool
+safe n = n == 0 || (div 10 n > 100 && safe (n - 1))
+
+main :: IO ()
+main = do
+  print (allPositive 100000000, allPositive (-1))
+  print (isEven 100000000, isOdd 100000000, isEven 7)
+  print (above 3 100000000)
+  print (down 100000000)
+  putStrLn (untilDone 100000000)
+  print (inMaybe 100000000, inMaybe 0)
+  print (inEither 100000000)
+  print (search 100000000)
+  print (safe 0, safe 5)

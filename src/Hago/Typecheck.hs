@@ -1728,7 +1728,7 @@ tcModule interactive modName' before ds = do
     forM_ (take 1 loops) $ \ms ->
       throw ("this instance defines none of " ++ joinAnd (shown ms) ++ ", whose defaults use each other: \
              \it has to define at least one of them" ++ atTop ms)
-    methods <- forM (clsMethods ci) $ \(m, Forall mvs mps mt) -> withCtx m $ do
+    methods <- forM [(m, methodFor (ihVars ih) (length (clsVars ci)) sc) | (m, sc) <- clsMethods ci] $ \(m, Forall mvs mps mt) -> withCtx m $ do
       let own = drop (length (clsVars ci)) mvs
           mpreds = drop 1 mps
           t = norm (substT headMap mt)

@@ -1,0 +1,12 @@
+-- A property is computed when its test runs: one that fails with an error
+-- does not hold, and the program goes on to the next.
+import Test.QuickCheck
+
+half :: Int -> Int
+half n = if even n then div n 2 else error "odd"
+
+main :: IO ()
+main = do
+  r <- quickCheckWithResult stdArgs { replay = Just 1 } (property (half 3 === 1))
+  print (isSuccess r)
+  runTests [("half", property (half 4 === 2))]

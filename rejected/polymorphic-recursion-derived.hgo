@@ -1,0 +1,5 @@
+-- expects: in showsPrec of the instance Show Nested: the types it is used at never end
+data Nested a = Cons a (Nested [a]) | Nil deriving Show
+
+main :: IO ()
+main = print (Cons 'a' (Cons ['b'] Nil))
