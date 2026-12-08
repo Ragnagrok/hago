@@ -59,6 +59,9 @@ progs=(
   "the same, in a program with threads|bench/sieve-io-threads.hgo|sieve-io-threads|-threaded|"
   "frequencies of 1M, hash table in ST|examples/frequencies.hgo|frequencies||1000000 table"
   "frequencies of 1M, Data.Map|examples/frequencies.hgo|frequencies||1000000 map"
+  "typed interpreter, tagless final|bench/interp-tagless.hgo|interp-tagless||"
+  "the same, a tree and a Value|bench/interp-value.hgo|interp-value||"
+  "the same, a Value in Hago, a GADT in GHC|bench/interp-value.hgo|interp-gadt||"
 )
 
 echo "| Program | Hago | | GHC | |"

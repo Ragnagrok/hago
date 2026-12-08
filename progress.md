@@ -1041,11 +1041,16 @@ Next, the language: what building real programs found missing, and what was talk
       hago fmt lays the block out (a `deriving` in its column). On the way: a value bound with
       `<-` of a data type kept as a Go interface was declared with its constructor's struct
       type, which Go refused in a match on it.
-- [ ] **GADTs' type refinement,** for a typed syntax tree (`data Expr a where IntE :: Int ->
-      Expr Int; Cmp :: (Ord b, Show b) => CmpOp -> Expr b -> Expr b -> Expr Bool; ...`),
-      which without it is an untyped tree behind a phantom type and a run-time check. The
-      existential part (`Cmp`'s `b`) is there; what is missing is a result type other than the
-      type's parameters, and the equalities a match on it gives.
+- [x] **No type refinement for GADTs,** decided 2026-12-08. It is for a typed syntax tree
+      (`data Expr a where IntE :: Int -> Expr Int; ...`). It would take local equalities in
+      the type checker (inference is no longer Hindley-Milner, a match needs a signature,
+      GHC's OutsideIn(X)), it brings Haskell's hardest errors (`could not deduce a ~ Int`,
+      rigid variables) to the beginners Hago is for, and it serves typed interpreters and
+      DSLs only; nor would it be faster: GHC's GADT interpreter takes 0.19 s where one over a
+      tree and a `Value` takes 0.20 s. Instead, tagless final (`examples/tagless.hgo`), which
+      Hago specialises to the Go of what a term computes (0.02 s, `bench/interp-tagless.hgo`),
+      and for a tree, a phantom type over an untyped tree with its constructor hidden. The
+      README's "Typed languages, without GADTs that refine types" says all this.
 - [ ] **Rank-N types.** Not needed so far: `runST` has a rule of its own, and a lens library can
       use `data Lens s a = Lens (s -> a) (a -> s -> s)`. Unlike existential types, whose types
       the whole program shows, they would bring back dictionaries where the function given is
@@ -1230,6 +1235,9 @@ Next, the language: what building real programs found missing, and what was talk
       sieve on a map, 8% of the expressions against Parsec, nothing elsewhere), and a cell and
       its thunk made in one allocation instead took the same time. A cell whose tail is
       lazy is one allocation already, with its thunk.
+- [ ] **`Test.QuickCheck`:** properties tested on random values (`Arbitrary`, `Gen` over
+      `System.Random`'s SplitMix, `quickCheck`), with shrinking if it stays simple. Hago has
+      no testing library at all, and it is the run-time side of what types cannot say.
 - [ ] **Ideas for libraries, from the user:** lenses (simple ones, or van Laarhoven's at rank 1,
       to see how well they inline) and FRP (events over goroutines and channels, or Yampa's
       arrows at a fixed step, as Hög's update is).

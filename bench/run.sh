@@ -51,6 +51,8 @@ progs=(
   "sieve to 10M, in IO, with threads|bench/sieve-io-threads.hgo|"
   "frequencies of 1M, HashTable|examples/frequencies.hgo|1000000 table"
   "frequencies of 1M, Data.Map|examples/frequencies.hgo|1000000 map"
+  "typed interpreter, tagless final|bench/interp-tagless.hgo|"
+  "the same, a tree and a Value|bench/interp-value.hgo|"
 )
 
 for p in "${progs[@]}"; do

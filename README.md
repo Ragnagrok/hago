@@ -239,7 +239,8 @@ A match on `Shape` can use what it holds as the context says, and nothing more: 
 cannot leave the match, and only a `case`, a function's clause or `p <- e` in a `do` opens
 it, not a lambda or a pattern binding (`let Shape x = s`). The context speaks of the hidden types only, and
 the result is the type with its parameters as they are (`Box a`, never `Box Int`): Hago's
-GADTs hide types but do not refine them. A type with a constructor that hides one is not
+GADTs hide types but do not refine them (see [the next section](#typed-languages-without-gadts-that-refine-types)
+for why, and what to write instead). A type with a constructor that hides one is not
 derived; its instances are written, from what the context gives.
 
 **They compile without dictionaries, too.** Hago sees the whole program, so it knows every
@@ -249,6 +250,101 @@ type each constructor is given: `Shape` becomes one Go type for each (a `Circle`
 a concrete type or in a function with a constraint on it (which has a copy for each type),
 and that a match on one cannot make a larger type from the one it opens (`Shape [x]` from
 `Shape x`), which would make types without end. `examples/existentials.hgo` shows them.
+
+### Typed languages, without GADTs that refine types
+
+In Haskell, a GADT's constructor can give its type a particular parameter, and a match on it
+tells the type checker what the parameter is in that branch:
+
+```haskell
+data Expr a where              -- Haskell, not Hago
+  IntE :: Int -> Expr Int
+  Leq  :: Expr Int -> Expr Int -> Expr Bool
+  If   :: Expr Bool -> Expr a -> Expr a -> Expr a
+
+eval :: Expr a -> a
+eval (IntE n) = n               -- here a is Int
+eval (Leq x y) = eval x <= eval y   -- here a is Bool
+```
+
+This is what makes a typed syntax tree: a term that is not well typed cannot be built, and
+`eval` needs no check at run time. Hago does not have it, by choice:
+
+- **It changes type inference for everyone.** Inside a branch the checker has to assume
+  `a ~ Int`, and in the next `a ~ Bool`: equalities that hold in one place only. Inference
+  stops being Hindley-Milner, a function that matches on such a type needs its signature,
+  and GHC needed an algorithm of its own (OutsideIn(X)) to keep it decidable.
+- **Its errors are among Haskell's hardest** ("could not deduce `a ~ Int` from the context",
+  "`a` is a rigid type variable"), for a programmer who is learning, which is who Hago is for.
+- **What it is for is narrow:** typed interpreters and typed DSLs. Mixing types behind a
+  class, the other common use of GADTs, Hago has already, with [existential types](#existential-types).
+- **It would not make the interpreter faster.** GHC's GADT interpreter takes the time of
+  one over a tree with a `Value` type and checks at run time (below).
+
+What Hago has gives the same guarantee another way: **tagless final** (Carette, Kiselyov and
+Shan, 2009). Each construct of the language is a method of a class over `r`, the
+interpretation; `r a` is a term of type `a`; and each interpretation is an instance:
+
+```haskell
+class Lang r where
+  int :: Int -> r Int
+  leq :: r Int -> r Int -> r Bool
+  if_ :: r Bool -> Lazy (r a) -> Lazy (r a) -> r a
+  lam :: (r a -> r b) -> r (a -> b)
+  app :: r (a -> b) -> r a -> r b
+
+newtype Eval a = Eval a                     -- computes the value
+
+eval :: Eval a -> a
+eval (Eval x) = x
+
+instance Lang Eval where
+  int n = Eval n
+  leq (Eval x) (Eval y) = Eval (x <= y)
+  if_ (Eval c) t e = if c then t else e
+  lam f = Eval (\x -> eval (f (Eval x)))
+  app (Eval f) (Eval x) = Eval (f x)
+
+newtype Pretty a = Pretty (Int -> String)   -- prints the term; and so on
+
+term :: Lang r => r Int                     -- written once, for every r
+term = if_ (leq (int 3) (int 10)) (int 1) (int 2)
+```
+
+`if_ (int 0) (int 1) (int 2)` is a type error, as it would be with the GADT: the condition is
+an `r Int`, not an `r Bool`. And since Hago specialises the whole program, a term at `Eval` has
+no tree and no dictionary left: its Go is the Go of what it computes. `examples/tagless.hgo`
+has the whole language, with `Eval`, `Pretty` and a count of the nodes.
+
+| A typed interpreter, a function of the language applied five million times | Hago | GHC |
+|---|---|---|
+| tagless final (`bench/interp-tagless.hgo`) | 0.02 s | <0.01 s |
+| a tree and a `Value` type, checked at run time (`bench/interp-value.hgo`) | 0.32 s | 0.20 s |
+| a GADT, as above, with typed variables (`bench/ghc/interp-gadt.hs`) | — | 0.19 s |
+
+When a program needs **a tree**, to transform or optimise terms before running them, it can
+keep the tree without types inside a module and give out only functions that build well
+typed ones. A type parameter that no field uses (a phantom type) carries the term's type,
+and the module's export list keeps the constructor hidden:
+
+```haskell
+module Typed (Typed, intE, leqE, ifE, run) where   -- Typed is abstract
+
+newtype Typed a = Typed Term                 -- a Term of type a
+
+intE :: Int -> Typed Int
+intE n = Typed (Lit n)
+
+leqE :: Typed Int -> Typed Int -> Typed Bool
+leqE (Typed x) (Typed y) = Typed (Leq x y)
+
+ifE :: Typed Bool -> Typed a -> Typed a -> Typed a
+ifE (Typed c) (Typed t) (Typed e) = Typed (If c t e)
+```
+
+Outside the module, no ill-typed tree can be made. Inside it, the evaluator still checks
+the tags of its `Value`s, but those checks cannot fail. A `Lang` instance that builds such a
+tree gives both: terms written once, and a tree when one is wanted.
 
 ## A hierarchy without Haskell's mistakes
 
@@ -1384,6 +1480,9 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
   type) cannot be specialised, and is rejected.
 - **GADTs do not refine types:** a constructor's result is its type with the parameters as
   they are, so `data Expr a where IntE :: Int -> Expr Int` is refused. They hide types only.
+  This is a decision, not a gap to fill: see
+  [Typed languages, without GADTs that refine types](#typed-languages-without-gadts-that-refine-types)
+  for why, and for tagless final, which gives the same guarantee.
 - **`String` is Go's `string`, not `[Char]`.** Convert with `pack` and `unpack`.
 - **There is no package manager,** and the Go output is one file: specialisation needs the
   whole program, so only the type checking of each module is kept between compilations.

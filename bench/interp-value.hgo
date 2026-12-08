@@ -1,0 +1,50 @@
+-- The language of bench/interp-tagless.hgo as a tree without types, and
+-- values with a tag that each operation checks: what an interpreter is
+-- without GADTs that refine types, or tagless final.
+
+data Term = Lit Int | Var Int | Add Term Term | Mul Term Term | Leq Term Term
+  | If Term Term Term | Lam Term | App Term Term
+
+data Value = VInt Int | VBool Bool | VFun (Value -> Value)
+
+-- variables are de Bruijn indices into the environment
+evalV :: [Value] -> Term -> Value
+evalV env t = case t of
+  Lit n -> VInt n
+  Var i -> nth env i
+  Add a b -> case (evalV env a, evalV env b) of
+    (VInt x, VInt y) -> VInt (x + y)
+    _ -> error "add: not numbers"
+  Mul a b -> case (evalV env a, evalV env b) of
+    (VInt x, VInt y) -> VInt (x * y)
+    _ -> error "mul: not numbers"
+  Leq a b -> case (evalV env a, evalV env b) of
+    (VInt x, VInt y) -> VBool (x <= y)
+    _ -> error "leq: not numbers"
+  If c a b -> case evalV env c of
+    VBool True -> evalV env a
+    VBool False -> evalV env b
+    _ -> error "if: not a Bool"
+  Lam body -> VFun (\v -> evalV (v : env) body)
+  App f x -> case evalV env f of
+    VFun g -> g (evalV env x)
+    _ -> error "app: not a function"
+
+nth :: [Value] -> Int -> Value
+nth vs i = case vs of
+  v : rest -> if i == 0 then v else nth rest (i - 1)
+  [] -> error "unbound variable"
+
+prog :: Term
+prog = Lam (If (Leq (Var 0) (Lit 2500000))
+  (Add (Mul (Var 0) (Var 0)) (Lit 1))
+  (Add (App (Lam (Mul (Var 0) (Var 0))) (Var 0)) (Mul (Var 0) (Lit 3))))
+
+main :: IO ()
+main = do
+  let f = case evalV [] prog of
+        VFun g -> \i -> case g (VInt i) of
+          VInt n -> n
+          _ -> error "not a number"
+        _ -> error "not a function"
+  print (foldl (\acc i -> acc + f i) 0 [1 .. 5000000])
