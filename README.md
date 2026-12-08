@@ -318,8 +318,8 @@ has the whole language, with `Eval`, `Pretty` and a count of the nodes.
 
 | A typed interpreter, a function of the language applied five million times | Hago | GHC |
 |---|---|---|
-| tagless final (`bench/interp-tagless.hgo`) | 0.02 s | <0.01 s |
-| a tree and a `Value` type, checked at run time (`bench/interp-value.hgo`) | 0.32 s | 0.20 s |
+| tagless final (`bench/interp-tagless.hgo`) | <0.01 s | <0.01 s |
+| a tree and a `Value` type, checked at run time (`bench/interp-value.hgo`) | 0.33 s | 0.20 s |
 | a GADT, as above, with typed variables (`bench/ghc/interp-gadt.hs`) | — | 0.19 s |
 
 When a program needs **a tree**, to transform or optimise terms before running them, it can
@@ -1127,7 +1127,12 @@ The JSON is the one `bench/json-input.go` writes, always the same:
 - **Small functions are copied into their callers** (`src/Hago/Inline.hs`): the library's
   wrappers (`when`, `unsafePrimIO`, the instances' methods of IO and ST, a vector's `read`)
   leave no call behind, and with them an action run where it is made is not built, so a loop
-  in IO or ST is a Go loop (see [Loops and the stack](#loops-and-the-stack)).
+  in IO or ST is a Go loop (see [Loops and the stack](#loops-and-the-stack)). One whose body
+  is an `if` or a `case` (`maybe`, `either`, a method as `if_ c t e = if c then t else e`) is
+  copied where its value is returned, where it is statements as the caller's own are; in the
+  middle of an expression it would be a Go function called on the spot, and stays a call.
+  Its `Lazy` arguments are then forced where they were made, so they are not made at all:
+  a typed interpreter in tagless final went from 0.02 s to under 0.01 s.
 - **Local functions that are only called become top-level functions** (`src/Hago/Lift.hs`),
   given what they use from around them as parameters, as GHC does: a `go` in a `where` is not
   a closure made again on each call. A function that only makes local functions and cheap

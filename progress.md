@@ -1235,6 +1235,17 @@ Next, the language: what building real programs found missing, and what was talk
       sieve on a map, 8% of the expressions against Parsec, nothing elsewhere), and a cell and
       its thunk made in one allocation instead took the same time. A cell whose tail is
       lazy is one allocation already, with its thunk.
+- [x] **Small functions that branch are copied where their value is returned** (2026-12-08).
+      `Hago.Inline` copied no function whose body is an `if`, a `case` or a `let` (it would be
+      a Go function called on the spot in the middle of an expression); now a call whose value
+      the caller returns gets it, as statements (`simpAt`, `Candidate`'s flag). A typed
+      interpreter in tagless final is now the Go of its term (`if_`'s suspended branches are
+      forced where they are made, so neither is): 0.02 s to under 0.01 s, as GHC. 60 of 115
+      programs change their Go, the `read` examples by a third (recursive functions copied
+      for the function they are given, which the copies expose); `bench/` takes the same
+      time, `go build` too, and those binaries are smaller. The tree with a `Value` stays at
+      0.33 s against GHC's 0.20 s: Hago allocates half the bytes GHC does (580 MB against
+      1.16 GB), and each costs more in Go; `GOGC=off` is slower.
 - [ ] **`Test.QuickCheck`:** properties tested on random values (`Arbitrary`, `Gen` over
       `System.Random`'s SplitMix, `quickCheck`), with shrinking if it stays simple. Hago has
       no testing library at all, and it is the run-time side of what types cannot say.

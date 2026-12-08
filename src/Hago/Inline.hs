@@ -44,9 +44,10 @@ import Hago.Core
 import Hago.Syntax (Name)
 import Hago.Typecheck (primSchemes)
 
--- | A function that can be copied: its type parameters, its parameters and
--- its body (simplified already).
-data Candidate = Candidate [Name] [(Name, Type)] CExpr
+-- | A function that can be copied: its type parameters, its parameters, its
+-- body (simplified already), and whether it is copied only where its value
+-- is returned (see 'candidate').
+data Candidate = Candidate [Name] [(Name, Type)] CExpr Bool
 
 -- | A recursive function with a parameter that is a function, passed as it
 -- is to every call to itself: its binding, and that parameter's position.
@@ -82,10 +83,10 @@ inlineSmall prog = prog {progBinds = map (done M.!) (map tbName (progBinds prog)
       -- a value that only names another (Iter's empty is none) is that one
       when (null (tbParams tb) && tbArity tb == 0 && alias body) $
         modify (\s -> s {sAliases = M.insert (tbName tb) body (sAliases s)})
-      when (candidate (progData prog) tb') $
-        case body of
-          CLam ps _ b -> modify (\s -> s {sCands = M.insert (tbName tb) (Candidate (tbParams tb) ps (withoutMarks b)) (sCands s)})
-          _ -> pure ()
+      case (candidate (progData prog) tb', body) of
+        (Just returned, CLam ps _ b) ->
+          modify (\s -> s {sCands = M.insert (tbName tb) (Candidate (tbParams tb) ps (withoutMarks b) returned) (sCands s)})
+        _ -> pure ()
       pure tb'
 
 alias :: CExpr -> Bool
@@ -95,23 +96,27 @@ alias = \case
   _ -> False
 
 -- | Whether a top-level binding is copied where it is called: a function,
--- not recursive, small, and either an action or an expression that is not
--- a @case@, an @if@ or a @let@, which in the middle of an expression would
--- become a Go function called on the spot instead of a call. The Prelude's
--- @&&@ and @||@ are Go's operators already.
-candidate :: M.Map Name DataInfo -> TopBind -> Bool
+-- not recursive, and small. The Prelude's @&&@ and @||@ are Go's operators
+-- already. Just True if it is copied only where the caller returns what it
+-- gives: an expression that is a @case@, an @if@ or a @let@ would become, in
+-- the middle of an expression, a Go function called on the spot instead of
+-- a call; where it is returned, it is statements, as the caller's own (so
+-- if_ c t e = if c then t else e, a method of a typed language's
+-- interpretation, leaves an if whose branches are not suspended). An action,
+-- or an expression of a Go type, is copied anywhere.
+candidate :: M.Map Name DataInfo -> TopBind -> Maybe Bool
 candidate datas tb = case tbBody tb of
-  CLam ps r b ->
+  CLam ps r b
     -- a function, or a value that is one (StateT's get, once the newtype
     -- is gone, is \s -> pure (s, s))
-    (tbArity tb == length ps && tbArity tb > 0 && not (tbShared tb) || tbArity tb == 0)
-      && null (tbDicts tb)
-      && tbName tb `notElem` ["&&", "||"]
-      && tbName tb `notElem` coreRefs b
-      && null [() | CVar _ SelfGroup _ <- everything b]
-      && (size b <= 16 || isFold b && size b <= 64 || isLam b && size b <= 32)
-      && (isIO r || foreignType r || not (branches b))
-  _ -> False
+    | (tbArity tb == length ps && tbArity tb > 0 && not (tbShared tb) || tbArity tb == 0)
+        && null (tbDicts tb)
+        && tbName tb `notElem` ["&&", "||"]
+        && tbName tb `notElem` coreRefs b
+        && null [() | CVar _ SelfGroup _ <- everything b]
+        && (size b <= 16 || isFold b && size b <= 64 || isLam b && size b <= 32) ->
+        Just (not (isIO r || foreignType r) && branches b)
+  _ -> Nothing
   where
     -- a fold of a list (mapM_ at a monad), copied whatever its size so that
     -- it meets the list it folds, which code generation makes a loop of
@@ -152,18 +157,23 @@ size e =
 -- a suspension forced at once, a lambda applied at once, a @case@ that only
 -- names its scrutinees. The depth keeps a chain of copies finite.
 simp :: Int -> CExpr -> M CExpr
-simp d = \case
+simp = simpAt False
+
+-- | 'simp', told whether the expression is returned: the body of a lambda,
+-- and the branches and the body of a @case@, an @if@ or a @let@ that is.
+simpAt :: Bool -> Int -> CExpr -> M CExpr
+simpAt ret d = \case
   CApp f as -> do
     f' <- simp d f
     as' <- mapM (simp d) as
-    app d f' as'
-  CLam ps r b -> CLam ps r <$> simp d b
-  CLet bs b t -> CLet <$> mapM (simpBind d) bs <*> simp d b <*> pure t
+    app ret d f' as'
+  CLam ps r b -> CLam ps r <$> simpAt True d b
+  CLet bs b t -> CLet <$> mapM (simpBind d) bs <*> simpAt ret d b <*> pure t
   CMatch ss rows t -> do
     ss' <- mapM (simp d) ss
-    rows' <- mapM (simpRow d) rows
+    rows' <- mapM (simpRow ret d) rows
     pure (match ss' rows' t)
-  CIf a b c t -> CIf <$> simp d a <*> simp d b <*> simp d c <*> pure t
+  CIf a b c t -> CIf <$> simp d a <*> simpAt ret d b <*> simpAt ret d c <*> pure t
   CDelay t x -> CDelay t <$> simp d x
   CForce x -> do
     x' <- simp d x
@@ -177,8 +187,8 @@ simp d = \case
 simpBind :: Int -> CBind -> M CBind
 simpBind d (CBind n t ar b) = CBind n t ar <$> simp d b
 
-simpRow :: Int -> CRow -> M CRow
-simpRow d (CRow ps bs gs) = CRow ps <$> mapM (simpBind d) bs <*> mapM (\(g, e) -> (,) <$> traverse (simp d) g <*> simp d e) gs
+simpRow :: Bool -> Int -> CRow -> M CRow
+simpRow ret d (CRow ps bs gs) = CRow ps <$> mapM (simpBind d) bs <*> mapM (\(g, e) -> (,) <$> traverse (simp d) g <*> simpAt ret d e) gs
 
 simpStmt :: Int -> CStmt -> M CStmt
 simpStmt d = \case
@@ -186,11 +196,12 @@ simpStmt d = \case
   CSExpr t e -> CSExpr t <$> simp d e
   CSLet bs -> CSLet <$> mapM (simpBind d) bs
 
--- | An application, with its arguments simplified already.
-app :: Int -> CExpr -> [CExpr] -> M CExpr
-app d f as0 = case f of
+-- | An application, with its arguments simplified already, and whether its
+-- value is returned.
+app :: Bool -> Int -> CExpr -> [CExpr] -> M CExpr
+app ret d f as0 = case f of
   _ | null as -> pure f
-  CApp g bs -> app d g (bs ++ as)
+  CApp g bs -> app ret d g (bs ++ as)
   CLam ps _ _ | length as >= length ps -> do
     -- rename what the lambda binds if an argument mentions it, or if it
     -- binds a name twice
@@ -200,7 +211,7 @@ app d f as0 = case f of
     let (now, later) = splitAt (length ps') as
     r <- bindArgs (zip ps' now) b
     case r of
-      Just b' -> simp (d + 1) b' >>= \b'' -> app d b'' later
+      Just b' -> simpAt (ret && null later) (d + 1) b' >>= \b'' -> app ret d b'' later
       Nothing -> pure (CApp f as)
   CVar x (Inst ts _) _ | d < 8 -> do
     cands <- gets sCands
@@ -215,7 +226,7 @@ app d f as0 = case f of
         case g of
           Just (name, t') -> pure (CApp (CVar name (Inst [] []) t') [a | (i, a) <- zip [0 :: Int ..] as, i /= j])
           Nothing -> pure (CApp f as)
-      Just (Candidate tps ps0 b0) | length ts == length tps, length as >= length ps0 -> do
+      Just (Candidate tps ps0 b0 returned) | length ts == length tps, length as >= length ps0, not returned || ret && length as == length ps0 -> do
         let s = M.fromList (zip tps ts)
             -- the lambdas the body returns take the arguments left too
             (ps, b) = absorb ps0 b0
@@ -226,7 +237,7 @@ app d f as0 = case f of
         let (now, later) = splitAt (length ps') as
         r <- bindArgs (zip ps' now) b'
         case r of
-          Just b'' -> simp (d + 1) b'' >>= \e -> app d e later
+          Just b'' -> simpAt (ret && null later) (d + 1) b'' >>= \e -> app ret d e later
           Nothing -> pure (CApp f as)
       _ -> pure (CApp f as)
   _ -> pure (CApp f as)
