@@ -1099,8 +1099,20 @@ Next, the language: what building real programs found missing, and what was talk
       the Go; and a `foldr` whose step gives back the rest, of a type that is not a list, was
       taken for one that makes a list lazily, which crashed the compiler
       (`examples/fuzz-found.hgo`). 2,000 more programs after that: none failed.
-- [ ] **`fuzz/`, stage 3:** GHC as the judge, and programs made ill typed on purpose, which must
-      be rejected.
+- [x] **`fuzz/`, stage 3** (2026-12-10). Each program is compiled by GHC too (with Hago's
+      `head`, `type Lazy a = a`, and Hago's defaults, `ExtendedDefaultRules` and `default ((),
+      Int, Double)`) and must print the same; a `[Char]`, which Hago shows as a list, is read as
+      GHC's `String`. Hago's strictness only matters where a program fails or does not end, and
+      these do neither. GHC rejects a few that Hago accepts, where Hago defaults a type only
+      after choosing an instance (`C (D r)` with `instance Show r => C (D r)` makes `r` `()`);
+      they are counted and left, as are those with instances for both `String` and `[Char]`,
+      which overlap in GHC. Then three mutants of each (`fuzz/Mutate.hs`: one expression
+      replaced by a literal of another type): what GHC rejects as ill typed (a mismatch, a
+      missing instance, an infinite type, not an ambiguity), `hago check` must reject. Of
+      2,000 programs (seeds 1001 to 3000), 1,986 print the same in GHC, 14 are left (6
+      ambiguous for Hago, 8 that GHC rejects as above); of their mutants, 5,699 are rejected by
+      both, 259 GHC accepts (the expression could be of any type there), and none is accepted
+      by Hago and rejected by GHC. No bug in Hago was found this way.
 - [x] **A local signature is as general as it says** (2026-12-08). Its variables were
       unification variables and its context was ignored, so `let f :: a -> a; f x = x + 1` was
       accepted. They still are while the definition is checked, and then each must be any type,

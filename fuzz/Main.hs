@@ -2,7 +2,12 @@
 -- compile it, Go must accept what it makes, and it must run without failing.
 -- Compiled without optimising (HAGO_OPTIMISE=0), it must print the same, or
 -- fail: optimising may leave out a computation that fails, or a stack that
--- overflows, but never changes a value or adds a failure.
+-- overflows, but never changes a value or adds a failure. And GHC must print
+-- the same (Hago's strictness only matters when a program fails or does not
+-- end, which these do not).
+--
+-- Then, for each program GHC accepts, mutants (see Mutate): what GHC
+-- rejects as ill typed, hago must reject too.
 --
 --   hago-fuzz HAGO OUT FROM COUNT JOBS
 --
@@ -16,6 +21,7 @@ import Data.Char (isAlpha, isDigit)
 import Data.List
 import qualified Data.Map as M
 import Gen
+import Mutate
 import Shrink
 import System.Directory
 import System.Environment
@@ -44,7 +50,19 @@ main = do
         seed <- modifyMVar next (\n -> pure (n + 1, n))
         when (seed < end) $ do
           let p = program seed
-          v <- judge hago dir p
+              mutantsOf s q = do
+                rs <- mapM (\(k, m) -> (,) k <$> judgeMutant hago dir m) (zip [1 :: Int ..] (mutants s 3 q))
+                forM_ rs (\(_, r) -> tally skips (either id (const "mutants accepted (not rejected by GHC)") r))
+                case [(k, why) | (k, Right (Just why)) <- rs] of
+                  (k, why) : _ -> do
+                    writeFile (out </> ("accepts-" ++ show s ++ "-" ++ show k ++ ".hgo"))
+                      (unlines (map ("-- " ++) (("seed " ++ show s ++ ", mutant " ++ show k) : take 12 (lines why))) ++ showProgram (mutants s 3 q !! (k - 1)))
+                    pure (Bad "accepts what GHC rejects as ill typed" why)
+                  [] -> pure Fine
+          v0 <- judge hago dir p
+          v <- case v0 of
+            Fine -> mutantsOf seed p
+            _ -> pure v0
           case v of
             Fine -> tally skips "fine"
             Skip why -> tally skips why
@@ -108,13 +126,26 @@ judge hago dir p = do
             ExitFailure _ -> pure (Bad ("O0 badgo:" ++ kindOf (drop 1 (lines t2))) t2)
             ExitSuccess -> do
               (c3, t3) <- run 10 dir (dir </> "prog0") []
-              pure $ case c3 of
+              case c3 of
                 ExitSuccess
-                  | t3 == printed -> Fine
-                  | otherwise -> Bad "O0 differs" (difference printed t3)
-                _ -> Skip "fails only without optimising"
+                  | t3 == printed -> withGhc printed
+                  | otherwise -> pure (Bad "O0 differs" (difference printed t3))
+                _ -> pure (Skip "fails only without optimising")
+    -- the same program in GHC, against what it printed
+    withGhc printed = do
+      writeFile (dir </> "Main.hs") (haskell (showProgram p))
+      (c1, t1) <- run 60 dir "ghc" ["-O0", "-v0", "-outputdir", dir </> "ghc", "-o", dir </> "progh", dir </> "Main.hs"]
+      case c1 of
+        ExitFailure _ -> pure (Skip ("ghc rejects:" ++ kindOf (drop 1 (filter (not . null) (lines t1)))))
+        ExitSuccess -> do
+          (c2, t2) <- run 10 dir (dir </> "progh") []
+          pure $ case c2 of
+            ExitSuccess
+              | normal t2 == normal printed || bare t2 == bare printed -> Fine
+              | otherwise -> Bad "GHC differs" (difference printed t2)
+            _ -> Bad "fails in GHC" t2
     difference a b = case [(i, x, y) | (i, x, y) <- zip3 [1 :: Int ..] (lines a ++ repeat "<nothing>") (lines b ++ repeat "<nothing>"), x /= y] of
-      (i, x, y) : _ -> "line " ++ show i ++ ":\n  optimised:   " ++ x ++ "\n  unoptimised: " ++ y
+      (i, x, y) : _ -> "line " ++ show i ++ ":\n  " ++ x ++ "\n  " ++ y
       [] -> ""
 
 run :: Int -> FilePath -> FilePath -> [String] -> IO (ExitCode, String)
@@ -154,3 +185,41 @@ shrink hago dir kind budget p0 = do
         case v of
           Bad kind' t | kind' == kind -> from i True (n - 1) q t
           _ -> from (i + 1 :: Int) again (n - 1) p text
+
+-- | The text without what [Char] and String are written with, for a [Char]
+-- shown inside a string (show (show ['a'])).
+bare :: String -> String
+bare = filter (`notElem` "\"\\'[],")
+
+-- | A [Char] is a list in Hago, shown as one (['a','b']), and a String in
+-- GHC ("ab"); "" and [] are the same.
+normal :: String -> String
+normal s = case s of
+  '[' : '\'' : _ | Just (cs, rest) <- chars (drop 1 s) -> "\"" ++ cs ++ "\"" ++ normal rest
+  '"' : '"' : rest -> "[]" ++ normal rest
+  c : rest -> c : normal rest
+  [] -> []
+  where
+    chars t = case t of
+      '\'' : c : '\'' : ']' : rest -> Just ([c], rest)
+      '\'' : c : '\'' : ',' : rest -> (\(cs, r) -> (c : cs, r)) <$> chars rest
+      _ -> Nothing
+
+-- | Why hago accepts a mutant that GHC rejects as ill typed, if it does
+-- (Right), or how the mutant was judged otherwise (Left).
+judgeMutant :: FilePath -> FilePath -> [D] -> IO (Either String (Maybe String))
+judgeMutant hago dir p = do
+  let src = dir </> "mutant.hgo"
+  writeFile src (showProgram p)
+  writeFile (dir </> "Mutant.hs") (haskell (showProgram p))
+  (c1, t1) <- run 60 dir "ghc" ["-fno-code", "-v0", "-outputdir", dir </> "ghcm", dir </> "Mutant.hs"]
+  case c1 of
+    -- ill typed for GHC: a type that is not the one expected, not one GHC
+    -- cannot choose (Hago defaults more)
+    ExitFailure _ | any (`isInfixOf` t1) ["Couldn't match", "No instance for", "Could not deduce", "Occurs check"], not ("mbiguous" `isInfixOf` t1) -> do
+      (c2, _) <- run 20 dir hago ["check", src]
+      pure $ case c2 of
+        ExitSuccess -> Right (Just t1)
+        _ -> Left "mutants rejected by both"
+    ExitSuccess -> pure (Left "mutants GHC accepts")
+    _ -> pure (Left "mutants GHC rejects for another reason")

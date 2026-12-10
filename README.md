@@ -1307,7 +1307,8 @@ either way, or fails only without them, since optimising may leave out a computa
 (the next element of a list `take` stops before) or a stack that overflows, but never changes a
 value or adds a failure. `check.sh` checks that for every example, and `fuzz/fuzz.sh` for random
 programs: well typed ones that end, which must compile, be Go that Go accepts and run, and print
-the same both ways.
+the same both ways and in GHC. Each also gives three mutants, with one expression replaced by a
+literal of another type: what GHC rejects as ill typed, `hago check` must reject too.
 
 `hago check FILE` type checks a file and the modules it imports, and stops there: no Go is
 generated or built. It prints the first error as the compiler does and exits with 1, or exits
