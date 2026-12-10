@@ -1297,7 +1297,17 @@ cabal run -v0 hago -- doc                                   # the library's refe
 cabal run -v0 hago -- fmt --check examples/*.hgo            # which files hago fmt would change
 cabal run -v0 hago -- repl                                  # evaluate expressions as you type them
 ./check.sh                                                  # every example and rejected program
+fuzz/fuzz.sh 1000                                           # a thousand random programs, both ways
 ```
+
+`HAGO_OPTIMISE=0` compiles without optimising: no function copied into its callers, no local
+function or constant moved to the top, no list fused into a loop, no map built in place. A call
+at the end is still a loop. It is there to check the optimisations: a program prints the same
+either way, or fails only without them, since optimising may leave out a computation that fails
+(the next element of a list `take` stops before) or a stack that overflows, but never changes a
+value or adds a failure. `check.sh` checks that for every example, and `fuzz/fuzz.sh` for random
+programs: well typed ones that end, which must compile, be Go that Go accepts and run, and print
+the same both ways.
 
 `hago check FILE` type checks a file and the modules it imports, and stops there: no Go is
 generated or built. It prints the first error as the compiler does and exits with 1, or exits

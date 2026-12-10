@@ -10,7 +10,9 @@
 # are compiled with an empty cache, and every example again with the cache
 # full, which must give the same Go. The reference in docs/library must be
 # what hago doc makes, hago fmt must keep every file's meaning and comments, and
-# every file must be as hago fmt lays it out.
+# every file must be as hago fmt lays it out. Every example compiled without
+# optimising must print the same, or fail, and so must sixty random programs
+# (fuzz/).
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -179,4 +181,29 @@ for f in rejected/*.hgo; do
     echo "FAIL $f is rejected, but not for the expected reason:"; echo "$output"; failures=1
   fi
 done
+# every example compiled without optimising (HAGO_OPTIMISE=0) prints the
+# same, or fails: optimising may leave out a computation that fails, or a
+# stack that overflows, but never changes a value or adds a failure
+unoptimised() {
+  name=$1
+  dir="$out/O0-$name"
+  mkdir -p "$dir"
+  HAGO_OPTIMISE=0 "$hago" build "examples/$name.hgo" -o "$dir/main.go" >/dev/null 2>"$dir/err" || { echo "FAIL examples/$name.hgo doesn't compile without optimising:"; head -5 "$dir/err"; return; }
+  (cd "$dir" && go build -o prog main.go) >"$dir/err" 2>&1 || { echo "FAIL examples/$name.hgo without optimising is Go that Go refuses:"; head -5 "$dir/err"; return; }
+  if actual=$(cd "$dir" && timeout 60 ./prog 2>&1) && [ "$actual" != "$(cat "examples/$name.out")" ]; then
+    echo "FAIL examples/$name.hgo prints something else without optimising:"; diff <(echo "$actual") "examples/$name.out" | head -10
+  fi
+}
+export -f unoptimised
+export hago out
+o0=$(for f in examples/*.out; do basename "$f" .out; done | xargs -P "$(nproc)" -I{} bash -c 'unoptimised {}')
+if [ -n "$o0" ]; then echo "$o0"; failures=1; else echo "ok   the examples print the same without optimising"; fi
+
+# random programs (fuzz/), with fixed seeds, both ways
+if fuzzed=$(OUT="$out/fuzz" fuzz/fuzz.sh 60 1 2>&1); then
+  echo "ok   fuzz/: $(echo "$fuzzed" | tr '\n' ' ')"
+else
+  echo "FAIL fuzz/:"; echo "$fuzzed"; cat "$out"/fuzz/*.hgo 2>/dev/null | head -60; failures=1
+fi
+
 exit $failures

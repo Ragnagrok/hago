@@ -1082,9 +1082,25 @@ Next, the language: what building real programs found missing, and what was talk
       constructor nothing fixes crashed the compiler; a type over constructors used only in a
       field was not emitted; a constructor bound in a fused loop had its struct's type
       (`examples/fuzz-found.hgo`, `rejected/kind-*.hgo`).
-- [ ] **`fuzz/`, stage 2:** a mode of the compiler without optimisations, and the same output
-      with and without them. **Stage 3:** GHC as the judge, and programs made ill typed on
-      purpose, which must be rejected. Also a short run with fixed seeds in `check.sh`.
+- [x] **`fuzz/`, stage 2** (2026-12-09). `HAGO_OPTIMISE=0` compiles without `inlineSmall`,
+      `etaValues`, `liftLocals`, `floatStatics`, fusion (`fusableIn`) or maps built in place
+      (`ownedLoop`, `ownedStep`); binders are still made unique (`uniqueBinders`), which code
+      generation needs. Every random program must print the same both ways, or fail only
+      without optimising (optimising may leave out a computation that fails, or a stack that
+      overflows), and `check.sh` checks that for every example and sixty random programs with
+      fixed seeds. The generator also uses `enumFromTo`, `replicate`, `concat`, `all`,
+      `scanl`, `dropWhile`, `span`, `splitAt` and `unzip`. Found and fixed: without lifting,
+      a name bound twice in nested blocks was declared twice, or the wrong one was read
+      (`readFloat "2.5e-3 x"`); `take` computed the element after the last it took, where the
+      fused loop does not; a call at the end to the function itself at other types (`f` at
+      `a` calling `f` at `()`) was a loop that gave its parameters values of other types; a
+      generic type holding itself at other types (`data D a = K (D Int)`) made Go fail on its
+      alias; a quote in the name of a type or constructor (`Maybe'`) was a rune literal in
+      the Go; and a `foldr` whose step gives back the rest, of a type that is not a list, was
+      taken for one that makes a list lazily, which crashed the compiler
+      (`examples/fuzz-found.hgo`). 2,000 more programs after that: none failed.
+- [ ] **`fuzz/`, stage 3:** GHC as the judge, and programs made ill typed on purpose, which must
+      be rejected.
 - [x] **A local signature is as general as it says** (2026-12-08). Its variables were
       unification variables and its context was ignored, so `let f :: a -> a; f x = x + 1` was
       accepted. They still are while the definition is checked, and then each must be any type,

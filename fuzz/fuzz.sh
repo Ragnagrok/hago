@@ -3,7 +3,8 @@
 #
 # Seeds FROM to FROM + COUNT - 1 (200 from 1 by default), JOBS at a time
 # (the processors there are). Failures are shrunk and left in OUT
-# (fuzz/out), one for each kind of message.
+# (fuzz/out), one for each kind of message. Each program is compiled twice,
+# with and without optimising (HAGO_OPTIMISE=0), and must print the same.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${OUT:-fuzz/out}

@@ -57,6 +57,8 @@ data Ctx = Ctx
     -- variables its arguments are given in for the next round
   , cxLazy :: S.Set Name
     -- ^ the values computed on demand, read through their cell (see 'lazyValues')
+  , cxOptimise :: Bool
+    -- ^ whether lists are fused into loops and maps built in place
   , cxLine :: Maybe (Int, FilePath)
     -- ^ the line the Go being made is at: its definition's, or the mark's
     -- it is under (see 'atMark')
@@ -143,8 +145,8 @@ noLines :: Lines
 noLines = Lines (const Nothing) Nothing
 
 -- | The Go program.
-generate :: Runtime -> Lines -> Program -> String
-generate runtime lns prog =
+generate :: Bool -> Runtime -> Lines -> Program -> String
+generate optimise runtime lns prog =
   unlines (header ++ [rtCore runtime concurrent] ++ map rpSource parts ++ tupleDecls ++ dataDecls ++ hkDecls ++ foreignUses
     ++ zipWith (\b t -> located (tbLoc b) t) topBinds tops ++ loopFns ++ initBlock ++ mainFn)
   where
@@ -238,6 +240,7 @@ generate runtime lns prog =
       , cxLines = lns
       , cxLazy = lazyValues
       , cxLine = Nothing
+      , cxOptimise = optimise
       }
     -- a struct for each size of tuple the program uses
     tupleDecls =
@@ -380,7 +383,7 @@ mangle n
 -- | A constructor's part of its struct name: without its module, operators
 -- spelled out, and the # of an existential constructor's copies (K#0) too.
 conSuffix :: Name -> String
-conSuffix k = let b = unqual k in if isSymbolic b then mangle b else concatMap (\c -> if c == '#' then "_hash" else [c]) b
+conSuffix k = let b = unqual k in if isSymbolic b then mangle b else concatMap (\c -> if c == '#' then "_hash" else if c == '\'' then "_q" else [c]) b
 
 -- | Operators and operator constructors, as opposed to alphanumeric names.
 isSymbolic :: Name -> Bool
@@ -392,7 +395,7 @@ tyVar v = "T_" ++ concatMap (\c -> if c == '\'' then "_q" else [c]) v
 
 typeName :: Name -> String
 typeName c = if c' `elem` goReserved then c' ++ "_" else c'
-  where c' = map (\x -> if x == '.' then '_' else x) c
+  where c' = concatMap (\x -> if x == '.' then "_" else if x == '\'' then "_q" else [x]) c
 
 conStruct :: Program -> Name -> String
 conStruct prog k = case k of
@@ -539,7 +542,7 @@ genHkData prog (c, canon) =
     s = M.fromList (zip hkParams canon)
     name = instName c canon
     marker = "is" ++ name
-    ctx = Ctx M.empty Nothing [] params prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty Nothing
+    ctx = Ctx M.empty Nothing [] params prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty True Nothing
     recv k = name ++ "_" ++ suffix k ++ (if null params then "" else "[" ++ commas (map tyVar params) ++ "]")
     suffix = conSuffix
     con k =
@@ -626,7 +629,12 @@ genData prog unboxed (n, DataInfo ps _ ks _ _)
   | n == "()" || tupleArity n /= Nothing = []
   | Just Pointer <- M.lookup n unboxed, [k] <- [k | k <- ks, not (null (ciFields (progCons prog M.! k)))] =
       let ci = progCons prog M.! k
-          fields = [ "F" ++ show i ++ " " ++ goTy ctx (if lz then tLazy t else t) | (i, (lz, t)) <- zip [0 :: Int ..] (ciFields ci)]
+          -- the type itself, in its struct, is the pointer the alias stands
+          -- for: Go 1.27 fails with "incomplete alias" (go.dev/issue/78296)
+          -- on a generic struct that refers to itself through its alias at
+          -- other types (data D a = K (D Int))
+          direct = if null ps then id else replace (typeName n ++ "[") ("*" ++ conStruct prog k ++ "[")
+          fields = [ "F" ++ show i ++ " " ++ direct (goTy ctx (if lz then tLazy t else t)) | (i, (lz, t)) <- zip [0 :: Int ..] (ciFields ci)]
        in [ "type " ++ conStruct prog k ++ tparamList ps ++ " struct{ " ++ intercalate "; " fields ++ " }"
           , "type " ++ typeName n ++ tparamList ps ++ " = *" ++ conStruct prog k ++ (if null ps then "" else "[" ++ commas (map tyVar ps) ++ "]") ]
   | Just Tagged <- M.lookup n unboxed =
@@ -648,8 +656,15 @@ genData prog unboxed (n, DataInfo ps _ ks _ _)
         ++ concatMap con ks
   where
     marker = "is" ++ typeName n
+    -- old, where it is a whole name, as new
+    replace old new = go ' '
+      where
+        go _ [] = []
+        go before str@(ch : rest)
+          | old `isPrefixOf` str, not (isAlphaNum before || before == '_') = new ++ go '[' (drop (length old) str)
+          | otherwise = ch : go ch rest
     recv k = conStruct prog k ++ (if null ps then "" else "[" ++ commas (map tyVar ps) ++ "]")
-    ctx = Ctx M.empty Nothing [] ps prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty Nothing
+    ctx = Ctx M.empty Nothing [] ps prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty True Nothing
     con k =
       let ci = progCons prog M.! k
           fields = [ "F" ++ show i ++ " " ++ goTy ctx (if lz then tLazy t else t) | (i, (lz, t)) <- zip [0 :: Int ..] (ciFields ci)]
@@ -731,7 +746,7 @@ genFunction ctx self extra ps r inner0 = do
 -- with it: once the call returns, its owner is no longer active. The result
 -- is the body with the owner (a variable) given to those operations.
 ownedLoop :: Ctx -> Name -> Int -> [(Name, Type)] -> CExpr -> Maybe (Name -> CExpr)
-ownedLoop ctx self ar ps body = case [i | (i, (_, t)) <- zip [0 ..] ps, Just c <- [mapCon t], ok i c] of
+ownedLoop ctx self ar ps body = if not (cxOptimise ctx) then Nothing else case [i | (i, (_, t)) <- zip [0 ..] ps, Just c <- [mapCon t], ok i c] of
   i : _ -> Just (\o -> give i o body)
   [] -> Nothing
   where
@@ -862,8 +877,9 @@ genStmts ctx e = case e of
         as <- mapM (genExpr ctx) args
         when (j /= from) (modify (\s -> s {gsJumped = (from, j) : gsJumped s}))
         pure [commas ns ++ " = " ++ commas as, "hg_which = " ++ show j, "continue"]
-  CApp (CVar x _ _) args
-    | Just (self, n) <- cxSelf ctx, x == self, length args == n, isSelf (M.lookup x (cxVars ctx)) n -> do
+  -- at the function's own types: one that calls itself at others is a call
+  CApp (CVar x ref _) args
+    | Just (self, n) <- cxSelf ctx, x == self, length args == n, isSelf (M.lookup x (cxVars ctx)) n, sameLoopInstance ctx ref -> do
         as <- mapM (genExpr ctx) args
         modify (\s -> s {gsLoop = True})
         pure [commas (map nextName (cxSelfParams ctx)) ++ " = " ++ commas as, "continue"]
@@ -1182,25 +1198,26 @@ genExpr ctx e = case e of
     -- over its cells, without the curried closure listFoldl calls
     CVar "listFoldl" _ t
       | isTop ctx "listFoldl", [g, z, xs] <- args
-      , fusable (prodOf ctx xs) ->
+      , fusableIn ctx (prodOf ctx xs) ->
           fuseFoldl ctx t g z xs
     CVar "listFoldr" _ t
-      | isTop ctx "listFoldr", [k, z, xs] <- args, fusable (prodOf ctx xs)
+      | isTop ctx "listFoldr", [k, z, xs] <- args, fusableIn ctx (prodOf ctx xs)
       , Just b <- ioResult ctx (snd (splitFun 3 t)), Just _ <- ioStepsOf ctx k -> do
           ls <- fuseFoldrIO ctx k xs
           end <- case z of
             CApp (CVar "primReturnIO" _ _) [x] | isPrim ctx "primReturnIO" -> (\x' -> "return rt_done[" ++ goTy ctx b ++ "](" ++ x' ++ ")") <$> genExpr ctx x
             _ -> (\z' -> "return rt_next[" ++ goTy ctx b ++ "](" ++ z' ++ ")") <$> genExpr ctx z
           pure ("func() IOStep[" ++ goTy ctx b ++ "] {\n" ++ unlines ls ++ end ++ "\n}")
-      | isTop ctx "listFoldr", [k, z, xs] <- args, fusable (prodOf ctx xs), Just _ <- exitsOf ctx k ->
+      | isTop ctx "listFoldr", [k, z, xs] <- args, fusableIn ctx (prodOf ctx xs), Just _ <- exitsOf ctx k ->
           fuseFoldr ctx t k z xs
-      | isTop ctx "listFoldr", [k, z, xs] <- args, fusable (prodOf ctx xs), Just _ <- strictStepOf ctx k ->
+      | isTop ctx "listFoldr", [k, z, xs] <- args, fusableIn ctx (prodOf ctx xs), Just _ <- strictStepOf ctx k ->
           fuseFoldrBack ctx t k z xs
-      | isTop ctx "listFoldr", [k, z, xs] <- args, Just (_, r, body) <- lam2 k, Just st <- stepOf ctx r body, producer st ->
+      | isTop ctx "listFoldr", [k, z, xs] <- args, Just (_, r, body) <- lam2 k, Just st <- stepOf ctx r body, producer st
+      , TCon "[]" [_] <- snd (splitFun 3 (zonk (progSubst (cxProg ctx)) t)) ->
           fuseFoldrLazy ctx t k z xs
     -- Iter.find (any, all, elem, head) of an Iter made right there
     CVar fn _ t | Just "rt_iterFind" <- foreignSym ctx fn, [q0, xs0] <- args
-                , let p = iterProdOf ctx xs0, iterKnown p, fusable p -> do
+                , let p = iterProdOf ctx xs0, iterKnown p, fusableIn ctx p -> do
       (q, xs) <- renamed2 q0 xs0
       let c0 = noSelf ctx
           r = snd (splitFun 2 (zonk (progSubst (cxProg ctx)) t))
@@ -1222,12 +1239,12 @@ genExpr ctx e = case e of
               ++ "\nreturn hg_d\n}()")
     -- Iter.foldl (length, sum, maximum) of an Iter made right there: a loop
     CVar fn _ t | Just "rt_iterFoldl" <- foreignSym ctx fn, [g, z, xs] <- args
-               , let p = iterProdOf ctx xs, iterKnown p, fusable p ->
+               , let p = iterProdOf ctx xs, iterKnown p, fusableIn ctx p ->
       fuseFoldlWith iterProdOf ctx t g z xs
     -- an Iter made by a do: one Go function with the loops, which gives
     -- each value to yield
     CVar fn _ t | Just sym <- foreignSym ctx fn, "rt_iter" `isPrefixOf` sym
-               , let p = iterProdOf ctx e, iterWorthIt p, fusable p
+               , let p = iterProdOf ctx e, iterWorthIt p, fusableIn ctx p
                , Just el <- iterElem (snd (splitFun (length args) (zonk (progSubst (cxProg ctx)) t))) -> do
       e' <- renamed e
       let ctx' = noSelf ctx
@@ -1909,12 +1926,12 @@ genRun ctx k e = case e of
   -- its newtype is gone: the fold makes a function of the state, applied to
   -- the first one
   CApp (CVar "listFoldr" _ t) [kf, z, xs, s0]
-    | isTop ctx "listFoldr", fusable (prodOf ctx xs), Just _ <- stateStepsOf ctx kf -> do
+    | isTop ctx "listFoldr", fusableIn ctx (prodOf ctx xs), Just _ <- stateStepsOf ctx kf -> do
         (ls, ctx', st) <- fuseFoldrState ctx t kf xs s0
         (ls ++) <$> genRun ctx' k (CApp z [CVar st (Inst [] []) tUnit])
   -- Iter.mapM_ over an Iter made right there
   CApp (CVar f _ _) [g0, xs0]
-    | Just "rt_iterMapM_" <- foreignSym ctx f, let p = iterProdOf ctx xs0, iterKnown p, fusable p -> do
+    | Just "rt_iterMapM_" <- foreignSym ctx f, let p = iterProdOf ctx xs0, iterKnown p, fusableIn ctx p -> do
         (g, xs) <- renamed2 g0 xs0
         let c0 = noSelf ctx
         loop <- genLoop c0 (iterProdOf c0 xs) $ \c x -> case g of
@@ -1924,7 +1941,7 @@ genRun ctx k e = case e of
         pure (["{"] ++ loop ++ ["}"] ++ rest)
   -- mapM_ and its kind over a list made only for it: a loop
   CApp (CVar "listFoldr" _ _) [kf, z, xs]
-    | isTop ctx "listFoldr", fusable (prodOf ctx xs), Just _ <- ioStepsOf ctx kf -> do
+    | isTop ctx "listFoldr", fusableIn ctx (prodOf ctx xs), Just _ <- ioStepsOf ctx kf -> do
         ls <- fuseFoldrIO ctx kf xs
         (ls ++) <$> genRun ctx k z
 
@@ -1965,7 +1982,7 @@ genRun ctx k e = case e of
         when (j /= from) (modify (\s -> s {gsJumped = (from, j) : gsJumped s}))
         pure [commas ns ++ " = " ++ commas as, "hg_which = " ++ show j, "continue"]
     -- a tail call to itself: round the loop again
-    | RReturn True <- k, Just (self, n) <- cxSelf ctx, f == self, length args == n, M.member f (cxRun ctx) -> do
+    | RReturn True <- k, Just (self, n) <- cxSelf ctx, f == self, length args == n, M.member f (cxRun ctx), sameInstance ref -> do
         as <- mapM (genExpr ctx) args
         modify (\s -> s {gsLoop = True})
         pure [commas (map nextName (cxSelfParams ctx)) ++ " = " ++ commas as, "continue"]
@@ -2433,6 +2450,10 @@ stepOf ctx r e = case e of
 
 -- | Whether making the loops is not too much code: the fold's body is
 -- copied where each element is made.
+-- | Whether a fold over what makes the list is fused into a loop there.
+fusableIn :: Ctx -> Prod -> Bool
+fusableIn ctx p = cxOptimise ctx && fusable p
+
 fusable :: Prod -> Bool
 fusable p = sites p <= 8
   where
@@ -2823,7 +2844,7 @@ fuseFoldlWith prodFor ctx0 t g0 z xs0 = do
 -- then seen by no one, so the nodes the loop made can be changed. It may
 -- be under a let or a case of a pair, as fromList's step is.
 ownedStep :: Ctx -> CExpr -> Bool
-ownedStep ctx g = case lam2 g of
+ownedStep ctx g = cxOptimise ctx && case lam2 g of
   Just (acc, _, body) -> length [() | CVar v _ _ <- everything body, v == acc] == 1 && go acc body
   Nothing -> False
   where

@@ -1,5 +1,8 @@
 -- | Random programs against Hago. Each is well typed and ends, so hago must
 -- compile it, Go must accept what it makes, and it must run without failing.
+-- Compiled without optimising (HAGO_OPTIMISE=0), it must print the same, or
+-- fail: optimising may leave out a computation that fails, or a stack that
+-- overflows, but never changes a value or adds a failure.
 --
 --   hago-fuzz HAGO OUT FROM COUNT JOBS
 --
@@ -86,11 +89,33 @@ judge hago dir p = do
         ExitFailure _ -> pure (Bad ("badgo:" ++ kindOf (drop 1 (lines t2))) t2)
         ExitSuccess -> do
           (c3, t3) <- run 5 dir (dir </> "prog") []
-          pure $ case c3 of
-            ExitSuccess -> Fine
-            ExitFailure 124 -> Skip "runs too long"
-            _ | any (`isInfixOf` t3) ["stack exceeds", "out of memory"] -> Skip "runs out of stack"
-            _ -> Bad ("failed:" ++ kindOf (filter ("error" `isInfixOf`) (lines t3) ++ lines t3)) t3
+          case c3 of
+            ExitSuccess -> unoptimised t3
+            ExitFailure 124 -> pure (Skip "runs too long")
+            _ | any (`isInfixOf` t3) ["stack exceeds", "out of memory"] -> pure (Skip "runs out of stack")
+            _ -> pure (Bad ("failed:" ++ kindOf (filter ("error" `isInfixOf`) (lines t3) ++ lines t3)) t3)
+  where
+    -- the same program without optimising, against what it printed
+    unoptimised printed = do
+      let go0 = dir </> "main0.go"
+      (c1, t1) <- run 20 dir "env" ["HAGO_OPTIMISE=0", hago, "build", dir </> "main.hgo", "-o", go0]
+      case c1 of
+        ExitFailure _ -> pure (Bad ("O0 crash:" ++ kindOf (dropWhile null (drop 1 (lines t1)))) t1)
+        ExitSuccess -> do
+          (c2, t2) <- run 60 dir "go" ["build", "-o", dir </> "prog0", go0]
+          case c2 of
+            ExitFailure 124 -> pure (Skip "go build is slow")
+            ExitFailure _ -> pure (Bad ("O0 badgo:" ++ kindOf (drop 1 (lines t2))) t2)
+            ExitSuccess -> do
+              (c3, t3) <- run 10 dir (dir </> "prog0") []
+              pure $ case c3 of
+                ExitSuccess
+                  | t3 == printed -> Fine
+                  | otherwise -> Bad "O0 differs" (difference printed t3)
+                _ -> Skip "fails only without optimising"
+    difference a b = case [(i, x, y) | (i, x, y) <- zip3 [1 :: Int ..] (lines a ++ repeat "<nothing>") (lines b ++ repeat "<nothing>"), x /= y] of
+      (i, x, y) : _ -> "line " ++ show i ++ ":\n  optimised:   " ++ x ++ "\n  unoptimised: " ++ y
+      [] -> ""
 
 run :: Int -> FilePath -> FilePath -> [String] -> IO (ExitCode, String)
 run secs dir cmd as = do

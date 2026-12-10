@@ -534,7 +534,13 @@ prelude =
   , ("any", Sch [("Foldable", f)] ((a :-> bool) :-> A "f" a :-> bool)), ("foldMap", Sch [("Foldable", f)] ((a :-> list b) :-> A "f" a :-> list b))
   , ("(>>=)", Sch [("Monad", f)] (A "f" a :-> (a :-> A "f" b) :-> A "f" b)), ("mapM", Sch [("Monad", f)] ((a :-> A "f" b) :-> list a :-> A "f" (list b)))
   , ("traverse", Sch [("Traversable", V "t"), ("Applicative", f)] ((a :-> A "f" b) :-> A "t" a :-> A "f" (A "t" b)))
-  , ("mempty", Sch [("Monoid", a)] a), ("not", mono (bool :-> bool)), ("(,)", mono (a :-> b :-> pair a b)), ("Just", mono (a :-> may a)) ]
+  , ("mempty", Sch [("Monoid", a)] a), ("not", mono (bool :-> bool)), ("(,)", mono (a :-> b :-> pair a b)), ("Just", mono (a :-> may a))
+  -- what optimising makes loops of, for the programs compiled both ways
+  , ("enumFromTo", mono (int :-> int :-> list int)), ("replicate", mono (int :-> a :-> list a))
+  , ("concat", Sch [("Foldable", f)] (A "f" (list a) :-> list a)), ("all", Sch [("Foldable", f)] ((a :-> bool) :-> A "f" a :-> bool))
+  , ("scanl", mono ((b :-> a :-> b) :-> b :-> list a :-> list b)), ("dropWhile", mono ((a :-> bool) :-> list a :-> list a))
+  , ("span", mono ((a :-> bool) :-> list a :-> pair (list a) (list a))), ("splitAt", mono (int :-> list a :-> pair (list a) (list a)))
+  , ("unzip", mono (list (pair a b) :-> pair (list a) (list b))) ]
   where
     a = V "a"
     b = V "b"

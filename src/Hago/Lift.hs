@@ -25,7 +25,7 @@
 --
 -- It runs after inlining, on code where every type is known and no
 -- dictionary is left.
-module Hago.Lift (liftLocals, floatStatics) where
+module Hago.Lift (liftLocals, floatStatics, uniqueBinders) where
 
 import Control.Monad (foldM, forM, forM_)
 import Control.Monad.State
@@ -45,6 +45,17 @@ data S = S
   }
 
 type M = State S
+
+-- | Every name bound inside a definition made unique, as liftLocals does
+-- first: code generation declares each in the Go block it is in, where a
+-- name bound twice would be declared twice or taken for the other one.
+uniqueBinders :: Program -> Program
+uniqueBinders prog = prog {progBinds = evalState (mapM (\tb -> (\b -> tb {tbBody = b}) <$> renameBinders fresh (tbBody tb)) (progBinds prog)) (0 :: Int)}
+  where
+    fresh x = do
+      n <- get
+      put (n + 1)
+      pure (takeWhile (`notElem` "#%") x ++ "#" ++ show n)
 
 liftLocals :: Program -> Program
 liftLocals prog = prog {progBinds = concat (evalState (mapM top (progBinds prog)) s0)}

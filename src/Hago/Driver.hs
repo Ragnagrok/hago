@@ -17,7 +17,7 @@ import Hago.Embed (embedFile)
 import Hago.Expand (expandSynonyms, synonymsOf)
 import Hago.Inline (inlineSmall)
 import Hago.Tail (endless, tailBools)
-import Hago.Lift (floatStatics, liftLocals)
+import Hago.Lift (floatStatics, liftLocals, uniqueBinders)
 import Hago.Newtype (eraseNewtypes)
 import Hago.Parser (fixityConflict, fixitiesOf, parseModule, resolveFixity)
 import Hago.Cache
@@ -213,7 +213,8 @@ compileFile dirs file = do
   checked <- checkProgram dirs M.empty file
   either (const (pure ())) warnDebug checked
   cwd <- getCurrentDirectory
-  either (fmap Left . quoteSource) (pure . Right) (checked >>= generateProgram (sourceLines cwd) file)
+  optimise <- (/= Just "0") <$> lookupEnv "HAGO_OPTIMISE"
+  either (fmap Left . quoteSource) (pure . Right) (checked >>= generateProgram optimise (sourceLines cwd) file)
 
 -- | A warning on standard error for each use of Debug.Trace left in the
 -- program, which is for looking into a program, not for keeping in it.
@@ -370,10 +371,16 @@ duplicateInstances file checked =
       [ (c, a, b) | ((c, a), i) <- zip insts [0 :: Int ..], ((c', b), j) <- zip insts [0 ..], i < j, c == c'
       , overlappingHeads (maybe 0 clsKey (M.lookup c classes)) a b ]
 
-generateProgram :: Lines -> FilePath -> [(Name, Checked)] -> Either String String
-generateProgram lns file modules = do
+-- Without optimising (HAGO_OPTIMISE=0, for fuzz/, whose programs must print
+-- the same either way), functions are not copied into their callers, local
+-- functions and constants stay where they are, lists are not fused into
+-- loops and maps are not built in place. What makes a call at the end a
+-- loop stays, since without it a program may run out of stack.
+generateProgram :: Bool -> Lines -> FilePath -> [(Name, Checked)] -> Either String String
+generateProgram optimise lns file modules = do
   prog <- specializeProgram file modules
-  pure (generate runtime lns (reachableFromMain (tailBools (floatStatics (liftLocals (inlineSmall (etaValues (eraseNewtypes prog))))))))
+  let passes = if optimise then floatStatics . liftLocals . inlineSmall . etaValues else uniqueBinders
+  pure (generate optimise runtime lns (reachableFromMain (tailBools (passes (eraseNewtypes prog)))))
 
 -- | The checked program as one, specialised: what hago build makes Go of,
 -- and where hago check finds the errors only the whole program shows (the

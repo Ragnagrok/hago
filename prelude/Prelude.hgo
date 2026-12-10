@@ -1044,7 +1044,8 @@ take n xs
   | n <= 0 = []
   | otherwise = case xs of
     [] -> []
-    (y : ys) -> y : take (n - 1) ys
+    -- the last element taken does not compute the rest, nor its next element
+    (y : ys) -> y : (if n == 1 then [] else take (n - 1) ys)
 
 drop :: Int -> [a] -> [a]
 drop n xs

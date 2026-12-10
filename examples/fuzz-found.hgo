@@ -6,6 +6,18 @@ data D = D (H Maybe Int) | E
 
 data P t r = P (t r) (t r)
 
+-- A type that holds itself at other types: Go failed on its alias. It has
+-- no values (each would hold another), and is declared all the same. And
+-- a quote in the name of a type or a constructor was Go's rune literal.
+data Endless e r s = Endless (Endless Int Int Int)
+
+data Choice' e c = None | Some' (Endless Int Int Int)
+
+-- At a, it calls itself at (): not a loop, whose variables are of a's types.
+countDown :: Int -> Maybe a -> Int
+countDown 0 _ = 0
+countDown n _ = countDown (n - 1) (Nothing :: Maybe ())
+
 class Size a where
   size :: a -> Int
 
@@ -22,3 +34,9 @@ main = do
   print (size (length (Just (K 'b'))))
   -- a constructor bound in a fused loop, then matched
   print (foldl (\n p -> case p of { P a b -> n + length a + length b }) 0 [P (Just 'x') Nothing])
+  -- a type that holds itself at other types
+  print (case (None :: Choice' Int Int) of { None -> "none"; Some' _ -> "some" })
+  -- a foldr that gives back what the rest gives, and no list: not a list made lazily
+  print (foldr (\x rest -> case x of (_, _) -> rest) (Right 0 :: Either Char Int) [(1, 'a')])
+  -- a call at the end, to itself at other types
+  print (countDown 3 (Just True))
