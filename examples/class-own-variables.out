@@ -1,0 +1,10 @@
+([3,2,1],"olleh")
+([1,2],"he")
+([1,2,3],['a','b','c'])
+sorted Just True
+(['x','x'],[True,True])
+rev: [3,2,1] [False,True]
+dup: [1,1,2,2,3,3] [True,True,False,False]
+[[1,1],[2,2,3,3]]
+("rev",['b','a'])
+['a','a','a']

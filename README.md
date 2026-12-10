@@ -187,8 +187,14 @@ label t = traverse step t
   anywhere in a stack without `lift`, and a function asks only for what it uses:
   `pop :: (MonadState [Int] m, MonadError String m) => m Int`. Each stack it is used with gets
   its own copy, so this costs nothing at run time.
+- **A method can have type variables of its own,** with constraints, in a class over plain
+  types too: `class ListFn t where apply :: t -> [a] -> [a]` takes, in a value of `t`, a
+  function that works on every list, which is most of what Haskell does with rank-2 types.
+  `both :: ListFn t => t -> ([Int], String)` uses it at two types; behind an existential, it
+  can be used at two types inside the match.
 - **An instance defines every method that has no default,** and at least one of the methods
-  whose defaults use each other (`==` and `/=`, `show` and `showsPrec`, `compare` and `<=`).
+  whose defaults use each other (`==` and `/=`, `show` and `showsPrec`, `compare` and `<=`). A
+  default that only calls itself, as one that recurses on a list, is fine.
   Haskell only warns, and the program fails, or never ends, when the method is called; here
   it does not compile. A definition at the left margin under an `instance ... where` is not in
   the instance, and the error says so when it is named like a missing method.

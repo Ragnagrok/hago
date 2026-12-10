@@ -8,7 +8,8 @@ module Hago.Driver (Virtual, compileFile, checkFile, reportError, checkProgram, 
 import Control.Applicative ((<|>))
 import Control.Monad (filterM, foldM)
 import Data.Char (isAlphaNum, isDigit, isUpper)
-import Data.List (intercalate, isPrefixOf, stripPrefix)
+import Data.List (intercalate, isPrefixOf, nub, stripPrefix)
+import Data.Maybe (listToMaybe)
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Hago.CodeGen (Lines (..), Runtime (..), RuntimePart (..), generate, noLines)
@@ -180,6 +181,7 @@ tupleInstances = unlines (concatMap instances [2 .. maxTuple])
 -- | Compiles one module, given what its imports give.
 compileModule :: Iface -> (FilePath, Module) -> Either String Iface
 compileModule before (path, m) = do
+  maybe (pure ()) Left (declaredTwice path (modDecls m))
   (renamed, rn, spelt, visibleFields) <- renameModule (ifRenamed before) m
   expanded <- expandSynonyms (ifSynonyms before) renamed
   decls <- expandDeriving (ifDatas before) expanded
@@ -189,6 +191,21 @@ compileModule before (path, m) = do
   let exported = maybe S.empty (S.fromList . M.elems . tVals) (M.lookup (modName m) (rnExports rn))
       datas = M.fromList [(ddName d, d) | DData d <- expanded, ddForeign d == Nothing, not (null (ddCons d)), and [S.member k exported | ConDecl k _ _ <- ddCons d]]
   pure (Iface rn (synonymsOf renamed) (fixitiesOf renamed) checked datas)
+
+-- | A type or class declared twice in a module: the second would take the
+-- place of the first.
+declaredTwice :: FilePath -> [Decl] -> Maybe String
+declaredTwice path ds = case [(n, [k | (n', k, _) <- named, n' == n], [l | (n', _, Just l) <- named, n' == n]) | (n, c) <- counts, c > 1] of
+  (n, kinds, locs) : _ ->
+    Just (maybe path showLoc (listToMaybe (drop 1 locs) <|> listToMaybe locs) ++ ": " ++ n ++ " is declared twice"
+      ++ case nub kinds of
+        [_] -> ""
+        ks -> ", as " ++ intercalate " and as " ks)
+  [] -> Nothing
+  where
+    named = [(ddName d, "a data type", Just (ddLoc d)) | DData d <- ds] ++ [(n, "a type synonym", Nothing) | DType n _ _ <- ds]
+      ++ [(n, "a class", Nothing) | DClass _ n _ _ _ <- ds]
+    counts = M.toList (M.fromListWith (+) [(n, 1 :: Int) | (n, _, _) <- named])
 
 -- | A module to compile: its file, name, source, and, but for the Prelude,
 -- which is parsed only when it has to be checked, its parse.

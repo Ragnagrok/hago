@@ -1,0 +1,90 @@
+-- Methods with type variables of their own, in classes over plain types: a
+-- value that carries a function that works at every type, used at several.
+import Data.List (sort)
+
+class ListFn t where
+  apply :: t -> [a] -> [a]
+
+data Rev = Rev
+data TakeN = TakeN Int
+
+instance ListFn Rev where
+  apply _ xs = reverse xs
+
+instance ListFn TakeN where
+  apply (TakeN n) xs = take n xs
+
+both :: ListFn t => t -> ([Int], String)
+both f = (apply f [1, 2, 3], pack (apply f (unpack "hello")))
+
+-- own variables with constraints
+class Container c where
+  empty :: c
+  insertAll :: Ord a => [a] -> c -> [a]
+  describe :: Show a => c -> a -> String
+
+data Sorted = Sorted
+instance Container Sorted where
+  empty = Sorted
+  insertAll xs _ = sort xs
+  describe _ x = "sorted " ++ show x
+
+-- with a default that uses its own variable
+class Shout t where
+  shout :: t -> a -> [a]
+  shout t x = replicate (times t) x
+  times :: t -> Int
+
+data Twice = Twice
+instance Shout Twice where
+  times _ = 2
+
+class ListFn t => Named t where
+  name :: t -> String
+
+data Backwards = Backwards
+data Dup = Dup
+
+instance ListFn Backwards where
+  apply _ xs = reverse xs
+instance Named Backwards where
+  name _ = "rev"
+
+instance ListFn Dup where
+  apply _ xs = concatMap (\x -> [x, x]) xs
+instance Named Dup where
+  name _ = "dup"
+
+-- hidden behind an existential, and used at two types inside the match
+data AnyFn where
+  AnyFn :: Named t => t -> AnyFn
+
+run :: AnyFn -> String
+run (AnyFn f) = name f ++ ": " ++ show (apply f [1, 2, 3 :: Int]) ++ " " ++ show (apply f [True, False])
+
+-- the method given as a value, at one type each time
+each :: ListFn t => t -> [[Int]] -> [[Int]]
+each f = map (apply f)
+
+-- through a superclass, in a function that only has the subclass
+viaSuper :: Named t => t -> (String, [Char])
+viaSuper f = (name f, apply f ['a', 'b'])
+
+-- a default that calls itself
+class Rep a where
+  rep :: Int -> a -> [a]
+  rep n x = if n <= 0 then [] else x : rep (n - 1) x
+
+instance Rep Char
+
+main :: IO ()
+main = do
+  print (both Rev)
+  print (both (TakeN 2))
+  print (insertAll [3, 1, 2] (empty :: Sorted), insertAll (unpack "cab") Sorted)
+  putStrLn (describe Sorted (Just True))
+  print (shout Twice 'x', shout Twice True)
+  mapM_ (putStrLn . run) [AnyFn Backwards, AnyFn Dup]
+  print (each Dup [[1], [2, 3]])
+  print (viaSuper Backwards)
+  print (rep 3 'a')

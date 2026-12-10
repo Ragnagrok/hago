@@ -1717,10 +1717,6 @@ tcModule interactive modName' before ds = do
     forM_ (take 1 (supNames \\ nub supNames)) $ \n -> throw ("the superclass " ++ n ++ " appears twice")
     methods <- fmap concat . forM [(l, ns, ctx, st) | DSig l ns ctx st <- body] $ \(l, ns, ctx, st) -> withLoc l $ withCtx (unwords ns) $ do
       let own = filter (`notElem` vs) (stypeVars st)
-      -- a dictionary of a class over plain types is a Go struct at run time,
-      -- and struct fields cannot be generic
-      when (ownKinds !! key == 0 && (not (null own) || not (null ctx))) $
-        throw "methods of a class over plain types may only mention the class variable"
       t <- valueType envK (rigid st) ctx st
       mpreds <- contextPreds envK (rigid st) ctx
       when (any (\(IsIn _ pts) -> any (`elem` map TVar vs) pts) mpreds) (throw "a method cannot constrain the class variable again")
@@ -1863,7 +1859,9 @@ tcModule interactive modName' before ds = do
     -- would fail, or never end, when the method is called
     let missing = [m | (m, _) <- clsMethods ci, not (M.member m defined)]
         noDefault = filter (`notElem` clsDefaults ci) missing
-        loops = [filter (`elem` ms) missing | CyclicSCC ms <- stronglyConnComp
+        -- of two or more: a default that only calls itself, as one that
+        -- recurses on a list, ends on its own
+        loops = [filter (`elem` ms) missing | CyclicSCC ms@(_ : _ : _) <- stronglyConnComp
                   [(m, m, filter (`elem` missing) (fromMaybe [] (lookup m (clsDefaultUses ci)))) | m <- missing, m `elem` clsDefaults ci]]
         shown = map (parenthesised . unqual)
         parenthesised v = if all (`elem` ("!#$%&*+./<=>?@\\^|-~:" :: String)) v then "(" ++ v ++ ")" else v

@@ -1124,9 +1124,18 @@ Next, the language: what building real programs found missing, and what was talk
       another type (`go :: b -> ..` calling `go 'c'`), which worked only if every use was at
       that type. (`examples/local-signatures.hgo`, `rejected/local-signature-*.hgo`,
       `rejected/annotation-rigid.hgo`.)
-- [ ] **Methods with type variables of their own in a class over plain types** (`class ListFn t
-      where apply :: t -> [a] -> [a]`), refused today: it would stand in for most of what
-      Rank-N types are used for, which is giving a polymorphic function to another.
+- [x] **Methods with type variables of their own in a class over plain types** (2026-12-10):
+      `class ListFn t where apply :: t -> [a] -> [a]`, with constraints on them too. They were
+      refused because such a class's dictionary was once a Go struct, whose fields cannot be
+      generic; since every call is specialised there is no dictionary, and nothing else
+      needed changing: such a method is used at several types, given as a value, through a
+      superclass and behind an existential (`examples/class-own-variables.hgo`). It stands in
+      for most of what Rank-N types are used for. On the way: a default method that only
+      calls itself (`rep n x = ... x : rep (n - 1) x`) was refused as if it were defaults that
+      use each other; only cycles of two or more are now. And a type, synonym or class declared
+      twice in a module, or a type and a class of one name, was accepted, the second taking
+      the place of the first; it is an error now (`declaredTwice`,
+      `rejected/declared-twice-*.hgo`).
 - [x] **No Template Haskell,** decided 2026-12-08. Code run while compiling would make the
       compiler much larger, and fit badly with specialising the whole program; `deriving`
       and records with a dot cover what it is mostly used for. With LLMs, code written once

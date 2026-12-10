@@ -1,0 +1,7 @@
+-- expects: T is declared twice
+data T = A
+
+data T = B Int
+
+main :: IO ()
+main = print 1

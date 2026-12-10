@@ -1,0 +1,9 @@
+-- expects: C is declared twice
+class C a where
+  c :: a -> Int
+
+class C a where
+  d :: a -> Int
+
+main :: IO ()
+main = print 1

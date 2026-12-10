@@ -1,0 +1,8 @@
+-- expects: T is declared twice, as a data type and as a class
+data T = A
+
+class T a where
+  t :: a -> Int
+
+main :: IO ()
+main = print 1

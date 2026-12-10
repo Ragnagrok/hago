@@ -1,0 +1,7 @@
+-- expects: S is declared twice
+type S = Int
+
+type S = Bool
+
+main :: IO ()
+main = print 1
