@@ -10,7 +10,7 @@ module Hago.Typecheck (Checked (..), typecheckModule, programOf, primSchemes, pr
 import Data.Char (isAlphaNum, isUpper)
 import Hago.Suggest (didYouMean)
 import Data.Data (Data, cast, gmapQ)
-import Data.Maybe (catMaybes, fromMaybe, isJust, listToMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe)
 
 import Control.Monad
 import Control.Monad.Except (catchError, throwError)
@@ -520,7 +520,9 @@ infer env e = case e of
   EAnn x st -> do
     vs <- mapM (\v -> (,) v <$> fresh) (stypeVars st)
     t <- fromSType env (M.fromList vs) st
+    before <- waitingHoles
     c <- check env x t
+    checkSigVars env "this type annotation" before vs []
     pure (c, t)
   EField x l cands -> inferField env x l cands
   ERecCon k fs -> inferRecordCon env k fs
@@ -1140,6 +1142,84 @@ lonelySignatures sigs names = case [(n, l) | (n, (l, _, _)) <- M.toList sigs, n 
   (n, l) : _ -> withLoc l $ throw ("the signature of " ++ unqual n ++ " has no definition next to it")
   [] -> pure ()
 
+-- | The constraints waiting to be solved, by hole.
+waitingHoles :: TC (S.Set Int)
+waitingHoles = gets (S.fromList . map (\(h, _, _) -> h) . stWanted)
+
+-- | Whether what has just been checked against a local signature, or a type
+-- annotation, is as general as it says: each of its type variables, vs, is
+-- any type, on which only its context, ctx, is asked (of the constraints
+-- that were not waiting before); or, if a signature around has a variable
+-- of that name, that one. So Haskell 2010's local signatures are accepted,
+-- and those of ScopedTypeVariables too, without a forall.
+checkSigVars :: Env -> String -> S.Set Int -> [(Name, Type)] -> [Pred] -> TC ()
+checkSigVars env what before vs ctx = unless (null vs) $ do
+  around <- S.fromList . concatMap metas <$> mapM zonkT (envMono env)
+  forM_ vs $ \(v, t) -> do
+    z <- zonkT t
+    same <- filterM (\(_, u) -> (== z) <$> zonkT u) (takeWhile ((/= v) . fst) vs)
+    outer <- outerVar v
+    case (z, same, outer) of
+      (_, [], _) | anyType around z -> pure ()
+      (_, _, Just o) -> unify t o `catchError` \_ -> notAny v z same
+      _ -> notAny v z same
+  asked around >>= \case
+    Nothing -> pure ()
+    -- not for any type, then, but it may be for the one around
+    Just e -> do
+      scoped <- filterM (fmap (anyType around) . zonkT . snd) [x | x@(v, _) <- vs, M.member v (envSigVars env)]
+      let tries = map pure scoped ++ [scoped | length scoped > 1]
+          go [] = throwError e
+          go (xs : rest) = do
+            saved <- get
+            ok <- (do
+              forM_ xs $ \(v, t) -> unify t (envSigVars env M.! v)
+              isNothing <$> asked around) `catchError` \_ -> pure False
+            unless ok (put saved >> go rest)
+      go tries
+  where
+    outerVar v = traverse zonkT (M.lookup v (envSigVars env))
+    anyType around = \case
+      TMeta m -> not (S.member m around)
+      _ -> False
+    notAny v z same = throw (what ++ " says that " ++ v ++ " can be any type, but " ++ case (same, z) of
+      ((u, _) : _, _) -> u ++ " and " ++ v ++ " have to be the same type here"
+      (_, TMeta _) -> "here it is the type of something from outside, which is one type"
+      (_, TVar o) -> "here it is the type " ++ pretty (TVar o) ++ " of the signature around it"
+      _ -> "here it has to be " ++ pretty z)
+    -- the error of the constraints on the variables that are any type, if
+    -- their context does not give them: solved as they would be for a type
+    -- nothing is known of, and then forgotten
+    asked around = do
+      saved <- get
+      k <- next
+      let sk v = TVar (hiddenVar k v)
+          own = nub (concat [tyVarsOf t | IsIn _ ts <- ctx, t <- ts]) \\ map fst vs
+      open <- fmap concat . forM vs $ \(v, t) -> zonkT t >>= \case
+        TMeta m | not (S.member m around) -> [v] <$ bindMeta m (sk v)
+        _ -> pure []
+      now <- forM vs $ \(v, t) -> (,) v <$> zonkT t
+      let s = M.fromList (now ++ [(v, sk v) | v <- own])
+          givens = withSupers env [(IsIn c (map (substTV s) ts), DParam "") | IsIn c ts <- ctx]
+          env' = env {envGivens = givens ++ envGivens env}
+      ws <- gets (filter (\(h, _, _) -> not (S.member h before)) . stWanted)
+      zws <- forM ws $ \(h, IsIn c ts, l) -> (\ts' -> (h, IsIn c ts', l)) <$> mapM zonkT ts
+      let skolems = S.fromList [hiddenVar k v | v <- open]
+          typesOf (_, IsIn _ ts, _) = ts
+          -- and those on what a dependency ties to them, as s in MonadState s m
+          reach ms =
+            let on w = any (`S.member` skolems) (concatMap tyVarsOf (typesOf w)) || any (`S.member` ms) (concatMap metas (typesOf w))
+                ms' = S.union ms (S.fromList [m | w <- zws, on w, length (typesOf w) > 1, m <- concatMap metas (typesOf w)])
+             in if ms' == ms then filter on zws else reach ms'
+          mine = reach S.empty
+      modify (\st -> st {stWanted = mine})
+      -- a type not known yet is left alone
+      let later = M.fromList [(m, "_") | w <- zws, m <- concatMap metas (typesOf w)]
+      r <- if S.null skolems then pure Nothing
+           else (Nothing <$ solve env' later) `catchError` (pure . Just)
+      put saved
+      pure r
+
 localBinds :: Env -> [Decl] -> TC (Env, [CBind])
 localBinds env0 ds = do
   let sigs = M.fromList [(n, (l, ctx, t)) | DSig l ns ctx t <- ds, n <- ns]
@@ -1152,21 +1232,26 @@ localBinds env0 ds = do
     group sigs (env, acc) scc = do
       let members = flattenSCC scc
           ns = map fst members
-      tys <- forM members $ \(n, _) -> case M.lookup n sigs of
-        -- local signatures are checked monomorphically: their variables are
-        -- unification variables, not rigid ones
+      signed <- forM members $ \(n, _) -> case M.lookup n sigs of
+        -- a local signature's variables are unification variables while its
+        -- definition is checked, and then it must be as general as it says
+        -- (checkSigVars)
         Just (l, ctx, st) -> withLoc l $ withCtx n $ do
-          -- the context only has to make sense
-          _ <- contextPreds env (M.fromList [(v, TVar v) | v <- stypeVars st ++ contextVars ctx]) ctx
+          preds <- contextPreds env (M.fromList [(v, TVar v) | v <- stypeVars st ++ contextVars ctx]) ctx
           vs <- mapM (\v -> (,) v <$> fresh) (stypeVars st)
-          valueType env (M.fromList vs) ctx st
-        Nothing -> fresh
-      let envG = extend env (zip ns tys)
-      before <- gets (S.fromList . map (\(h, _, _) -> h) . stWanted)
-      results <- forM (zip members tys) $ \((n, cs), t) -> withCtx n (tcClauses envG cs t)
+          t <- valueType env (M.fromList vs) ctx st
+          pure (t, Just (l, vs, preds))
+        Nothing -> (\t -> (t, Nothing)) <$> fresh
+      let tys = map fst signed
+          envG = extend env (zip ns tys)
+      before <- waitingHoles
+      results <- forM (zip members signed) $ \((n, cs), (t, sig)) -> withCtx n $
+        tcClauses envG {envSigVars = M.union (maybe M.empty (\(_, vs, _) -> M.fromList vs) sig) (envSigVars env)} cs t
       -- what the dependencies fix is known before deciding what to
       -- generalise: the p of PrimMonad p (StateT Int (ST s)) is s
       improve env
+      forM_ (zip ns signed) $ \(n, (_, sig)) -> forM_ sig $ \(l, vs, preds) ->
+        withLoc l $ withCtx n $ checkSigVars env ("the signature of " ++ n) before vs preds
       (wantedNew, wantedOld) <- gets (L.partition (\(h, _, _) -> not (S.member h before)) . stWanted)
       let wanted = [p | (_, p, _) <- wantedNew]
       zts <- mapM zonkT tys
@@ -1548,7 +1633,7 @@ tcModule interactive modName' before ds = do
       ownTypes = M.fromList [(ddName d, length (ddParams d)) | d <- datas]
       types = M.unions [builtinTypes, ckTypes before, ownTypes]
       kinds = dataKinds (M.fromList [(n, diKinds di) | (n, di) <- M.toList (ckData before), any (> 0) (diKinds di)]) [d | DData d <- ds]
-      envD = Env M.empty (M.union builtinCons (ckCons before)) types kinds M.empty M.empty [] (ckRecords before) S.empty [] M.empty
+      envD = Env M.empty (M.union builtinCons (ckCons before)) types kinds M.empty M.empty [] (ckRecords before) S.empty [] M.empty M.empty
   -- data types
   checked <- forM datas $ \d -> atLoc (Just (ddLoc d)) $ withCtx (ddName d) $ do
     let n = ddName d
@@ -1751,7 +1836,7 @@ tcModule interactive modName' before ds = do
     let (_, _, st) = sigs M.! n
         Forall vs preds _ = M.fromList sigSchemes M.! n
     t <- fromSType env0 (rigid st) st
-    let envG = withGivens env2 preds
+    let envG = (withGivens env2 preds) {envSigVars = M.fromList [(v, TVar v) | v <- vs]}
     (ar, body) <- tcClauses envG cs t
     reportHoles envG [n]
     _ <- solve envG M.empty
@@ -1761,7 +1846,7 @@ tcModule interactive modName' before ds = do
     let ci = classes M.! c
     forM [(m, cs) | DBind m cs <- body] $ \(m, cs) -> withCtx (c ++ "." ++ m) $ do
       let Forall vs preds t = M.fromList (clsMethods ci) M.! m
-          envG = withGivens env2 preds
+          envG = (withGivens env2 preds) {envSigVars = M.fromList [(v, TVar v) | v <- vs]}
       body' <- tcClauses envG cs t >>= etaTo t
       reportHoles envG []
       _ <- solve envG M.empty
@@ -1795,11 +1880,14 @@ tcModule interactive modName' before ds = do
     forM_ (take 1 loops) $ \ms ->
       throw ("this instance defines none of " ++ joinAnd (shown ms) ++ ", whose defaults use each other: \
              \it has to define at least one of them" ++ atTop ms)
-    methods <- forM [(m, methodFor (ihVars ih) (length (clsVars ci)) sc) | (m, sc) <- clsMethods ci] $ \(m, Forall mvs mps mt) -> withCtx m $ do
+    methods <- forM [(m, written, methodFor (ihVars ih) (length (clsVars ci)) sc) | (m, sc@(Forall written _ _)) <- clsMethods ci] $ \(m, written, Forall mvs mps mt) -> withCtx m $ do
       let own = drop (length (clsVars ci)) mvs
           mpreds = drop 1 mps
           t = norm (substT headMap mt)
-          envG = withGivens env2 (ihCtx ih ++ mpreds)
+          envG = (withGivens env2 (ihCtx ih ++ mpreds)) {envSigVars = scope}
+          -- the instance's type variables, and the method's, as its class
+          -- names them
+          scope = M.union (M.fromList [(v, TVar v) | v <- ihVars ih]) (M.fromList (drop (length (clsVars ci)) (zip written (map TVar mvs))))
       case M.lookup m defined of
         Just cs -> do
           body' <- tcClauses envG cs t >>= etaTo t

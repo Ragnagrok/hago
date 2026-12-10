@@ -1085,8 +1085,17 @@ Next, the language: what building real programs found missing, and what was talk
 - [ ] **`fuzz/`, stage 2:** a mode of the compiler without optimisations, and the same output
       with and without them. **Stage 3:** GHC as the judge, and programs made ill typed on
       purpose, which must be rejected. Also a short run with fixed seeds in `check.sh`.
-      Known and not fixed: a local signature's variables are not rigid (`let f :: a -> a; f x =
-      x + 1` is accepted).
+- [x] **A local signature is as general as it says** (2026-12-08). Its variables were
+      unification variables and its context was ignored, so `let f :: a -> a; f x = x + 1` was
+      accepted. They still are while the definition is checked, and then each must be any type,
+      with only what the context gives asked of it, or the variable of that name in the
+      signature around (`checkSigVars`); the same for `e :: t`. So Haskell 2010's local
+      signatures and those of `ScopedTypeVariables` are both accepted. No program of the
+      library, the examples, the book, the course or Hög was relying on the old rule. Refused
+      now though Haskell accepts it: a local function with a signature that calls itself at
+      another type (`go :: b -> ..` calling `go 'c'`), which worked only if every use was at
+      that type. (`examples/local-signatures.hgo`, `rejected/local-signature-*.hgo`,
+      `rejected/annotation-rigid.hgo`.)
 - [ ] **Methods with type variables of their own in a class over plain types** (`class ListFn t
       where apply :: t -> [a] -> [a]`), refused today: it would stand in for most of what
       Rank-N types are used for, which is giving a polymorphic function to another.

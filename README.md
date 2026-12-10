@@ -1474,6 +1474,10 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
   local helper can be used at several types and have constraints. Go function literals cannot
   be generic, so such a function moves to the top level, taking the local variables it uses as
   extra parameters.
+- A local signature, or a type annotation, is as general as it says, as in Haskell 2010; and a
+  type variable in it may also be the one of that name in the signature around it, as with
+  GHC's `ScopedTypeVariables`, without a `forall`: `go :: [a] -> [a]` can use an `x :: a` of the
+  function it is in.
 - Existential types, declared as GADTs are (`data Shape where Shape :: HasArea a => a ->
   Shape`), and compiled without dictionaries.
 - `foreign import go`, and `foreign import go type`.
@@ -1516,7 +1520,9 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
   the others, which chooses the instance. `class Convert a b`, without one, is rejected.
 - **Some local definitions stay monomorphic:** values (as with Haskell's monomorphism
   restriction, so they are computed once), and functions with constraints on the types of the
-  function around them, whose dictionaries belong to that function.
+  function around them, whose dictionaries belong to that function. And a local function calls
+  itself at one type, even with a signature: one that takes a `b` and calls itself with a `Char`
+  is refused, which at the top level it is not.
 - **A polymorphic value used inside a generic function is recomputed there,** at that
   function's type variable. At concrete types it is computed once.
 - **`Lazy` is a real type.** Laziness only reaches where the types carry it. For example,

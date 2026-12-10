@@ -40,6 +40,8 @@ data Env = Env
   , envMono :: [Type]                      -- ^ the types of everything not generalised yet
   , envCalls :: M.Map Name (Name, [(Name, Type)])
       -- ^ local functions moved to the top: the new name, and the variables passed to it
+  , envSigVars :: M.Map Name Type
+      -- ^ the type variables of the signatures around, by the name written (see 'checkSigVars')
   }
 
 -- | A record type: its constructors, and each field's laziness, type (over
@@ -523,7 +525,7 @@ solveGen env gen0 = do
           -- until what is not known yet is (see finish)
           (_, _ : _ : _) -> pure [(h, p, l)]
           (TVar v, _) | Just f <- fieldOf c ->
-            throw ("nothing says that " ++ v ++ " has a field " ++ f ++ ": add " ++ showPred p ++ " to the type signature")
+            throw ("nothing says that " ++ pretty (TVar v) ++ " has a field " ++ f ++ ": add " ++ showPred p ++ " to the type signature")
           (TVar _, _) -> throw ("no instance for (" ++ showPred p ++ "): add it to the type signature")
           (t, _) | Just f <- fieldOf c -> throw (fieldMissing env visible f t)
           (TCon f [], _) | c == "Enum", f `elem` ["Double", "Float"] ->

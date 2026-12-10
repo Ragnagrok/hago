@@ -1,0 +1,8 @@
+-- expects: the signature of f says that b can be any type, but here it is the type a of the signature around it
+h :: a -> a
+h y = f y
+  where
+    f :: b -> b
+    f x = if True then x else y
+main :: IO ()
+main = print (h 1)

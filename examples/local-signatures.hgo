@@ -1,0 +1,117 @@
+-- The type variables of a local signature: each is any type, or the one of that
+-- name in the signature around it, whichever its definition needs.
+module Main where
+import Control.Monad.State
+
+-- the same name, another type
+pairUp :: a -> (a, [Int])
+pairUp x = (same x, same [1, 2])
+  where
+    same :: a -> a
+    same y = y
+
+-- the same name, the type around
+fromFirst :: Ord a => a -> [a] -> [a]
+fromFirst x = go
+  where
+    go :: [a] -> [a]
+    go [] = []
+    go (y : ys) = if y < x then go ys else y : go ys
+
+-- nothing but the name says which
+total :: Monoid a => [a] -> a
+total xs = foldr (<>) zero xs
+  where
+    zero :: a
+    zero = mempty
+
+total' :: Monoid a => [a] -> a
+total' = foldr (<>) (mempty :: a)
+
+-- own constraints, from a superclass
+ranks :: Int -> (Bool, Bool)
+ranks n = (eq n 3, eq 'a' 'a')
+  where
+    eq :: Ord a => a -> a -> Bool
+    eq a b = [a] == [b]
+
+-- a signature inside a local signature
+nested :: Int -> ([Int], String)
+nested n = (twice [n], twice "ab")
+  where
+    twice :: Semigroup b => b -> b
+    twice x = again x
+      where
+        again :: b -> b
+        again y = x <> y
+
+-- constrained by both
+both :: Show a => a -> Int -> String
+both x n = g n
+  where
+    g :: Show b => b -> String
+    g y = show x ++ show y
+
+-- mutual
+evens :: Int -> Bool
+evens k = ev k 'x'
+  where
+    ev :: Show b => Int -> b -> Bool
+    ev 0 _ = True
+    ev n x = od (n - 1) x
+    od :: Show c => Int -> c -> Bool
+    od 0 x = null [x]
+    od n x = ev (n - 1) x
+
+count :: StateT Int IO ()
+count = bump >> bump
+  where
+    bump :: (Num s, MonadState s m) => m ()
+    bump = modify (+ 1)
+
+class Box f where
+  unbox :: f a -> a
+  boxed :: f a -> [a]
+  boxed b = one
+    where
+      one :: [a]
+      one = [unbox b]
+
+newtype I a = I a
+instance Box I where
+  unbox (I x) = x
+
+newtype Pair e a = Pair (a, e)
+instance Functor (Pair e) where
+  fmap f (Pair (x, y)) = Pair (go [x], keep y)
+    where
+      go :: [a] -> b
+      go _ = f x
+      keep :: c -> c
+      keep z = z
+
+newtype W a = W a
+instance Show a => Show (W a) where
+  show (W x) = go x
+    where
+      go :: a -> String
+      go y = "W " ++ show y ++ show [x, y]
+
+lam :: [a] -> Int
+lam xs = length (map (\x -> (x :: a)) xs) + length ([] :: [b])
+
+main :: IO ()
+main = do
+  print (pairUp 'c')
+  print (fromFirst 3 [1, 4, 2, 5])
+  putStrLn (total ["a", "b"])
+  putStrLn (total' ["a", "b"])
+  print (ranks 3)
+  print (nested 1)
+  putStrLn (both 'c' 1)
+  print (evens 10)
+  execStateT count 1 >>= print
+  print (boxed (I 2))
+  print (W 1)
+  print (case fmap (+ 1) (Pair (1, True)) of Pair p -> p)
+  print (lam [1, 2, 3])

@@ -1,0 +1,6 @@
+-- expects: the signature of f says that a can be any type, but here it has to be Bool
+main :: IO ()
+main = print (f True)
+  where
+    f :: a -> a
+    f x = not x

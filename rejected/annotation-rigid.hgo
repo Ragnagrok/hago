@@ -1,0 +1,3 @@
+-- expects: this type annotation says that a can be any type, but here it has to be Bool
+main :: IO ()
+main = print ((\x -> x && True) :: a -> a)

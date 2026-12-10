@@ -1,0 +1,6 @@
+-- expects: the signature of f says that b can be any type, but a and b have to be the same type here
+main :: IO ()
+main = print (f 1 2)
+  where
+    f :: a -> b -> [a]
+    f x y = [x, y]

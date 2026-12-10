@@ -1,0 +1,7 @@
+-- expects: no instance for (Num s): add it to the type signature
+import Control.Monad.State
+main :: IO ()
+main = print (runState bump 1)
+  where
+    bump :: MonadState s m => m ()
+    bump = modify (+ 1)
