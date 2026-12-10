@@ -1,0 +1,39 @@
+-- Church-encoded lists, without rank-2 types: the type of the result is a
+-- parameter. A value defined at the top, as xs, is a template, copied for
+-- each result it is folded to; one given to a function is at one result.
+newtype Church r a = Church ((a -> r -> r) -> r -> r)
+
+nil :: Church r a
+nil = Church (\_ z -> z)
+
+cons :: a -> Church r a -> Church r a
+cons x (Church f) = Church (\c z -> c x (f c z))
+
+fromList :: [a] -> Church r a
+fromList = foldr cons nil
+
+fold :: (a -> r -> r) -> r -> Church r a -> r
+fold c z (Church f) = f c z
+
+mapC :: (a -> b) -> Church r a -> Church r b
+mapC g (Church f) = Church (\c z -> f (\x r -> c (g x) r) z)
+
+append :: Church r a -> Church r a -> Church r a
+append (Church f) (Church g) = Church (\c z -> f c (g c z))
+
+toList :: Church [a] a -> [a]
+toList = fold (:) []
+
+-- folded to an Int and to a list
+xs :: Church r Int
+xs = mapC (* 10) (fromList [1, 2, 3])
+
+-- made at run time, of any length
+upTo :: Int -> Church r Int
+upTo n = if n <= 0 then nil else cons n (upTo (n - 1))
+
+main :: IO ()
+main = do
+  print (fold (+) 0 xs, toList xs)
+  print (toList (append xs (upTo 3)))
+  print (fold (\_ k -> k + 1) 0 (upTo 1000))

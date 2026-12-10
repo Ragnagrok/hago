@@ -1527,6 +1527,16 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
   read. What that loses is staying in step by itself: generated code does not change when
   the type does, so it is written again, and `runTests` does not find a new property as
   `quickCheckAll` would.
+- **There are no rank-2 types, by choice:** no `forall` inside a type, as in `newtype Church a
+  = Church (forall r. (a -> r -> r) -> r -> r)`. What they are mostly for is here otherwise. A
+  function that works at every type, given as a value, is a method with a type variable of its
+  own (`class ListFn t where apply :: t -> [a] -> [a]`). An encoding such as Church's takes the
+  result as a parameter, `newtype Church r a = Church ((a -> r -> r) -> r -> r)`, and a value
+  defined at the top is copied for each result it is folded to (`examples/church.hgo`). What
+  is lost is folding one value given as an argument to two results in one function. Either
+  way of compiling them was decided against: a copy for each result spreads to every generic
+  function on the way, and Go's `any` in place of `r` boxes values and works only where `r`
+  is not inside another type.
 - **`String` is Go's `string`, not `[Char]`.** Convert with `pack` and `unpack`.
 - **There is no package manager,** and the Go output is one file: specialisation needs the
   whole program, so only the type checking of each module is kept between compilations.

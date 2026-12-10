@@ -1144,10 +1144,14 @@ Next, the language: what building real programs found missing, and what was talk
       which deriving does. The README's "Missing" says so, and `{-# LANGUAGE
       TemplateHaskell #-}` and `QuasiQuotes` are refused with that reason
       (`rejected/template-haskell.hgo`).
-- [ ] **Rank-N types.** Not needed so far: `runST` has a rule of its own, and a lens library can
-      use `data Lens s a = Lens (s -> a) (a -> s -> s)`. Unlike existential types, whose types
-      the whole program shows, they would bring back dictionaries where the function given is
-      not known.
+- [x] **No rank-N types,** decided 2026-12-10. `runST` has a rule of its own, a lens library
+      can use `data Lens s a = Lens (s -> a) (a -> s -> s)`, a function given at every type is
+      a method with a type variable of its own, and a Church encoding takes its result as a
+      parameter (`examples/church.hgo`). Even without constraints, a `forall` in a field would
+      have been compiled either by copying for each type it is used at, which spreads to every
+      generic function that uses it, or with Go's `any` in its place, which boxes and stops at
+      types inside other types (`[r]`); with constraints, dictionaries come back. The README's
+      "Missing" says so.
 - [x] **`FlexibleInstances`.** An instance's type may be a constructor applied to any types:
       `instance C [Int]` and `instance C [Bool]`, `instance Num (Length Meters)`, with
       contexts. The instances of a class for a constructor are kept by the constructor and
