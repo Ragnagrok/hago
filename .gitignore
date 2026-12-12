@@ -4,5 +4,6 @@ dist-newstyle/
 !bench/*.go
 !bench/parsec/*.go
 !search-path/glue/*.go
+!packages/shapes/glue/*.go
 .hago-run-*/
 fuzz/out/
