@@ -26,6 +26,8 @@ data Maybe a = Nothing | Just a
 
 instance Alternative Maybe
 instance Applicative Maybe
+instance Each (Maybe a) (Maybe b) a b  -- in Control.Lens
+instance TraversableWithIndex () Maybe  -- in Control.Lens
 instance MonadPlus Maybe  -- in Control.Monad
 instance Eq a => Eq (Maybe a)
 instance Foldable Maybe
@@ -46,6 +48,7 @@ instance Traversable Maybe
 data Either a b = Left a | Right b
 
 instance Applicative (Either e)
+instance Each (Either a a) (Either b b) a b  -- in Control.Lens
 instance MonadError e (Either e)  -- in Control.Monad.Except
 instance (Eq a, Eq b) => Eq (Either a b)
 instance Functor (Either e)

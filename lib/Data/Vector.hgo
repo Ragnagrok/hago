@@ -131,6 +131,9 @@ instance Foldable Vector where
   foldl f z v = foldl f z v
   toList v = toList v
 
+instance Traversable Vector where
+  traverse f v = fmap fromList (traverse f (toList v))
+
 instance Semigroup (Vector a) where
   a <> b = append a b
 

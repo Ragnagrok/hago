@@ -665,6 +665,10 @@ over (#players . at "ana" . non 0) (+ 1) game -- a count that may not be there y
 preview (traversed . #tags . _head) shapes   -- the first tag of all, if there is one
 review _Just 3                               -- Just 3
 modifying #score (+ 10)                      -- in a state monad: use, assign, modifying
+zoom #hero (modifying #hp (subtract 1))      -- an action on a part of the state
+iover itraversed (\i x -> i * x) [10, 20, 30] -- indexed: [0, 20, 60]
+over _3 show (1, 2, 3)                       -- _1 to _5, and each: over each negate (1, 2)
+set (partsOf (traversed . _2)) ['x', 'y'] ps -- a traversal's parts as one list
 ```
 
 They are van Laarhoven's: `type Lens s t a b = forall f. Functor f => (a -> f b) -> s -> f t`.
@@ -672,8 +676,14 @@ A synonym like that is a type with a `forall`, which Hago takes only as a signat
 type or what its arrows give in the end (`ix :: Int -> Traversal' [a] a`), where its variable
 and context go to the signature's; so a lens is an ordinary function with a `Functor`
 constraint, of rank 1. A function that takes one takes it at the functor it uses, as the lens
-library's do: `view` takes a `Getting`, `over` an `ASetter`. One that would use it both ways
-takes it twice.
+library's do: `view` takes a `Getting`, `over` an `ASetter`, `zoom` a `LensLike` of
+`Focusing`. One that uses it both ways takes an `ALens` or an `ATraversal`, the optic at a
+functor that takes it apart, and `cloneLens` or `cloneTraversal` gives it back.
+
+Indexed optics (`itraversed`, `iix`, `iat`, `indexing`) take a `p a (f b)` with
+`Indexable i p`: a plain function, and they are plain optics, or an `Indexed i`, which `iover`,
+`itoListOf` and the rest give, and which goes through the prisms and isos after them. `_1` to
+`_5` and `each` are classes over tuples of up to five, and change types as lens's do.
 
 Each optic is copied for the functor it is used at (`Const` to read, `Id` to change), whose
 constructors are erased, and copied into the code that uses it, so a lens costs what the
@@ -1584,7 +1594,9 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
   stack frame per `>>=`,** because Go has no tail calls. Write long loops in it with `tailRecM`,
   or build it on the library's transformers, whose loops are flat.
 - **A class with several parameters needs one functional dependency,** from one of them to all
-  the others, which chooses the instance. `class Convert a b`, without one, is rejected.
+  the others, which chooses the instance. `class Convert a b`, without one, is rejected. A
+  variable of the others that the chosen type does not fix is fixed by each use: in lens's
+  `instance Field1 (a, c) (b, c) a b`, what the lens puts in the pair says what `b` is.
 - **Some local definitions stay monomorphic:** values (as with Haskell's monomorphism
   restriction, so they are computed once), and functions with constraints on the types of the
   function around them, whose dictionaries belong to that function. And a local function calls

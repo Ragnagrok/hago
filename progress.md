@@ -1387,6 +1387,23 @@ Next, the language: what building real programs found missing, and what was talk
       0.62 s, and 0.61 s with the same updates in record syntax; before the inlining, 1.06 s.
       GHC with microlens takes 0.13 s, and 0.13 s by hand: the difference is Hago's lists, not
       its lenses. (`examples/lenses.hgo`.)
+- [x] **The rest of lens** (2026-12-12), decided with the user: `zoom` (`StateT`, through a
+      lens or, with a `Monoid` result, a traversal) and `magnify` (`ReaderT`, a lens, a getter
+      or a fold), each at a functor of its own (`Focusing`, `Effect`) as in lens; indexed
+      optics (`Indexed`, `Indexable`, `TraversableWithIndex` for lists, `Maybe`, maps, `Seq`
+      and `Vector`; `itraversed`, `imapped`, `iix`, `iat`, `indexing`, `iover`, `iset`,
+      `iview`, `itoListOf`, `ifoldMapOf`, `ifoldrOf`, `ipreview`, `itraverseOf`, `imap`);
+      `ALens` with `cloneLens` and `withLens`, `ATraversal` with `cloneTraversal` and
+      `partsOf`, `cloneIso`, `clonePrism`; `_1` to `_5` and `each` as classes. None needs
+      rank 2: what lens does with `Bazaar`'s forall, a list of the parts and a function that
+      takes as many back does here. What it took:
+      - **An instance may leave variables of the dependent types unfixed** by the type that
+        chooses it, and each use fixes them (`Field1 (a, c) (b, c) a b`, `Indexable i (->)`).
+        It was an error (`rejected/instance-not-fixed.hgo`); the instance is copied for each
+        use's types anyway, so `over _1 show` and `over _1 not` on one pair type are two.
+      - **`Traversable` for `Map`, `Seq` and `Vector`**, with `Map.traverseWithKey` and
+        `Seq.traverseWithIndex`, so `traversed` and `each` go through them too.
+      (`examples/lenses.hgo`.)
 - [ ] **Lists of records against GHC** (found 2026-12-10 with the lenses): moving 5,000
       particles 2,000 times with `map` and record updates takes 0.61 s, and 0.13 s in GHC
       with `-O2`. Each step makes a list of 5,000 cells, each with its tail's thunk and the

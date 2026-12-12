@@ -14,7 +14,7 @@
 module Data.Map
   ( Map, empty, singleton, fromList, fromListWith, insert, insertWith, delete, adjust, alter
   , lookup, (!?), findWithDefault, member, notMember, size, null, toList, toAscList, toDescList
-  , keys, elems, assocs, map, mapWithKey, filter, filterWithKey, foldr, foldrWithKey
+  , keys, elems, assocs, map, mapWithKey, traverseWithKey, filter, filterWithKey, foldr, foldrWithKey
   , foldlWithKey, union, unionWith, unions, unionsWith, intersectionWith, difference
   , lookupMin, lookupMax, deleteMin, deleteMax, partition, split, valid
   ) where
@@ -145,6 +145,13 @@ map f m = mapWithKey (\_ v -> f v) m
 mapWithKey :: (k -> a -> b) -> Map k a -> Map k b
 mapWithKey _ Tip = Tip
 mapWithKey f (Bin n k v l r _) = Bin n k (f k v) (mapWithKey f l) (mapWithKey f r) noOwner
+
+-- An action on each value, in the order of the keys, and the map of what
+-- they give.
+traverseWithKey :: Applicative f => (k -> a -> f b) -> Map k a -> f (Map k b)
+traverseWithKey _ Tip = pure Tip
+traverseWithKey f (Bin n k v l r _) =
+  (\l' v' r' -> Bin n k v' l' r' noOwner) <$> traverseWithKey f l <*> f k v <*> traverseWithKey f r
 
 filter :: (v -> Bool) -> Map k v -> Map k v
 filter p m = filterWithKey (\_ v -> p v) m
@@ -399,6 +406,9 @@ instance Functor (Map k) where
 instance Foldable (Map k) where
   foldr f z m = foldrWithKey (\_ v acc -> f v acc) z m
   toList m = elems m
+
+instance Traversable (Map k) where
+  traverse f m = traverseWithKey (\_ v -> f v) m
 
 instance Ord k => Semigroup (Map k v) where
   a <> b = union a b

@@ -17,17 +17,36 @@
 -- c { center = c.center { x = c.center.x + 1 } }.
 --
 -- Hago has no rank-2 types, so a function that takes an optic takes it at
--- the functor it uses (view takes a Getting, over an ASetter), and one that
--- would use it two ways takes two.
+-- the functor it uses (view takes a Getting, over an ASetter, zoom a
+-- LensLike of Focusing), as lens does. One that uses it two ways takes it
+-- at a functor that does both, ALens or ATraversal, and cloneLens and
+-- cloneTraversal give the optic back.
+--
+-- An indexed optic also tells where each part is: the position in a list,
+-- the key in a map. It takes a p a (f b), where p is either a function,
+-- and it is a plain optic, or an Indexed i, a function also given the
+-- index, which iover, itoListOf and the rest pass:
+--
+--   iover itraversed (\i x -> i * x) [10, 20, 30]   -- [0, 20, 60]
+--
+-- The index goes through prisms and isos after the optic that gives it,
+-- and lenses and traversals after it drop it, as in lens: itraversed .
+-- _Just has the list's index, itraversed . _1 none.
 module Control.Lens
   ( -- * The kinds of optics
     Lens, Lens', Traversal, Traversal', Iso, Iso', Prism, Prism'
   , Getter, Fold, Setter, Setter'
-  , Getting, ASetter, ASetter', AReview, AnIso, APrism
-  , Id, runId, Tagged (..), Exchange (..), Market (..)
-  , Profunctor (..), Choice (..)
+  , Getting, ASetter, ASetter', AReview, AnIso, APrism, LensLike, LensLike'
+  , ALens, ALens', ATraversal, ATraversal'
+  , IndexedLens, IndexedLens', IndexedTraversal, IndexedTraversal', IndexedFold
+  , IndexedGetter, IndexedSetter, IndexedGetting, AnIndexedSetter
+  , Id, runId, Tagged (..), Exchange (..), Market (..), Context (..), Bazaar (..)
+  , Focusing (..), Effect (..), Indexed (..)
+  , Profunctor (..), Choice (..), Indexable (..)
     -- * Making them
-  , lens, iso, prism, prism', to, folded, sets
+  , lens, iso, prism, prism', to, folded, sets, indexing
+    -- * Optics used two ways
+  , cloneLens, cloneTraversal, cloneIso, clonePrism, withLens, partsOf
     -- * Reading
   , view, views, toListOf, preview, has, hasn't, foldMapOf, foldrOf
   , sumOf, productOf, lengthOf, nullOf, anyOf, allOf, elemOf, findOf
@@ -36,15 +55,21 @@ module Control.Lens
   , over, set, traverseOf, forOf
     -- * Building, through a prism or an iso
   , review, from, withIso, withPrism, matching
+    -- * Indexed
+  , TraversableWithIndex (..), imap, ifoldMap, itraversed, imapped, iix, iat
+  , iover, iset, iview, iviews, itoListOf, ifoldMapOf, ifoldrOf, ipreview
+  , itraverseOf, iforOf
     -- * Optics
-  , _1, _2, both, traversed, mapped, filtered, _head, _last
+  , Field1 (..), Field2 (..), Field3 (..), Field4 (..), Field5 (..), Each (..)
+  , both, traversed, mapped, filtered, _head, _last
   , _Just, _Nothing, _Left, _Right, non
   , Ixed (..), At (..)
-    -- * In a state monad
-  , use, uses, assign, modifying
+    -- * In a state or a reader monad
+  , use, uses, assign, modifying, zoom, magnify
   ) where
 
-import Control.Monad.State (MonadState, gets, modify)
+import Control.Monad.Reader (ReaderT (..), runReaderT)
+import Control.Monad.State (MonadState, StateT (..), runStateT, gets, modify)
 import Data.Functor.Const
 import qualified Data.Map as Map
 import Data.Map (Map)
@@ -107,6 +132,45 @@ type AnIso s t a b = Exchange a b a (Id b) -> Exchange a b s (Id t)
 -- What withPrism and matching take: a prism, taken apart.
 type APrism s t a b = Market a b a (Id b) -> Market a b s (Id t)
 
+-- An optic at the functor f, which is what a function that uses it at one
+-- functor takes: zoom takes a LensLike of Focusing.
+type LensLike f s t a b = (a -> f b) -> s -> f t
+
+type LensLike' f s a = LensLike f s s a a
+
+-- What a function that uses a lens two ways takes: cloneLens gives back the
+-- lens, withLens its two ways.
+type ALens s t a b = LensLike (Context a b) s t a b
+
+type ALens' s a = ALens s s a a
+
+-- What a function that uses a traversal two ways takes: cloneTraversal
+-- gives back the traversal, and partsOf takes one.
+type ATraversal s t a b = LensLike (Bazaar a b) s t a b
+
+type ATraversal' s a = ATraversal s s a a
+
+-- Indexed optics: a lens, a traversal, a fold, a getter or a setter that
+-- also tells each part's index i.
+type IndexedLens i s t a b = forall p f. (Indexable i p, Functor f) => p a (f b) -> s -> f t
+
+type IndexedLens' i s a = IndexedLens i s s a a
+
+type IndexedTraversal i s t a b = forall p f. (Indexable i p, Applicative f) => p a (f b) -> s -> f t
+
+type IndexedTraversal' i s a = IndexedTraversal i s s a a
+
+type IndexedFold i s a = forall p r. (Indexable i p, Monoid r) => p a (Const r a) -> s -> Const r s
+
+type IndexedGetter i s a = forall p r. Indexable i p => p a (Const r a) -> s -> Const r s
+
+type IndexedSetter i s t a b = forall p. Indexable i p => p a (Id b) -> s -> Id t
+
+-- What the indexed functions that read take, and those that change.
+type IndexedGetting i r s a = Indexed i a (Const r a) -> s -> Const r s
+
+type AnIndexedSetter i s t a b = Indexed i a (Id b) -> s -> Id t
+
 -- The functor that changes: what is done to the part is done.
 newtype Id a = Id a
 
@@ -168,6 +232,87 @@ instance Choice (Market a b) where
       Left t -> Left (Right t)
       Right a -> Right a)
 
+-- A function also given the index.
+newtype Indexed i a b = Indexed (i -> a -> b)
+
+instance Profunctor (Indexed i) where
+  dimap f g (Indexed h) = Indexed (\i a -> g (h i (f a)))
+
+instance Choice (Indexed i) where
+  right' (Indexed h) = Indexed (\i e -> case e of
+    Left c -> Left c
+    Right a -> Right (h i a))
+
+-- What an indexed optic is given: a function, which does not want the
+-- index, or an Indexed i, which does.
+class Indexable i p | p -> i where
+  indexed :: p a b -> i -> a -> b
+
+instance Indexable i (->) where
+  indexed f _ a = f a
+
+instance Indexable i (Indexed i) where
+  indexed (Indexed f) i a = f i a
+
+-- A lens taken apart: the part, and how to put another back (cloneLens).
+data Context a b t = Context (b -> t) a
+
+instance Functor (Context a b) where
+  fmap f (Context bt a) = Context (\b -> f (bt b)) a
+
+-- A traversal taken apart: the parts in order, and how to put as many back
+-- (cloneTraversal, partsOf), giving those left over.
+data Bazaar a b t = Bazaar [a] ([b] -> (t, [b]))
+
+instance Functor (Bazaar a b) where
+  fmap f (Bazaar as k) = Bazaar as (\bs -> case k bs of
+    (t, rest) -> (f t, rest))
+
+instance Applicative (Bazaar a b) where
+  pure t = Bazaar [] (\bs -> (t, bs))
+  Bazaar as kf <*> Bazaar as' kx = Bazaar (as ++ as') (\bs -> case kf bs of
+    (f, bs1) -> case kx bs1 of
+       (x, bs2) -> (f x, bs2))
+
+sell :: a -> Bazaar a b b
+sell a = Bazaar [a] (\bs -> case bs of
+  b : rest -> (b, rest)
+  [] -> error "Control.Lens: a traversal put back fewer parts than it took")
+
+-- What zoom runs the action in, for each part: the action's result and the
+-- new part, in the monad under the state.
+newtype Focusing m c s = Focusing (m (c, s))
+
+unfocusing :: Focusing m c s -> m (c, s)
+unfocusing (Focusing m) = m
+
+instance Monad m => Functor (Focusing m c) where
+  fmap f (Focusing m) = Focusing (do
+    (c, s) <- m
+    pure (c, f s))
+
+instance (Monad m, Monoid c) => Applicative (Focusing m c) where
+  pure s = Focusing (pure (mempty, s))
+  Focusing mf <*> Focusing ma = Focusing (do
+    (c, f) <- mf
+    (c', a) <- ma
+    pure (c <> c', f a))
+
+-- What magnify runs the action in, for each part: the results joined.
+newtype Effect m c = Effect (m c)
+
+runEffect :: Effect m c -> m c
+runEffect (Effect m) = m
+
+instance (Monad m, Semigroup c) => Semigroup (Effect m c) where
+  Effect a <> b = Effect (do
+    x <- a
+    y <- runEffect b
+    pure (x <> y))
+
+instance (Monad m, Monoid c) => Monoid (Effect m c) where
+  mempty = Effect (pure mempty)
+
 -- Making them ---------------------------------------------------------------------------
 
 -- From a function that reads the part and one that puts it back.
@@ -206,6 +351,71 @@ folded f xs = Const (foldMap (\a -> getConst (f a)) xs)
 -- fmap does.
 sets :: ((a -> b) -> s -> t) -> Setter s t a b
 sets g f s = Id (g (\a -> runId (f a)) s)
+
+-- A traversal (or a lens) whose parts are indexed by their position, from
+-- 0: itoListOf (indexing both) ('a', 'b') is [(0, 'a'), (1, 'b')].
+indexing :: Indexable Int p => LensLike (Indexing f) s t a b -> p a (f b) -> s -> f t
+indexing l p s = case runIndexing (l (\a -> Indexing (\i -> (i + 1, indexed p i a))) s) 0 of
+  (_, r) -> r
+
+-- What indexing runs the traversal in: the next index, and the action.
+newtype Indexing f a = Indexing (Int -> (Int, f a))
+
+runIndexing :: Indexing f a -> Int -> (Int, f a)
+runIndexing (Indexing g) i = g i
+
+instance Functor f => Functor (Indexing f) where
+  fmap f (Indexing g) = Indexing (\i -> case g i of
+    (j, x) -> (j, fmap f x))
+
+instance Applicative f => Applicative (Indexing f) where
+  pure a = Indexing (\i -> (i, pure a))
+  Indexing gf <*> Indexing gx = Indexing (\i -> case gf i of
+    (j, f) -> case gx j of
+       (k, x) -> (k, f <*> x))
+
+-- Optics used two ways ------------------------------------------------------------------
+
+-- The lens back, from one taken at the functor that takes it apart: a
+-- function given an ALens uses it, through cloneLens, both to read and to
+-- change.
+--
+--   swapWith :: ALens' s a -> ALens' s a -> s -> s
+--   swapWith l m s = set (cloneLens l) (view (cloneLens m) s) (set (cloneLens m) (view (cloneLens l) s) s)
+cloneLens :: ALens s t a b -> Lens s t a b
+cloneLens l f s = case l (Context (\b -> b)) s of
+  Context bt a -> fmap bt (f a)
+
+-- A lens's two ways, given to the function.
+withLens :: ALens s t a b -> ((s -> a) -> (s -> b -> t) -> r) -> r
+withLens l k = k (\s -> case l (Context (\b -> b)) s of
+  Context _ a -> a) (\s b -> case l (Context (\b' -> b')) s of
+    Context bt _ -> bt b)
+
+-- The traversal back, from one taken at the functor that takes it apart.
+cloneTraversal :: ATraversal s t a b -> Traversal s t a b
+cloneTraversal l f s = case l sell s of
+  Bazaar as k -> fmap (\bs -> case k bs of
+    (t, _) -> t) (traverse f as)
+
+cloneIso :: AnIso s t a b -> Iso s t a b
+cloneIso l = withIso l iso
+
+clonePrism :: APrism s t a b -> Prism s t a b
+clonePrism l = withPrism l prism
+
+-- A traversal's parts as one list, to read or to change at once: set
+-- (partsOf (traversed . _1)) "xyz" [('a', 1), ('b', 2)] is [('x', 1), ('y',
+-- 2)]. A shorter list changes the first parts; more are left out.
+partsOf :: ATraversal s t a a -> Lens s t [a] [a]
+partsOf l f s = case l sell s of
+  Bazaar as k -> fmap (\new -> case k (fill new as) of
+    (t, _) -> t) (f as)
+  where
+    fill new old = case (new, old) of
+      (n : ns, _ : os) -> n : fill ns os
+      ([], os) -> os
+      (_, []) -> []
 
 -- Reading -------------------------------------------------------------------------------
 
@@ -323,14 +533,184 @@ withPrism l k = case l (Market Id Right) of
 matching :: APrism s t a b -> s -> Either t a
 matching l s = withPrism l (\_ seta -> seta s)
 
+-- Indexed -------------------------------------------------------------------------------
+
+-- A Traversable whose elements have an index: a list's or a Seq's or a
+-- Vector's position, a map's key, a Maybe's ().
+class Traversable t => TraversableWithIndex i t | t -> i where
+  itraverse :: Applicative f => (i -> a -> f b) -> t a -> f (t b)
+
+instance TraversableWithIndex Int [] where
+  itraverse g xs = listFoldr (\x rest i -> liftA2 (\y ys -> y : ys) (g i x) (rest (i + 1))) (\_ -> pure []) xs 0
+
+instance TraversableWithIndex () Maybe where
+  itraverse g m = case m of
+    Nothing -> pure Nothing
+    Just x -> fmap Just (g () x)
+
+instance TraversableWithIndex k (Map k) where
+  itraverse g m = Map.traverseWithKey g m
+
+instance TraversableWithIndex Int Seq where
+  itraverse g s = Seq.traverseWithIndex g s
+
+instance TraversableWithIndex Int Vector where
+  itraverse g v = fmap Vector.fromList (itraverse g (Vector.toList v))
+
+-- The function, also given each element's index.
+imap :: TraversableWithIndex i t => (i -> a -> b) -> t a -> t b
+imap f xs = runId (itraverse (\i a -> Id (f i a)) xs)
+
+ifoldMap :: (TraversableWithIndex i t, Monoid r) => (i -> a -> r) -> t a -> r
+ifoldMap f xs = getConst (itraverse (\i a -> Const (f i a)) xs)
+
+-- Every element of a TraversableWithIndex, with its index.
+itraversed :: TraversableWithIndex i t => IndexedTraversal i (t a) (t b) a b
+itraversed p xs = itraverse (indexed p) xs
+
+imapped :: TraversableWithIndex i t => IndexedSetter i (t a) (t b) a b
+imapped p xs = itraverse (indexed p) xs
+
+-- ix and at, with the index or the key as the index.
+iix :: Ixed m k a => k -> IndexedTraversal' k m a
+iix k p m = ix k (indexed p k) m
+
+iat :: At m k a => k -> IndexedLens' k m (Maybe a)
+iat k p m = at k (indexed p k) m
+
+-- The function, on every part and its index.
+iover :: AnIndexedSetter i s t a b -> (i -> a -> b) -> s -> t
+iover l f s = runId (l (Indexed (\i a -> Id (f i a))) s)
+
+-- Every part, the value for its index.
+iset :: AnIndexedSetter i s t a b -> (i -> b) -> s -> t
+iset l f s = runId (l (Indexed (\i _ -> Id (f i))) s)
+
+-- The part and its index.
+iview :: IndexedGetting i (i, a) s a -> s -> (i, a)
+iview l s = getConst (l (Indexed (\i a -> Const (i, a))) s)
+
+iviews :: IndexedGetting i r s a -> (i -> a -> r) -> s -> r
+iviews l f s = getConst (l (Indexed (\i a -> Const (f i a))) s)
+
+-- Every part with its index, in order.
+itoListOf :: IndexedGetting i [(i, a)] s a -> s -> [(i, a)]
+itoListOf l s = getConst (l (Indexed (\i a -> Const [(i, a)])) s)
+
+ifoldMapOf :: IndexedGetting i r s a -> (i -> a -> r) -> s -> r
+ifoldMapOf l f s = iviews l f s
+
+ifoldrOf :: IndexedGetting i [(i, a)] s a -> (i -> a -> b -> b) -> b -> s -> b
+ifoldrOf l f z s = Prelude.foldr (\(i, a) acc -> f i a acc) z (itoListOf l s)
+
+-- The first part and its index, if there is one.
+ipreview :: IndexedGetting i (First (i, a)) s a -> s -> Maybe (i, a)
+ipreview l s = getFirst (getConst (l (Indexed (\i a -> Const (First (Just (i, a))))) s))
+
+-- An action on every part and its index, in order.
+itraverseOf :: (Indexed i a (f b) -> s -> f t) -> (i -> a -> f b) -> s -> f t
+itraverseOf l f s = l (Indexed f) s
+
+iforOf :: (Indexed i a (f b) -> s -> f t) -> s -> (i -> a -> f b) -> f t
+iforOf l s f = l (Indexed f) s
+
 -- Optics --------------------------------------------------------------------------------
 
--- A pair's first and second.
-_1 :: Lens (a, c) (b, c) a b
-_1 f (a, c) = fmap (\b -> (b, c)) (f a)
+-- A tuple's first, second, third, fourth and fifth, of tuples of up to
+-- five: over _1 show (1, 'a') is ("1", 'a').
+class Field1 s t a b | s -> t a b where
+  _1 :: Lens s t a b
 
-_2 :: Lens (c, a) (c, b) a b
-_2 f (c, a) = fmap (\b -> (c, b)) (f a)
+instance Field1 (a, x2) (b, x2) a b where
+  _1 f (a, x2) = fmap (\b -> (b, x2)) (f a)
+
+instance Field1 (a, x2, x3) (b, x2, x3) a b where
+  _1 f (a, x2, x3) = fmap (\b -> (b, x2, x3)) (f a)
+
+instance Field1 (a, x2, x3, x4) (b, x2, x3, x4) a b where
+  _1 f (a, x2, x3, x4) = fmap (\b -> (b, x2, x3, x4)) (f a)
+
+instance Field1 (a, x2, x3, x4, x5) (b, x2, x3, x4, x5) a b where
+  _1 f (a, x2, x3, x4, x5) = fmap (\b -> (b, x2, x3, x4, x5)) (f a)
+
+class Field2 s t a b | s -> t a b where
+  _2 :: Lens s t a b
+
+instance Field2 (x1, a) (x1, b) a b where
+  _2 f (x1, a) = fmap (\b -> (x1, b)) (f a)
+
+instance Field2 (x1, a, x3) (x1, b, x3) a b where
+  _2 f (x1, a, x3) = fmap (\b -> (x1, b, x3)) (f a)
+
+instance Field2 (x1, a, x3, x4) (x1, b, x3, x4) a b where
+  _2 f (x1, a, x3, x4) = fmap (\b -> (x1, b, x3, x4)) (f a)
+
+instance Field2 (x1, a, x3, x4, x5) (x1, b, x3, x4, x5) a b where
+  _2 f (x1, a, x3, x4, x5) = fmap (\b -> (x1, b, x3, x4, x5)) (f a)
+
+class Field3 s t a b | s -> t a b where
+  _3 :: Lens s t a b
+
+instance Field3 (x1, x2, a) (x1, x2, b) a b where
+  _3 f (x1, x2, a) = fmap (\b -> (x1, x2, b)) (f a)
+
+instance Field3 (x1, x2, a, x4) (x1, x2, b, x4) a b where
+  _3 f (x1, x2, a, x4) = fmap (\b -> (x1, x2, b, x4)) (f a)
+
+instance Field3 (x1, x2, a, x4, x5) (x1, x2, b, x4, x5) a b where
+  _3 f (x1, x2, a, x4, x5) = fmap (\b -> (x1, x2, b, x4, x5)) (f a)
+
+class Field4 s t a b | s -> t a b where
+  _4 :: Lens s t a b
+
+instance Field4 (x1, x2, x3, a) (x1, x2, x3, b) a b where
+  _4 f (x1, x2, x3, a) = fmap (\b -> (x1, x2, x3, b)) (f a)
+
+instance Field4 (x1, x2, x3, a, x5) (x1, x2, x3, b, x5) a b where
+  _4 f (x1, x2, x3, a, x5) = fmap (\b -> (x1, x2, x3, b, x5)) (f a)
+
+class Field5 s t a b | s -> t a b where
+  _5 :: Lens s t a b
+
+instance Field5 (x1, x2, x3, x4, a) (x1, x2, x3, x4, b) a b where
+  _5 f (x1, x2, x3, x4, a) = fmap (\b -> (x1, x2, x3, x4, b)) (f a)
+
+-- Every element of one type: of a tuple of one type, a list, a Maybe, an
+-- Either of one type, a map's values, a Seq, a Vector.
+class Each s t a b | s -> t a b where
+  each :: Traversal s t a b
+
+instance Each (a, a) (b, b) a b where
+  each f (x, y) = (,) <$> f x <*> f y
+
+instance Each (a, a, a) (b, b, b) a b where
+  each f (x, y, z) = (,,) <$> f x <*> f y <*> f z
+
+instance Each (a, a, a, a) (b, b, b, b) a b where
+  each f (x, y, z, w) = (,,,) <$> f x <*> f y <*> f z <*> f w
+
+instance Each (a, a, a, a, a) (b, b, b, b, b) a b where
+  each f (x, y, z, w, v) = (,,,,) <$> f x <*> f y <*> f z <*> f w <*> f v
+
+instance Each [a] [b] a b where
+  each f xs = traverse f xs
+
+instance Each (Maybe a) (Maybe b) a b where
+  each f m = traverse f m
+
+instance Each (Either a a) (Either b b) a b where
+  each f e = case e of
+    Left a -> fmap Left (f a)
+    Right a -> fmap Right (f a)
+
+instance Each (Map k a) (Map k b) a b where
+  each f m = traverse f m
+
+instance Each (Seq a) (Seq b) a b where
+  each f s = traverse f s
+
+instance Each (Vector a) (Vector b) a b where
+  each f v = traverse f v
 
 -- Both of a pair of one type.
 both :: Traversal (a, a) (b, b) a b
@@ -420,7 +800,7 @@ instance Ord k => At (Map k v) k v where
     Just v -> Map.insert k v m
     Nothing -> Map.delete k m) (f (Map.lookup k m))
 
--- In a state monad ----------------------------------------------------------------------
+-- In a state or a reader monad ---------------------------------------------------------
 
 -- The part of the state.
 use :: MonadState s m => Getting a s a -> m a
@@ -436,3 +816,13 @@ assign l b = modify (set l b)
 -- The function, on the part of the state.
 modifying :: MonadState s m => ASetter s s a b -> (a -> b) -> m ()
 modifying l f = modify (over l f)
+
+-- The action, on the part of the state: zoom #player (modifying #hp (+ 1)).
+-- Through a traversal, on each part in turn, the results joined with <>.
+zoom :: Monad m => LensLike' (Focusing m c) s t -> StateT t m c -> StateT s m c
+zoom l m = StateT (\s -> unfocusing (l (\t -> Focusing (runStateT m t)) s))
+
+-- The action, reading the part of the environment: magnify #config (asks
+-- #port). Through a fold, on each part, the results joined with <>.
+magnify :: Monad m => Getting (Effect m c) s t -> ReaderT t m c -> ReaderT s m c
+magnify l m = ReaderT (\s -> runEffect (getConst (l (\t -> Const (Effect (runReaderT m t))) s)))

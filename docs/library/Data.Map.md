@@ -20,7 +20,9 @@ Its source is [`lib/Data/Map.hgo`](../../lib/Data/Map.hgo).
 data Map k v
 
 instance Ord k => At (Map k v) k v  -- in Control.Lens
+instance Each (Map k a) (Map k b) a b  -- in Control.Lens
 instance Ord k => Ixed (Map k v) k v  -- in Control.Lens
+instance TraversableWithIndex k (Map k)  -- in Control.Lens
 instance (Eq k, Eq v) => Eq (Map k v)
 instance Foldable (Map k)
 instance Functor (Map k)
@@ -29,6 +31,7 @@ instance (Ord k, Ord v) => Ord (Map k v)
 instance (Ord k, Read k, Read v) => Read (Map k v)
 instance Ord k => Semigroup (Map k v)
 instance (Show k, Show v) => Show (Map k v)
+instance Traversable (Map k)
 ```
 
 ## Building
@@ -126,6 +129,16 @@ elems :: Map k v -> [v]
 ```haskell
 map :: (a -> b) -> Map k a -> Map k b
 mapWithKey :: (k -> a -> b) -> Map k a -> Map k b
+```
+
+```haskell
+traverseWithKey :: Applicative f => (k -> a -> f b) -> Map k a -> f (Map k b)
+```
+
+An action on each value, in the order of the keys, and the map of what
+they give.
+
+```haskell
 filter :: (v -> Bool) -> Map k v -> Map k v
 filterWithKey :: (k -> v -> Bool) -> Map k v -> Map k v
 partition :: (v -> Bool) -> Map k v -> (Map k v, Map k v)

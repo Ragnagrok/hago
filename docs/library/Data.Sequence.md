@@ -16,7 +16,9 @@ Its source is [`lib/Data/Sequence.hgo`](../../lib/Data/Sequence.hgo).
 ```haskell
 data Seq a
 
+instance Each (Seq a) (Seq b) a b  -- in Control.Lens
 instance Ixed (Seq a) Int a  -- in Control.Lens
+instance TraversableWithIndex Int Seq  -- in Control.Lens
 instance Eq a => Eq (Seq a)
 instance Foldable Seq
 instance Functor Seq
@@ -25,6 +27,7 @@ instance Ord a => Ord (Seq a)
 instance Read a => Read (Seq a)
 instance Semigroup (Seq a)
 instance Show a => Show (Seq a)
+instance Traversable Seq
 ```
 
 A tree of the elements in order: a node holds its size, an element, and
@@ -166,6 +169,15 @@ sortBy :: (a -> a -> Ordering) -> Seq a -> Seq a
 
 ```haskell
 mapWithIndex :: (Int -> a -> b) -> Seq a -> Seq b
+```
+
+```haskell
+traverseWithIndex :: Applicative f => (Int -> a -> f b) -> Seq a -> f (Seq b)
+```
+
+An action on each element, in order, and the sequence of what they give.
+
+```haskell
 foldrWithIndex :: (Int -> a -> b -> b) -> b -> Seq a -> b
 foldlWithIndex :: (b -> Int -> a -> b) -> b -> Seq a -> b
 ```

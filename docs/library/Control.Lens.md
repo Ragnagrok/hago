@@ -19,8 +19,21 @@ code it stands for would: over (#center . #x) (+ 1) c is
 c { center = c.center { x = c.center.x + 1 } }.
 
 Hago has no rank-2 types, so a function that takes an optic takes it at
-the functor it uses (view takes a Getting, over an ASetter), and one that
-would use it two ways takes two.
+the functor it uses (view takes a Getting, over an ASetter, zoom a
+LensLike of Focusing), as lens does. One that uses it two ways takes it
+at a functor that does both, ALens or ATraversal, and cloneLens and
+cloneTraversal give the optic back.
+
+An indexed optic also tells where each part is: the position in a list,
+the key in a map. It takes a p a (f b), where p is either a function,
+and it is a plain optic, or an Indexed i, a function also given the
+index, which iover, itoListOf and the rest pass:
+
+  iover itraversed (\i x -> i * x) [10, 20, 30]   -- [0, 20, 60]
+
+The index goes through prisms and isos after the optic that gives it,
+and lenses and traversals after it drop it, as in lens: itraversed .
+_Just has the list's index, itraversed . _1 none.
 
 Its source is [`lib/Control/Lens.hgo`](../../lib/Control/Lens.hgo).
 
@@ -126,6 +139,80 @@ type APrism s t a b = Market a b a (Id b) -> Market a b s (Id t)
 What withPrism and matching take: a prism, taken apart.
 
 ```haskell
+type LensLike f s t a b = (a -> f b) -> s -> f t
+```
+
+An optic at the functor f, which is what a function that uses it at one
+functor takes: zoom takes a LensLike of Focusing.
+
+```haskell
+type LensLike' f s a = LensLike f s s a a
+```
+
+```haskell
+type ALens s t a b = LensLike (Context a b) s t a b
+```
+
+What a function that uses a lens two ways takes: cloneLens gives back the
+lens, withLens its two ways.
+
+```haskell
+type ALens' s a = ALens s s a a
+```
+
+```haskell
+type ATraversal s t a b = LensLike (Bazaar a b) s t a b
+```
+
+What a function that uses a traversal two ways takes: cloneTraversal
+gives back the traversal, and partsOf takes one.
+
+```haskell
+type ATraversal' s a = ATraversal s s a a
+```
+
+```haskell
+type IndexedLens i s t a b = forall p f. (Indexable i p, Functor f) => p a (f b) -> s -> f t
+```
+
+Indexed optics: a lens, a traversal, a fold, a getter or a setter that
+also tells each part's index i.
+
+```haskell
+type IndexedLens' i s a = IndexedLens i s s a a
+```
+
+```haskell
+type IndexedTraversal i s t a b = forall p f. (Indexable i p, Applicative f) => p a (f b) -> s -> f t
+```
+
+```haskell
+type IndexedTraversal' i s a = IndexedTraversal i s s a a
+```
+
+```haskell
+type IndexedFold i s a = forall p r. (Indexable i p, Monoid r) => p a (Const r a) -> s -> Const r s
+```
+
+```haskell
+type IndexedGetter i s a = forall p r. Indexable i p => p a (Const r a) -> s -> Const r s
+```
+
+```haskell
+type IndexedSetter i s t a b = forall p. Indexable i p => p a (Id b) -> s -> Id t
+```
+
+```haskell
+type IndexedGetting i r s a = Indexed i a (Const r a) -> s -> Const r s
+```
+
+What the indexed functions that read take, and those that change.
+
+```haskell
+type AnIndexedSetter i s t a b = Indexed i a (Id b) -> s -> Id t
+```
+
+```haskell
 newtype Id a
 
 instance Applicative Id
@@ -180,6 +267,61 @@ instance Profunctor (Market a b)
 A prism's two ways, as functions (withPrism, matching): how to build,
 and how to take apart.
 
+```haskell
+newtype Indexed i a b = Indexed (i -> a -> b)
+
+instance Choice (Indexed i)
+instance Indexable i (Indexed i)
+instance Profunctor (Indexed i)
+```
+
+A function also given the index.
+
+```haskell
+class Indexable i p | p -> i where
+  indexed :: p a b -> i -> a -> b
+```
+
+What an indexed optic is given: a function, which does not want the
+index, or an Indexed i, which does.
+
+```haskell
+data Context a b t = Context (b -> t) a
+
+instance Functor (Context a b)
+```
+
+A lens taken apart: the part, and how to put another back (cloneLens).
+
+```haskell
+data Bazaar a b t = Bazaar [a] ([b] -> (t, [b]))
+
+instance Applicative (Bazaar a b)
+instance Functor (Bazaar a b)
+```
+
+A traversal taken apart: the parts in order, and how to put as many back
+(cloneTraversal, partsOf), giving those left over.
+
+```haskell
+newtype Focusing m c s = Focusing (m (c, s))
+
+instance (Monad m, Monoid c) => Applicative (Focusing m c)
+instance Monad m => Functor (Focusing m c)
+```
+
+What zoom runs the action in, for each part: the action's result and the
+new part, in the monad under the state.
+
+```haskell
+newtype Effect m c = Effect (m c)
+
+instance (Monad m, Monoid c) => Monoid (Effect m c)
+instance (Monad m, Semigroup c) => Semigroup (Effect m c)
+```
+
+What magnify runs the action in, for each part: the results joined.
+
 ## Making them
 
 ```haskell
@@ -231,6 +373,51 @@ sets :: ((a -> b) -> s -> t) -> (a -> Id b) -> s -> Id t
 
 A setter from a function that changes the parts with the one given, as
 fmap does.
+
+```haskell
+indexing :: Indexable Int p => ((a -> Indexing f b) -> s -> Indexing f t) -> p a (f b) -> s -> f t
+```
+
+A traversal (or a lens) whose parts are indexed by their position, from
+0: itoListOf (indexing both) ('a', 'b') is [(0, 'a'), (1, 'b')].
+
+## Optics used two ways
+
+```haskell
+cloneLens :: Functor f => ((a -> Context a b b) -> s -> Context a b t) -> (a -> f b) -> s -> f t
+```
+
+The lens back, from one taken at the functor that takes it apart: a
+function given an ALens uses it, through cloneLens, both to read and to
+change.
+
+  swapWith :: ALens' s a -> ALens' s a -> s -> s
+  swapWith l m s = set (cloneLens l) (view (cloneLens m) s) (set (cloneLens m) (view (cloneLens l) s) s)
+
+```haskell
+withLens :: ((a -> Context a b b) -> s -> Context a b t) -> ((s -> a) -> (s -> b -> t) -> r) -> r
+```
+
+A lens's two ways, given to the function.
+
+```haskell
+cloneTraversal :: Applicative f => ((a -> Bazaar a b b) -> s -> Bazaar a b t) -> (a -> f b) -> s -> f t
+```
+
+The traversal back, from one taken at the functor that takes it apart.
+
+```haskell
+cloneIso :: (Profunctor p, Functor f) => (Exchange a b a (Id b) -> Exchange a b s (Id t)) -> p a (f b) -> p s (f t)
+clonePrism :: (Choice p, Applicative f) => (Market a b a (Id b) -> Market a b s (Id t)) -> p a (f b) -> p s (f t)
+```
+
+```haskell
+partsOf :: Functor f => ((a -> Bazaar a a a) -> s -> Bazaar a a t) -> ([a] -> f [a]) -> s -> f t
+```
+
+A traversal's parts as one list, to read or to change at once: set
+(partsOf (traversed . _1)) "xyz" [('a', 1), ('b', 2)] is [('x', 1), ('y',
+2)]. A shorter list changes the first parts; more are left out.
 
 ## Reading
 
@@ -351,17 +538,132 @@ matching :: (Market a b a (Id b) -> Market a b s (Id t)) -> s -> Either t a
 
 The a, if the prism's s has one, or the s as a t.
 
+## Indexed
+
+```haskell
+class Traversable t => TraversableWithIndex i t | t -> i where
+  itraverse :: Applicative f => (i -> a -> f b) -> t a -> f (t b)
+```
+
+A Traversable whose elements have an index: a list's or a Seq's or a
+Vector's position, a map's key, a Maybe's ().
+
+```haskell
+imap :: TraversableWithIndex i t => (i -> a -> b) -> t a -> t b
+```
+
+The function, also given each element's index.
+
+```haskell
+ifoldMap :: (TraversableWithIndex i t, Monoid r) => (i -> a -> r) -> t a -> r
+```
+
+```haskell
+itraversed :: (TraversableWithIndex i t, Indexable i p, Applicative f) => p a (f b) -> t a -> f (t b)
+```
+
+Every element of a TraversableWithIndex, with its index.
+
+```haskell
+imapped :: (TraversableWithIndex i t, Indexable i p) => p a (Id b) -> t a -> Id (t b)
+```
+
+```haskell
+iix :: (Ixed m k a, Indexable k p, Applicative f) => k -> p a (f a) -> m -> f m
+```
+
+ix and at, with the index or the key as the index.
+
+```haskell
+iat :: (At m k a, Indexable k p, Functor f) => k -> p (Maybe a) (f (Maybe a)) -> m -> f m
+```
+
+```haskell
+iover :: (Indexed i a (Id b) -> s -> Id t) -> (i -> a -> b) -> s -> t
+```
+
+The function, on every part and its index.
+
+```haskell
+iset :: (Indexed i a (Id b) -> s -> Id t) -> (i -> b) -> s -> t
+```
+
+Every part, the value for its index.
+
+```haskell
+iview :: (Indexed i a (Const (i, a) a) -> s -> Const (i, a) s) -> s -> (i, a)
+```
+
+The part and its index.
+
+```haskell
+iviews :: (Indexed i a (Const r a) -> s -> Const r s) -> (i -> a -> r) -> s -> r
+```
+
+```haskell
+itoListOf :: (Indexed i a (Const [(i, a)] a) -> s -> Const [(i, a)] s) -> s -> [(i, a)]
+```
+
+Every part with its index, in order.
+
+```haskell
+ifoldMapOf :: (Indexed i a (Const r a) -> s -> Const r s) -> (i -> a -> r) -> s -> r
+ifoldrOf :: (Indexed i a (Const [(i, a)] a) -> s -> Const [(i, a)] s) -> (i -> a -> b -> b) -> b -> s -> b
+```
+
+```haskell
+ipreview :: (Indexed i a (Const (First (i, a)) a) -> s -> Const (First (i, a)) s) -> s -> Maybe (i, a)
+```
+
+The first part and its index, if there is one.
+
+```haskell
+itraverseOf :: (Indexed i a (f b) -> s -> f t) -> (i -> a -> f b) -> s -> f t
+```
+
+An action on every part and its index, in order.
+
+```haskell
+iforOf :: (Indexed i a (f b) -> s -> f t) -> s -> (i -> a -> f b) -> f t
+```
+
 ## Optics
 
 ```haskell
-_1 :: Functor f => (a -> f b) -> (a, c) -> f (b, c)
+class Field1 s t a b | s -> t a b where
+  _1 :: Functor f => (a -> f b) -> s -> f t
 ```
 
-A pair's first and second.
+A tuple's first, second, third, fourth and fifth, of tuples of up to
+five: over _1 show (1, 'a') is ("1", 'a').
 
 ```haskell
-_2 :: Functor f => (a -> f b) -> (c, a) -> f (c, b)
+class Field2 s t a b | s -> t a b where
+  _2 :: Functor f => (a -> f b) -> s -> f t
 ```
+
+```haskell
+class Field3 s t a b | s -> t a b where
+  _3 :: Functor f => (a -> f b) -> s -> f t
+```
+
+```haskell
+class Field4 s t a b | s -> t a b where
+  _4 :: Functor f => (a -> f b) -> s -> f t
+```
+
+```haskell
+class Field5 s t a b | s -> t a b where
+  _5 :: Functor f => (a -> f b) -> s -> f t
+```
+
+```haskell
+class Each s t a b | s -> t a b where
+  each :: Applicative f => (a -> f b) -> s -> f t
+```
+
+Every element of one type: of a tuple of one type, a list, a Maybe, an
+Either of one type, a map's values, a Seq, a Vector.
 
 ```haskell
 both :: Applicative f => (a -> f b) -> (a, a) -> f (b, b)
@@ -423,7 +725,7 @@ class At m k a | m -> k a where
 
 The value at a key, there or not: set (at k) Nothing deletes it.
 
-## In a state monad
+## In a state or a reader monad
 
 ```haskell
 use :: MonadState s m => ((a -> Const a a) -> s -> Const a s) -> m a
@@ -447,10 +749,35 @@ modifying :: MonadState s m => ((a -> Id b) -> s -> Id s) -> (a -> b) -> m ()
 
 The function, on the part of the state.
 
+```haskell
+zoom :: Monad m => ((t -> Focusing m c t) -> s -> Focusing m c s) -> StateT t m c -> StateT s m c
+```
+
+The action, on the part of the state: zoom #player (modifying #hp (+ 1)).
+Through a traversal, on each part in turn, the results joined with <>.
+
+```haskell
+magnify :: Monad m => ((t -> Const (Effect m c) t) -> s -> Const (Effect m c) s) -> ReaderT t m c -> ReaderT s m c
+```
+
+The action, reading the part of the environment: magnify #config (asks
+\#port). Through a fold, on each part, the results joined with <>.
+
 ## Instances for the types the language has
+
+Also for every tuple up to fifteen elements, as for pairs.
 
 ```haskell
 instance Choice ->
+instance Each (a, a) (b, b) a b
+instance Each (a, a, a) (b, b, b) a b
+instance Each (a, a, a, a) (b, b, b, b) a b
+instance Each (a, a, a, a, a) (b, b, b, b, b) a b
+instance Each [a] [b] a b
+instance Field1 (a, x2) (b, x2) a b
+instance Field2 (x1, a) (x1, b) a b
+instance Indexable i ->
 instance Ixed [a] Int a
 instance Profunctor ->
+instance TraversableWithIndex Int []
 ```

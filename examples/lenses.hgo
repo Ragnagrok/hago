@@ -1,6 +1,7 @@
 -- Lenses, traversals, prisms and isos (Control.Lens), with the lens of each
--- field written #name.
+-- field written #name; indexed optics, zoom and magnify.
 import Control.Lens
+import Control.Monad.Reader
 import Control.Monad.State
 import qualified Data.Map as Map
 
@@ -38,6 +39,35 @@ turn = do
   s <- use #score
   when (s > 5) (modifying (#players . at "cy" . non 0) (+ 1))
 
+-- zoom runs an action on a part of the state
+data Player = Player {hp :: Int, gold :: Int}
+  deriving (Show)
+
+data World = World {hero :: Player, foes :: [Player]}
+  deriving (Show)
+
+hit :: Int -> State Player Int
+hit n = do
+  modifying #hp (subtract n)
+  use #hp
+
+fight :: State World [Int]
+fight = do
+  _ <- zoom #hero (hit 1)
+  zoom (#foes . traversed) (fmap (\h -> [h]) (hit 3))
+
+-- magnify, a part of the environment
+data Config = Config {port :: Int, host :: String}
+
+data Env = Env {config :: Config, debug :: Bool}
+
+address :: Reader Env String
+address = magnify #config (asks (\c -> c.host ++ ":" ++ show c.port))
+
+-- a function that uses a lens to read and to change takes an ALens
+swap :: ALens' s a -> ALens' s a -> s -> s
+swap l r s = set (cloneLens l) (view (cloneLens r) s) (set (cloneLens r) (view (cloneLens l) s) s)
+
 main :: IO ()
 main = do
   let s = head shapes
@@ -69,3 +99,15 @@ main = do
   print (Map.toList (over (at "z" . non 0) (+ 5) m), preview (ix "b") m, Map.toList (over (ix "b") (* 100) m))
   -- state
   print (execState turn Game {score = 0, players = Map.fromList [("bo", 4)]})
+  print (runState fight World {hero = Player 10 0, foes = [Player 5 1, Player 7 2]})
+  print (runReader address Env {config = Config 8080 "localhost", debug = False})
+  -- indexed optics
+  print (iover itraversed (\i v -> i * v) [10, 20, 30], itoListOf (itraversed . _Just) [Just 'a', Nothing, Just 'c'])
+  print (itoListOf itraversed m, imap (\k v -> k ++ show v) m, iset (iix 1) (* 100) [1, 2, 3])
+  print (itoListOf (indexing (traversed . #name)) shapes, ifoldMapOf itraversed (\i v -> [(v, i)]) ['a', 'b'])
+  -- optics used two ways
+  print (swap _1 _3 (1, 2, 3), set (partsOf (traversed . _2)) ['x', 'y'] [(1, 'a'), (2, 'b'), (3, 'c')])
+  print (over (partsOf each) reverse (1, 2, 3), view (partsOf (traversed . #center . #x)) shapes)
+  -- tuples and each
+  print (over _1 show (1, 'a'), set _4 True (1, 2, 3, 4), view _5 ('a', 'b', 'c', 'd', 'e'))
+  print (over each (* 2) (1, 2, 3), sumOf each (Just 4), toListOf each m, over each negate [1, 2])

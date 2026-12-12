@@ -14,7 +14,9 @@ Its source is [`lib/Data/Vector.hgo`](../../lib/Data/Vector.hgo).
 ```haskell
 foreign import go type "[]" Vector a
 
+instance Each (Vector a) (Vector b) a b  -- in Control.Lens
 instance Ixed (Vector a) Int a  -- in Control.Lens
+instance TraversableWithIndex Int Vector  -- in Control.Lens
 instance Eq a => Eq (Vector a)
 instance Foldable Vector
 instance Functor Vector
@@ -23,6 +25,7 @@ instance Ord a => Ord (Vector a)
 instance Read a => Read (Vector a)
 instance Semigroup (Vector a)
 instance Show a => Show (Vector a)
+instance Traversable Vector
 ```
 
 ```haskell

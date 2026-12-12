@@ -13,7 +13,7 @@ module Data.Sequence
   , empty, singleton, (<|), (|>), (><), fromList, replicate
   , length, null, lookup, (!?), update, adjust, insertAt, deleteAt
   , take, drop, splitAt, reverse, viewl, viewr
-  , mapWithIndex, foldlWithIndex, foldrWithIndex, filter, zip, zipWith, sort, sortBy
+  , mapWithIndex, traverseWithIndex, foldlWithIndex, foldrWithIndex, filter, zip, zipWith, sort, sortBy
   , valid
   ) where
 
@@ -181,6 +181,14 @@ mapWithIndex f s = go 0 s
     go _ Tip = Tip
     go from (Bin n x l r) = Bin n (f (from + size l) x) (go from l) (go (from + size l + 1) r)
 
+-- An action on each element, in order, and the sequence of what they give.
+traverseWithIndex :: Applicative f => (Int -> a -> f b) -> Seq a -> f (Seq b)
+traverseWithIndex f s = go 0 s
+  where
+    go _ Tip = pure Tip
+    go from (Bin n x l r) =
+      (\l' x' r' -> Bin n x' l' r') <$> go from l <*> f (from + size l) x <*> go (from + size l + 1) r
+
 foldrWithIndex :: (Int -> a -> b -> b) -> b -> Seq a -> b
 foldrWithIndex f z s = Prelude.foldr (\(i, x) acc -> f i x acc) z (Prelude.zip [0 ..] (toListS s))
 
@@ -202,6 +210,9 @@ instance Functor Seq where
 instance Foldable Seq where
   foldr f z s = Prelude.foldr f z (toListS s)
   toList s = toListS s
+
+instance Traversable Seq where
+  traverse f s = traverseWithIndex (\_ x -> f x) s
 
 instance Eq a => Eq (Seq a) where
   a == b = toListS a == toListS b

@@ -1760,10 +1760,10 @@ tcModule interactive modName' before ds = do
       throw ("the instance type must take " ++ show kind ++ " more argument(s) to match the class")
     mapM_ (contextKinds envCl ctx) sts
     preds <- contextPreds envCl vars ctx
-    -- the other types may only use what the chosen type, or the context, fixes
+    -- the other types may use variables the chosen type does not fix: each
+    -- use fixes them, as Field1 (a, c) (b, c) a b, whose b is what a lens
+    -- puts in the pair's first
     let rest = nub (concat [tyVarsOf t | (i, t) <- zip [0 ..] ts, i /= clsKey ci]) \\ vs
-    forM_ rest $ \v -> unless (any (\(IsIn _ pts) -> v `elem` concatMap tyVarsOf pts) preds) $
-      throw ("the type variable " ++ v ++ " is not fixed by " ++ prettyAtom keyT ++ ", which chooses the instance")
     -- a flexible instance is known by its type too: T Int and T Bool are two
     let (key, ident)
           | flexible = (k ++ " " ++ unwords (map prettyAtom args), "inst_" ++ c ++ "_" ++ tyconId k ++ concatMap (("_" ++) . typeTag) args)
