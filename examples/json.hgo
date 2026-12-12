@@ -1,7 +1,7 @@
 -- A JSON parser and pretty printer, written on parser combinators
 -- (Text.Parser) and Wadler's pretty printer (Text.Pretty). Given a file,
--- it pretty prints it, as jq . does: the README's benchmark, on the input
--- bench/json-input.go writes.
+-- it pretty prints it, as jq . does: the benchmark of the guide's
+-- docs/guide/16-performance.md, on the input bench/json-input.go writes.
 import Data.Json
 import System.Environment (getArgs)
 

@@ -977,7 +977,7 @@ The error of a file: what kind it is, the file, and Go's message, as
     Right s -> pure s
 
 A Go function that returns (T, error) and is declared to give an
-Either IOError T gives one too (see the README's Calling Go).
+Either IOError T gives one too (see the guide's Calling Go).
 
 ```haskell
 data IOErrorKind = NotFound | PermissionDenied | AlreadyExists | IsADirectory | OtherError

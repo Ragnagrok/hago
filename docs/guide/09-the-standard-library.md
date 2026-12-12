@@ -1,0 +1,81 @@
+# The standard library
+
+Some modules come with the compiler, and a program imports them like its own (a module of the
+program with the same name comes first). [The library's reference](../library/README.md) has
+every name each one exports, with its type and what it does:
+
+| Module | What it has |
+| --- | --- |
+| `Control.Monad` | `foldM`, `replicateM`, `filterM`, `zipWithM`, `>=>`, `liftM2`, `ap`, `void`, `MonadPlus` (`mzero`, `mplus`, `msum`), and the Prelude's `when`, `unless`, `forM_`... |
+| `Control.Monad.State` | `StateT`, `State`, `MonadState` (`get`, `put`), `modify`, `gets`, `runState`, `evalState`, `execState` |
+| `Control.Monad.Reader` | `ReaderT`, `Reader`, `MonadReader` (`ask`, `local`), `asks` |
+| `Control.Monad.Except` | `ExceptT`, `Except`, `MonadError` (`throwError`, `catchError`), `liftEither` |
+| `Control.Monad.Writer` | `WriterT`, `Writer`, `MonadWriter` (`tell`), `runWriter`, `execWriter` |
+| `Control.Monad.Trans` | `MonadTrans` (`lift`), `MonadIO` (`liftIO`) |
+| `Data.Functor.Identity` | `Identity`, trampolined |
+| `Data.String` | `uncons` in constant time (a Go string is sliced, not copied), `length`, `elem`, `isPrefixOf`, `stripPrefix`, `stripSuffix`, `span`, `break`, `takeWhile` and `dropWhile` (slices, in one pass), `concat` in one pass, `intercalate`, `replicate`; import it qualified |
+| `Data.List` | `sort` (a stable merge sort), `sortBy`, `sortOn`, `nub`, `group`, `partition`, `intercalate` (of any `Monoid`, so of `String`s too), `intersperse`, `transpose`, `isPrefixOf` and friends, `tails`, `inits`, `subsequences`, `permutations`, `delete`, `\\`, `union`, `intersect`, `elemIndex`, `findIndex`, `unfoldr`, `mapAccumL`, `mapAccumR`, `unionBy`, `intersectBy`, `maximumBy` and `minimumBy` (with `Maybe`), `foldl'` (which is `foldl`: Hago computes as it goes), and the Prelude's list functions, so `L.map` works |
+| `Data.Char` | `toUpper`, `toLower`, Unicode's tests (`isPunctuation`, `isSymbol`, `isSeparator`...), `isAsciiUpper`, `isLatin1`, `GeneralCategory` and `generalCategory`, `digitToInt` and `intToDigit` (with `Maybe`) |
+| `Control.Applicative` | `ZipList`, `liftA3`, `optional` (`Applicative` and `Alternative` are in the Prelude) |
+| `Data.Monoid` | `First`, `Last`, `Min`, `Max`, and the Prelude's `Sum`, `Product`, `Any`, `All` |
+| `Data.Ord` | `comparing`, `Down`, `clamp` |
+| `Data.Map` | balanced search trees from keys to values, as in containers: `fromList`, `fromListWith`, `insert`, `insertWith`, `lookup`, `!?` (no `!`), `adjust`, `alter`, `delete`, `unionWith`, folds, `Functor` and `Foldable`; import it qualified |
+| `Data.Set` | the same for sets: `member`, `union`, `intersection`, `difference`, `isSubsetOf`; import it qualified |
+| `Data.IntMap` | `Data.Map` with `Int` keys, under containers' name (`IntMap v` is `Map Int v`); `Data.Map.Strict` and `Data.IntMap.Strict` are the same maps, since Hago's values are computed when they are put in |
+| `Data.Sequence` | sequences with `<\|`, `\|>`, `><`, `lookup` and `!?` (with `Maybe`), `update`, `insertAt`, `deleteAt`, `splitAt`, `take`, `drop`, `viewl`, `viewr`, all in logarithmic time: a balanced tree by position, not containers' finger tree, which Hago's specialisation cannot copy; import it qualified |
+| `Data.Foldable` | `Foldable` and its functions, the Prelude's, under that name, with `foldl'` and `asum` |
+| `Data.Maybe` | `isJust`, `isNothing`, `catMaybes`, `mapMaybe`, `listToMaybe`, `maybeToList`, `fromMaybe` (no `fromJust`) |
+| `Data.Bits` | `.&.`, `.\|.`, `xor`, `complement`, `shiftL`, `shiftR`, `testBit`, `setBit`, `clearBit`, `popCount`, `bit`, `rotate`, `countLeadingZeros`, for `Int`, `Integer` and the integers below |
+| `Data.Word`, `Data.Int` | `Word8` to `Word64` and `Word`, `Int8` to `Int64`: Go's integers of those sizes, which wrap around; `Num`, `Integral`, `Enum`, `Bounded`, `Bits` |
+| `Data.Vector` | `Vector a`, a Go slice Hago never changes: `fromList`, `!?`, `generate`, `map`, `imap`, `filter`, `foldl`, `slice` (without copying), `sort`, `sortOn`, `zipWith`, `Foldable`; import it qualified |
+| `Data.Iter` | `Iter a`, Go's `iter.Seq`: `from`, `range`, `iterate`, `lines`, `words`, `map`, `filter`, `takeWhile`, `take`, `zipWith`, `foldl`, `sum`, `find`, `mapM_`, `singleton`; a `Monad` and a `Monoid`; import it qualified |
+| `Data.Ix`, `Data.Array` | `Ix` (`range`, `index`, `inRange`, `rangeSize`) for `Int`, `Integer`, `Char`, tuples, and derived; `Array i e` over a vector, whose elements are computed when first read: `genArray` (for a table defined in terms of itself), `array`, `listArray`, `accumArray`, `!`, `!?`, `bounds`, `elems`, `assocs`, `//`, `accum`, `ixmap` |
+| `Data.Complex` | `Complex a` (`x :+ y`): `Num`, `Fractional`, `Floating`, `realPart`, `magnitude`, `phase`, `polar`, `mkPolar`, `cis`, `conjugate` |
+| `Data.Ratio` | `Rational` (Go's `*big.Rat`), exact: `%`, `numerator`, `denominator`, `Num`, `Fractional`, `fromRational`, `toRational` |
+| `Data.String.Builder` | `Builder`, a `Monoid` of pieces joined in one pass by `toString`, for long texts built from many pieces |
+| `Text.Parser` | parser combinators as Parsec's, whose errors say where and what was expected there: `satisfy`, `char`, `string`, `takeWhileP`, `many`, `sepBy`, `between`, `try`, `lookAhead`, `notFollowedBy`, `manyTill`, `chainl1`, `chainr1`, `<?>`, `parse`, `showError` |
+| `Text.Pretty` | Wadler's pretty printer: `text`, `line`, `nest`, `group`, `<+>`, `vsep`, `sep`, `punctuate`, `parens`; `render` puts on one line each group that fits in the width |
+| `Text.Regex` | Go's `regexp` (RE2, linear time): `compile`, `matches`, `find`, `findAll`, `groups`, `replaceAll` (with `$1`), `replaceAllWith`, `split`; import it qualified |
+| `Data.Time` | Go's `time.Time`: `getCurrentTime`, `diffSeconds`, `addSeconds`, `format` and `parse` with Go's layouts, `year`, `month`, `day`... |
+| `Crypto.Hash`, `Data.Encoding` | `sha1`, `sha256`, `sha512` in hexadecimal; `base64Encode`, `base64Decode`, `hexEncode`, `hexDecode` |
+| `System.Process` | `readProcess`: runs a program with arguments and input, and gives its output |
+| `Network.HTTP` | `get` and `post` with Go's `net/http`, giving a `Response` with its `status` and `body` |
+| `System.Environment` | `getArgs`, `getProgName`, `lookupEnv` (with `Maybe`) |
+| `System.IO` | `stdin`, `stdout`, `stderr`, and files through a `Handle`: `withFile` (which always closes the file, and gives the error of opening, reading or writing it as a value), `openFile`, `hGetLine`, `hGetContents`, `hPutStrLn`, `hIsEOF`, `hClose`... |
+| `System.Exit` | `exitWith`, `exitSuccess`, `exitFailure`, actions of any type, which run the cleanups first |
+| `Numeric` | `showHex`, `showOct`, `showBin`, `showIntAtBase`, `showSigned`, `showFFloat`, `showEFloat`, `showGFloat` (what GHC gives, digit for digit), and `readHex`, `readOct`, `readDec`, `readSigned`, `readFloat`, which give a `Maybe` where Haskell gives a list |
+| `Control.Exception` | `try`, `evaluate`, `bracket`, `bracket_`, `finally`, `onException`: see [Failures and cleanup](13-failures-and-cleanup.md) |
+| `Debug.Trace` | `trace`, `traceShow`, `traceId`, `traceShowId`, `traceM`, `traceShowM`: a message on standard error when a value is computed, in the order of the code (Hago is strict, and the message comes before what its value computes); and `todo`, which type checks as anything and, reached, fails with `TODO:` and its place, as Elm's `Debug.todo`. `hago build`, `run` and `check` warn of each one left in the program |
+| `Test.QuickCheck` | properties tested on random values, as Haskell's QuickCheck: `quickCheck`, `quickCheckWith` (`replay` repeats a run), `Arbitrary` (`arbitrary`, `shrink`) for numbers, `Char`, `String`, lists, `Maybe`, `Either`, tuples; `Gen` (`choose`, `elements`, `oneof`, `frequency`, `listOf`, `sized`, `suchThat`), `forAll`, `==>`, `===`, `counterexample`. A failing argument is shrunk to a smaller one that still fails, and a property that fails with an error does not hold. `runTests` checks a list of named properties and ends with status 1 if one does not: a test suite is a program ([`examples/properties.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/properties.hgo)) |
+| `System.Random` | `StdGen` (SplitMix64), `mkStdGen`, `randomR`, `random`, `randomRs`, `randoms`, `split`; in IO `newStdGen`, `randomRIO`, seeded by the clock or by `HAGO_RANDOM_SEED` |
+| `Control.Concurrent` | `forkIO`, `threadDelay`, `yield`, `getNumCapabilities`; `MVar` with `takeMVar`, `putMVar`, `readMVar`, the `try` versions, `modifyMVar_`, `modifyMVar`, `withMVar` |
+| `Control.Concurrent.Channel` | Go's channels: `newChannel` (with the size of its buffer), `send`, `receive` (`Nothing` once closed), `close`, `receiveAll`, and `select` over `onReceive`, `onSend` and `after` |
+| `Control.Concurrent.Async` | `async`, `wait`, `poll`, `concurrently`, `race`, `mapConcurrently`, `forConcurrently` and their `_` versions, and `Concurrently`, whose `<*>` runs both sides at once and `<\|>` races them |
+| `Control.Parallel` | `parMap`: `map` with the elements computed on every processor |
+| `Data.IORef` | `IORef`, a reference threads can share: `newIORef`, `readIORef`, `writeIORef`, `modifyIORef'` and `atomicModifyIORef'` (atomic) |
+| `Control.Monad.ST`, `Data.STRef` | `ST s`, `runST` (pure), `STRef` with `newSTRef`, `readSTRef`, `writeSTRef`, `modifySTRef'`; `PrimMonad`, the class of IO, `ST s` and the transformers over them |
+| `Data.Vector.Mutable` | `MVector s a` (`IOVector a`, `STVector s a`), a Go slice changed in place: `replicate`, `generate`, `read`, `readMaybe`, `write`, `modify`, `swap`, `set`, `length`, `freeze` and `thaw` (copying to and from a `Vector`); import it qualified |
+| `Data.HashTable` | `HashTable s k v` (`IOHashTable k v`), a Go map: `new`, `fromList`, `insert`, `insertWith`, `alter`, `lookup` (with `Maybe`), `member`, `delete`, `size`, `toList`; keys are the types Go compares by value (`Key`), and types of one field over them; import it qualified |
+
+The Prelude reads and writes files and standard input: `getContents` and `interact` (which
+read the whole input first), and `readFile`, `writeFile` and `appendFile`, which return an
+`Either IOError` since they can fail. `getLine` gives `""` at the end of the input, which
+`System.IO.isEOF` tells apart from an empty line. An `IOError` has a `kind` (`NotFound`,
+`PermissionDenied`, `AlreadyExists`, `IsADirectory`, `OtherError`), the `path` of the file and
+Go's `message`, so a program tells a file that is not there from one it cannot read without
+reading the message, as Go does with `errors.Is` and Rust with `io::ErrorKind`:
+
+```haskell
+config <- readFile "config.json"
+case config of
+  Left e | e.kind == NotFound -> pure defaults
+  Left e -> error e.message
+  Right s -> parse s
+```
+
+Each class (`MonadState`, `MonadReader`, `MonadWriter`, `MonadError`) passes through the other
+transformers, as in mtl, so a function can ask for `(MonadReader Config m, MonadState Int m,
+MonadError String m)` and run on any stack that has them; and each transformer is `MonadRec`
+over a monad that is, so a long loop runs in constant stack in any of them.
+[`examples/mtl.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/mtl.hgo) uses all of
+them.

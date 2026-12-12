@@ -1,4 +1,4 @@
-// Writes the JSON the README's JSON benchmark parses, always the same: 3.7 MB
+// Writes the JSON the guide's JSON benchmark parses, always the same: 3.7 MB
 // of records such as a web API gives, with strings (some with escapes and
 // characters outside ASCII), integers, fractions, booleans, nulls, and
 // nested arrays and objects, indented by two as jq prints them.

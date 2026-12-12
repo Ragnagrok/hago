@@ -69,9 +69,9 @@ lexerWithEnd src = lambdaCase . forallDots . labels . fieldDots . bangs src <$> 
         Left (show l ++ ":" ++ show c ++ ": Hago does not have the extension " ++ bad
           ++ if bad `elem` ["TemplateHaskell", "QuasiQuotes"]
                then ", by choice\n\nHint: deriving writes instances, and code that a tool or an LLM writes\n"
-                 ++ "once is checked in as .hgo files, as go generate does; the README's\n"
-                 ++ "\"Missing\" says why."
-               else "; the README's \"What is there and what isn't\" says what it has")
+                 ++ "once is checked in as .hgo files, as go generate does; see\n"
+                 ++ "https://hago.ragnagrok.com/en/status"
+               else "; see https://hago.ragnagrok.com/en/status for what it has")
       _ -> blockComment e l (c + 3) (1 :: Int) cs
     go e l c ('{' : '-' : cs) = blockComment e l (c + 2) (1 :: Int) cs
     go _ l c s@(ch : cs)

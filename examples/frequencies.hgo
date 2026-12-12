@@ -1,6 +1,6 @@
 -- How many times each number appears in a long sequence, twice: in a hash
--- table in ST, and in a Data.Map. Both are pure functions; see the README's
--- Performance section for how they compare:
+-- table in ST, and in a Data.Map. Both are pure functions; see the guide's
+-- docs/guide/16-performance.md for how they compare:
 -- hago run examples/frequencies.hgo 1000000.
 import Control.Monad.ST
 import qualified Data.HashTable as HashTable

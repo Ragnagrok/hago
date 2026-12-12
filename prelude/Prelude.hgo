@@ -1569,7 +1569,7 @@ foreign import go "rt_appendFile" appendFile :: String -> String -> IO (Either I
 --     Right s -> pure s
 --
 -- A Go function that returns (T, error) and is declared to give an
--- Either IOError T gives one too (see the README's Calling Go).
+-- Either IOError T gives one too (see the guide's Calling Go).
 data IOError = IOError {kind :: IOErrorKind, path :: String, message :: String}
   deriving (Eq, Show)
 

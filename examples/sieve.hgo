@@ -1,8 +1,8 @@
 -- The sieve of Eratosthenes, twice: on a mutable vector in ST, which is
 -- what the algorithm asks for, and with Data.Map, the incremental sieve a
 -- pure program writes (O'Neill, "The Genuine Sieve of Eratosthenes", 2009).
--- runST makes the first a pure function too. See the README's Performance
--- section for how they compare: hago run examples/sieve.hgo 10000000.
+-- runST makes the first a pure function too. See the guide's
+-- docs/guide/16-performance.md for how they compare: hago run examples/sieve.hgo 10000000.
 import Control.Monad.ST
 import qualified Data.Vector.Mutable as MV
 import qualified Data.Map as Map

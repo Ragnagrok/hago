@@ -1,11 +1,36 @@
 # Progress
 
-What is done, what is next, and what is left out on purpose. Update it in the same commit as the
-work it describes.
+The developer log: what was done, in the order it was done, and how to check it. Update it in
+the same commit as the work it describes. What users see of the state of the language (what
+there is, what is next, and what is left out on purpose) is in [docs/status.md](docs/status.md),
+and is updated in the same commit too; the guide, in [docs/guide](docs/guide/01-the-idea.md),
+says how each thing works.
 
-## Next
+## Open
 
-From easiest to hardest, which is the order we take them in.
+What is next is listed in [docs/status.md](docs/status.md). What only matters to whoever works
+on it:
+
+- **Lists of records against GHC:** 0.40 s against GHC's 0.13 s. The entry "Lists of records
+  against GHC" says what pprof showed, what was changed and what was tried and not kept.
+- **Packages:** `go mod tidy` and the REPL, as the entry "Packages as Go modules" says.
+
+## Done
+
+The first commits, before this log was kept:
+
+| Commit | What |
+| --- | --- |
+| `27d8225` | Lexer with layout, parser, Hindley-Milner, typed core, Go generation; `~` lazy fields and `Lazy a`; `foreign import go` |
+| `04214a5` | Type classes, `deriving (Eq, Ord, Show)`, `Double`, overloaded literals with defaulting |
+| `876043a` | Fixed class hierarchy (AMP, Semigroup ⊂ Monoid, MonadFail, Foldable/Traversable, no partial functions); constructor classes; trampolined IO; `MonadRec`/`tailRecM` |
+| `3c4a49f` | Full specialisation: no dictionaries at run time |
+| `0f2c254` | Monad transformers (data types with higher-kinded parameters, one Go type per instantiation); patterns in `do` |
+| `dde8eb2` | Errors with file:line:column |
+| `12b2c00` | Modules: exports, abstract types, qualified and hiding imports |
+| `7920e46` | Records without Haskell's mistakes, free newtypes, type synonyms, list comprehensions, `deriving Functor/Foldable/Traversable` |
+
+Then the language, from easiest to hardest, which is the order the pieces were taken in.
 
 - [x] **Errors quote the source.** The line and a mark under the place, after file:line:column.
 - [x] **Re-exports.** `module M` and imported names in an export list.
@@ -209,7 +234,7 @@ From easiest to hardest, which is the order we take them in.
 
 - [x] **`Control.Monad.Writer`,** for the book's chapter 13.
 
-Next, found by the JSON program:
+Then, found by the JSON program:
 
 - [x] **Data types without allocation, where their shape allows it.** One constructor: its
       struct, by value. A small sum that does not contain itself (up to eight words): one
@@ -294,7 +319,7 @@ Next, found by the JSON program:
       `readsPrec`, to the same value. Now 0.51 s, against 0.75 s and 1.33 s with the GHC
       programs at their quickest (`L.decimal`, digits folded).
 
-Next, concurrency (decided 2026-11-18), in this order:
+Then, concurrency (decided 2026-11-18), in this order:
 
 - [x] **A runtime safe on several goroutines.** Two versions of the thunks: a program that uses
       concurrency gets ones with a lock, taken only to compute, and an atomic load once computed
@@ -326,7 +351,7 @@ Next, concurrency (decided 2026-11-18), in this order:
 - [x] **Chapter 16 of hago-book, "Concurrency"** (first written as 15). On the way: `parMap` computes an element
       only as far as it is strict, so a list element gets only its first cell; the chapter says so.
 
-Next, sequences (decided 2026-11-18): lists stay as they are, lazy cells for recursion,
+Then, sequences (decided 2026-11-18): lists stay as they are, lazy cells for recursion,
 patterns and sharing; two more kinds of sequence come from Go.
 
 - [x] **Functions given to Go as Go functions of all their arguments.** A lambda, a known
@@ -355,7 +380,7 @@ patterns and sharing; two more kinds of sequence come from Go.
       `sum`, `mapM_` take any `Foldable`), so it would need a defaulting rule of its own. A
       pattern that can fail on the left of `<-` is still rejected, for `Iter` as for lists.
 
-Next, more of Go's library (decided 2026-11-18), the easy ones first:
+Then, more of Go's library (decided 2026-11-18), the easy ones first:
 
 - [x] **`Data.Ratio`** (`*big.Rat`), **`Data.String.Builder`**, **`Text.Regex`** (`regexp`),
       **`Data.Time`** (`time.Time`), **`Crypto.Hash`** and **`Data.Encoding`**,
@@ -427,7 +452,7 @@ Next, more of Go's library (decided 2026-11-18), the easy ones first:
       1.25 and on the newest. The README asked for Go 1.21; iterators and generic aliases need
       1.24, and 1.25 is what is tested.
 
-Next, performance (decided 2026-11-25): first the distance to Go, which was ten to seventy
+Then, performance (decided 2026-11-25): first the distance to Go, which was ten to seventy
 times on the programs that use IO, ST or small library functions in loops, and only then
 whether a second backend (C, with reference counting that reuses cells in place, as Koka and
 Lean do) is worth its cost (Go's libraries, goroutines). Go is within one to three times of
@@ -976,7 +1001,7 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
       allocates much (`Data.Map` 1.37 s against 1.80 s, the sieve on a map 0.32 s against
       1.77 s), on mutable arrays (twice), and on `mapM_` in `StateT`.
 
-Next, tools around the language, in this order:
+Then, tools around the language, in this order:
 
 - [x] **`hago check FILE`:** type checks a program, a module of one, a module of the library or
       the Prelude, with what it imports, and generates no Go: about 0.05 s with the cache full,
@@ -1023,7 +1048,7 @@ Next, tools around the language, in this order:
       bindings, which say their column, numbered by order instead. Every `.hgo` of the
       repository and of Hög formats.
 
-Next, the language: what building real programs found missing, and what was talked about on
+Then, the language: what building real programs found missing, and what was talked about on
 2026-11-26. Not decided or ordered yet:
 
 - [x] **Existential types,** the first part of GADTs, with their syntax: `data Shape where
@@ -1184,7 +1209,8 @@ Next, the language: what building real programs found missing, and what was talk
 - [x] **What of Haskell 2010 is missing** (audited 2026-12-05, against chapters 2–6 and 9 and the
       library chapters but Foreign; some 80 test programs). What is left is below, under
       "Haskell 2010: what the audit found"; what Hago does otherwise on purpose was already
-      written down (README, "Syntax: where Hago parts" and "Out of scope" here).
+      written down (now in docs/guide/01-the-idea.md, "Where the syntax parts from the Haskell
+      2010 Report", and in docs/status.md, "Left out on purpose").
 - [x] **`Concurrently`,** in `Control.Concurrent.Async`: `<*>` and `liftA2` are `concurrently`,
       `<|>` is `race`, `empty` never finishes, and `Semigroup`/`Monoid` lift the result's, so
       `traverse` over it is `mapConcurrently`. `examples/concurrent-async.hgo` checks it, under
@@ -1469,7 +1495,7 @@ Next, the language: what building real programs found missing, and what was talk
       half computed. What is left is the nesting and the cells themselves: Go's allocator
       and its stack against GHC's bump allocation.
 
-Known rough edges, found on the way and not fixed yet:
+Rough edges found on the way, and fixed afterwards:
 
 - [x] **Errors in type signatures have a location.** A signature keeps where it starts, as the
       other declarations do, so a context with the wrong number of types, an unknown class or an
@@ -1535,8 +1561,8 @@ Bugs, each reproduced, and fixed (2026-12-05):
 - [x] Sections the Report refuses are refused (`(+ 1 + 2)`, `(1 + 2 *)`), with what they are
       not; an operand in parentheses is one operand (`rejected/section-*.hgo`).
 
-What is left, decided one by one (2026-12-05); what Hago leaves out is under "Out of scope,
-on purpose":
+What was left, decided one by one (2026-12-05); what Hago leaves out is in
+[docs/status.md](docs/status.md), under "Left out on purpose":
 
 - [x] **Language, small** (done 2026-12-05): negative fractional literal patterns (`-1.5`);
       Unicode symbols and punctuation in operators (`⊕`, `∘`); `main :: IO t` for any `t`,
@@ -1578,71 +1604,6 @@ on purpose":
       a time. (`examples/file-handles.hgo`.)
 - [x] **Data.Complex** (2026-12-05), with Haskell's formulas; `magnitude` is not scaled, so it
       overflows past 1e154 where GHC's does not (`examples/complex.hgo`).
-
-## Syntax: where Hago parts from the Haskell 2010 Report
-
-The parser follows chapter 10 of the Report (the context-free grammar and the layout algorithm
-L); `examples/syntax-*.hgo` hold the tricky cases. Where it differs:
-
-- **The layout rule's parse-error(t) is approximated** by the tokens that cannot continue an
-  implicit block: a closing bracket or a comma of an enclosing bracket, an `in` whose `let` is
-  outside the block (`let y = let x = 1 in x + 1`), a `then` or `else` whose `if` is outside it
-  (`if c then case x of ... else e`), and a `where` after `do` or in the block's column. A block
-  that some other token could only close by a parse error needs explicit braces or a new line.
-- **`f.g` is not composition:** `.` with no spaces is a record field (`p.name`), so composition
-  is written `f . g`.
-- **A string literal is a `String`, never a `[Char]`,** so it is not a list pattern.
-- **No `n+k` patterns, no `(x <+> y) = e` pattern binding of an operator,** as in Haskell 2010.
-- **A `!` after a space and touching what follows is a bang pattern,** as in GHC 9 (proposal
-  229), not the definition of an operator `!` the Report reads in `f !x = e`; `a ! b` and `a!b`
-  are the operator, and so is `v !i` in an expression.
-- **A minus after an operator of precedence 6 or more is negation:** `a - - b` is `a - (-b)` and
-  `a * - b` is `a * (-b)`, which the Report refuses; everything the Report accepts means the same.
-
-## Out of scope, on purpose
-
-- **Running existing Haskell code unchanged.** Hago is strict; laziness is opt-in (`Lazy` fields
-  and parameters).
-- **`String` as `[Char]`.** `String` is Go's `string`; `pack`/`unpack` convert.
-- **Polymorphic recursion.** It cannot be specialised and is rejected, with a constraint or
-  without one; allowing it would bring back run-time dictionaries.
-- **Record fields as functions.** `p.name` and `(.name)` instead; see the README.
-- **`Enum Double`.** Floating-point ranges cannot be exact; map over a range of `Int`.
-- **Partial Prelude functions** (`head`, `tail`, `fromJust`, ...) and Haskell's old class hierarchy.
-- **Exceptions with types, and from other threads.** A failure is a bug and has a message; an
-  error with a type is a value. Go cannot stop a goroutine from outside, so there is no
-  `killThread`, `timeout` or `mask`.
-- **What of Haskell 2010 Hago leaves out** (decided 2026-12-05, after the audit):
-  irrefutable patterns `~p` (laziness is `Lazy`); `default (...)` declarations (the defaults
-  are `Int` and `Double`); datatype contexts (deprecated in Haskell too); modules that import
-  each other (Go refuses cycles of packages too); a backquoted constructor in a `data`
-  declaration; `RealFloat`'s decomposition (`decodeFloat`, `significand`, `scaleFloat` ...);
-  `ReadS`, `reads`, `lex` and `readParen` (`Read` gives a `Maybe`); `liftM3`–`liftM5`,
-  `mapAndUnzipM`; the `generic*` list functions, `zip5`–`zip7` and `unzip4`–`unzip7`;
-  `showLitChar` and its kin; `Enum Rational`, `approxRational` and a `Ratio a` of any `a`
-  (`Rational` is Go's `*big.Rat`); `floatToDigits`, `lexDigits`, `fromRat`; a `getEnv` that
-  fails (`lookupEnv` instead); `fromInteger` at `Integer` (it takes an `Int`).
-- **GADTs that refine types** (decided 2026-12-08): tagless final instead; see the entry above
-  and the README's "Typed languages, without GADTs that refine types".
-- **Template Haskell and quasi-quotes** (decided 2026-12-08): `deriving`, and code written
-  once and checked in; see the entry above and the README's "Missing".
-- **`Integer` as a hash table's key** (decided 2026-12-05). A `*big.Int` is compared by identity,
-  so the table would key it by its bytes, allocating at each operation and rebuilding each
-  number in `toList`, and `Key`, which has no methods, would need a conversion or the runtime
-  a case of its own. An `Int` key, or a `Data.Map Integer`, which compares without allocating.
-
-## Done
-
-| Commit | What |
-| --- | --- |
-| `27d8225` | Lexer with layout, parser, Hindley-Milner, typed core, Go generation; `~` lazy fields and `Lazy a`; `foreign import go` |
-| `04214a5` | Type classes, `deriving (Eq, Ord, Show)`, `Double`, overloaded literals with defaulting |
-| `876043a` | Fixed class hierarchy (AMP, Semigroup ⊂ Monoid, MonadFail, Foldable/Traversable, no partial functions); constructor classes; trampolined IO; `MonadRec`/`tailRecM` |
-| `3c4a49f` | Full specialisation: no dictionaries at run time |
-| `0f2c254` | Monad transformers (data types with higher-kinded parameters, one Go type per instantiation); patterns in `do` |
-| `dde8eb2` | Errors with file:line:column |
-| `12b2c00` | Modules: exports, abstract types, qualified and hiding imports |
-| `7920e46` | Records without Haskell's mistakes, free newtypes, type synonyms, list comprehensions, `deriving Functor/Foldable/Traversable` |
 
 ## How to check
 

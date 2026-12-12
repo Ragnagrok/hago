@@ -7,8 +7,8 @@
 -- partially evaluated", 2009). Each interpretation is an instance: Eval
 -- computes the value, Pretty prints the term, Size counts its nodes. Hago
 -- specialises the program as a whole, so a term at Eval is plain Go code,
--- with no tree and no tag to check: see the README's "GADTs do not refine
--- types" for why Hago has this instead of GADTs that refine.
+-- with no tree and no tag to check: the guide's page on GADTs,
+-- docs/guide/04-existentials-gadts-and-rank-2-types.md, says why.
 
 class Lang r where
   int :: Int -> r Int

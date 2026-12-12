@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The programs of the README's Performance section, built with each compiler
+# The programs of the guide's Performance page, built with each compiler
 # given and timed: the median of nine runs, interleaved, on the eight
 # performance cores of an i7-12700K (taskset -c 0-15; change CORES for
 # another machine). Every compiler must make programs that print the same.
