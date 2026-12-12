@@ -13,65 +13,123 @@
 # every file must be as hago fmt lays it out. Every example compiled without
 # optimising must print the same, or fail, and so must sixty random programs
 # (fuzz/).
+#
+# The programs of each part run JOBS at a time (the processors there are),
+# and what each printed is shown in order. CHECK_FUZZ=no leaves out the sixty
+# random programs, and CHECK_FUZZ=only builds the compiler and runs nothing
+# else: CI runs the two halves as jobs of their own, side by side.
 set -euo pipefail
 cd "$(dirname "$0")"
+fuzz=${CHECK_FUZZ:-yes}
+case $fuzz in
+  yes | no | only) ;;
+  *) echo "CHECK_FUZZ is yes, no or only, not $fuzz" >&2; exit 2 ;;
+esac
+export JOBS=${JOBS:-$(nproc)}
 
+# the runtime, in both versions (see runtime/concurrent.go), vetted while the
+# compiler builds
+if [ "$fuzz" != only ]; then
+  (cd runtime && go vet runtime.go thunk_sequential.go lib_*.go && go vet -tags hago_concurrent runtime.go concurrent.go lib_*.go) &
+  vet=$!
+fi
 cabal build -v0 exe:hago
-# the runtime, in both versions (see runtime/concurrent.go)
-(cd runtime && go vet runtime.go thunk_sequential.go lib_*.go && go vet -tags hago_concurrent runtime.go concurrent.go lib_*.go)
+[ -z "${vet:-}" ] || wait "$vet"
 hago=$(cabal list-bin -v0 exe:hago)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 export HAGO_CACHE="$out/cache"
 unset HAGO_PATH
+export hago out
 
 failures=0
+
+# each FUNCTION ARGUMENT...: FUNCTION on every ARGUMENT, JOBS at a time, each
+# in a process of its own, and then what each printed, in the arguments'
+# order. A line of it that starts with FAIL fails the check, and each too, as
+# does a FUNCTION that stops with a status other than 0
+each() {
+  local f=$1 dir i=0 a report
+  shift
+  dir=$(mktemp -d "$out/each.XXXXXX")
+  for a in "$@"; do i=$((i + 1)); echo "$i $a"; done \
+    | xargs -P "$JOBS" -L 1 bash -c "$f \"\$1\" >\"$dir/\$0\" 2>&1 || echo \"FAIL $f \$1 stopped with status \$?\" >>\"$dir/\$0\"" || true
+  i=0
+  report=$(for a in "$@"; do i=$((i + 1)); cat "$dir/$i" 2>/dev/null || echo "FAIL $f $a didn't run"; done)
+  [ -z "$report" ] || echo "$report"
+  if grep -q '^FAIL' <<<"$report"; then failures=1; return 1; fi
+}
+
+# random programs (fuzz/), with fixed seeds, both ways
+random_programs() {
+  if fuzzed=$(OUT="$out/fuzz" fuzz/fuzz.sh 60 1 2>&1); then
+    echo "ok   fuzz/: $(echo "$fuzzed" | tr '\n' ' ')"
+  else
+    echo "FAIL fuzz/:"; echo "$fuzzed"; cat "$out"/fuzz/*.hgo 2>/dev/null | head -60; failures=1
+  fi
+}
+if [ "$fuzz" == only ]; then
+  random_programs
+  exit $failures
+fi
+
 # a program has an .out next to it; the other .hgo files are its modules
-for expected_out in examples/*.out; do
-  name=$(basename "$expected_out" .out)
+examples=$(for f in examples/*.out; do basename "$f" .out; done)
+example() {
+  name=$1
   f="examples/$name.hgo"
   mkdir -p "$out/$name"
   if ! "$hago" build "$f" -o "$out/$name/main.go"; then
-    echo "FAIL $f doesn't compile"; failures=1; continue
+    echo "FAIL $f doesn't compile"; return
   fi
   if actual=$(cd "$out/$name" && go run main.go 2>&1) && [ "$actual" == "$(cat "examples/$name.out")" ]; then
     echo "ok   $f"
   else
-    echo "FAIL $f printed:"; echo "$actual"; failures=1
+    echo "FAIL $f printed:"; echo "$actual"
   fi
-done
+}
+export -f example
+each example $examples || true
 
 # the concurrent examples again under Go's race detector, which fails a
 # program that touches memory from two goroutines without synchronising
-for f in examples/concurrent-*.hgo examples/parallel.hgo examples/http-server.hgo; do
+raced() {
+  f=$1
   name=$(basename "$f" .hgo)
   if actual=$(cd "$out/$name" && go run -race main.go 2>&1) && [ "$actual" == "$(cat "examples/$name.out")" ]; then
     echo "ok   $f under the race detector"
   else
-    echo "FAIL $f under the race detector printed:"; echo "$actual"; failures=1
+    echo "FAIL $f under the race detector printed:"; echo "$actual"
   fi
-done
+}
+export -f raced
+each raced examples/concurrent-*.hgo examples/parallel.hgo examples/http-server.hgo || true
 
 # programs that compile, and then fail as their "-- expects:" line says,
 # and say where in them, at the line of an "-- at:" one if they have it
-for f in failing/*.hgo; do
+failing() {
+  f=$1
   expected=$(sed -n 's/^-- expects: //p' "$f")
   at=$(sed -n 's/^-- at: //p' "$f")
   name=failing-$(basename "$f" .hgo)
   mkdir -p "$out/$name"
   if ! "$hago" build "$f" -o "$out/$name/main.go"; then
-    echo "FAIL $f doesn't compile"; failures=1; continue
+    echo "FAIL $f doesn't compile"; return
   fi
-  (cd "$out/$name" && go build -o prog main.go)
+  if ! (cd "$out/$name" && go build -o prog main.go); then
+    echo "FAIL $f is Go that Go refuses"; return
+  fi
   if output=$("$out/$name/prog" 2>&1); then
-    echo "FAIL $f didn't fail"; failures=1
+    echo "FAIL $f didn't fail"
   elif [ "$(head -1 <<<"$output")" == "$expected" ] && { [ "$(wc -l <<<"$output")" -eq 1 ] || { [ "$(wc -l <<<"$output")" -eq 2 ] && [[ "$(tail -1 <<<"$output")" == "  at $f:"* ]]; }; } \
       && { [ -z "$at" ] || [ "$(tail -1 <<<"$output")" == "  at $f:$at" ]; }; then
     echo "ok   $f fails: $expected${at:+, at line $at}"
   else
-    echo "FAIL $f failed with:"; echo "$output"; failures=1
+    echo "FAIL $f failed with:"; echo "$output"
   fi
-done
+}
+export -f failing
+each failing failing/*.hgo || true
 
 # exitWith ends the program with its status, from the main thread or another
 for p in exit-cleanup:3 thread-exit:4; do
@@ -84,28 +142,32 @@ for p in exit-cleanup:3 thread-exit:4; do
 done
 
 # separate compilation: what the cache keeps gives the same program
-for expected_out in examples/*.out; do
-  name=$(basename "$expected_out" .out)
+cached() {
+  name=$1
   if [ -f "$out/$name/main.go" ] && ! { "$hago" build "examples/$name.hgo" -o "$out/$name/again.go" && cmp -s "$out/$name/main.go" "$out/$name/again.go"; }; then
-    echo "FAIL examples/$name.hgo gives different Go with the cache full"; failures=1
+    echo "FAIL examples/$name.hgo gives different Go with the cache full"
   fi
-done
-echo "ok   every example gives the same Go with the cache full"
+}
+export -f cached
+each cached $examples && echo "ok   every example gives the same Go with the cache full"
 
 # hago check: every example, module of the library and the Prelude passes,
 # and every rejected program fails with its error, as hago build does
+checks() {
+  if ! output=$("$hago" check "$1" 2>&1); then
+    echo "FAIL hago check $1:"; echo "$output"
+  fi
+}
+check_rejects() {
+  expected=$(sed -n 's/^-- expects: //p' "$1")
+  if output=$("$hago" check "$1" 2>&1) || ! grep -qF "$expected" <<<"$output"; then
+    echo "FAIL hago check $1 gave:"; echo "$output"
+  fi
+}
+export -f checks check_rejects
 checked=1
-for f in $(find examples lib -name '*.hgo' | sort) prelude/Prelude.hgo; do
-  if ! output=$("$hago" check "$f" 2>&1); then
-    echo "FAIL hago check $f:"; echo "$output"; failures=1; checked=0
-  fi
-done
-for f in rejected/*.hgo; do
-  expected=$(sed -n 's/^-- expects: //p' "$f")
-  if output=$("$hago" check "$f" 2>&1) || ! grep -qF "$expected" <<<"$output"; then
-    echo "FAIL hago check $f gave:"; echo "$output"; failures=1; checked=0
-  fi
-done
+each checks $(find examples lib -name '*.hgo' | sort) prelude/Prelude.hgo || checked=0
+each check_rejects rejected/*.hgo || checked=0
 [ $checked == 1 ] && echo "ok   hago check passes every example and module, and fails every rejected program"
 
 # the library's reference in docs/library is what hago doc makes now
@@ -120,17 +182,19 @@ fi
 # the syntax tree and the comments stay the same, and fails otherwise; here,
 # that running it again changes nothing
 mkdir -p "$out/fmt"
-formatted=1
-for f in $(find examples lib prelude -name '*.hgo' | sort); do
+formatted() {
+  f=$1
   copy="$out/fmt/$(echo "$f" | tr / _)"
   cp "$f" "$copy"
   if ! output=$("$hago" fmt "$copy" 2>&1); then
-    echo "FAIL hago fmt $f:"; echo "$output"; failures=1; formatted=0
+    echo "FAIL hago fmt $f:"; echo "$output"
   elif ! "$hago" fmt --check "$copy" >/dev/null; then
-    echo "FAIL hago fmt $f is not the same when run again"; failures=1; formatted=0
+    echo "FAIL hago fmt $f is not the same when run again"
   fi
-done
-[ $formatted == 1 ] && echo "ok   hago fmt keeps every file's syntax tree and comments, and gives the same file again"
+}
+export -f formatted
+each formatted $(find examples lib prelude -name '*.hgo' | sort) \
+  && echo "ok   hago fmt keeps every file's syntax tree and comments, and gives the same file again"
 
 # and the repository's own files are as hago fmt lays them out
 if unformatted=$("$hago" fmt --check $(find examples lib prelude -name '*.hgo' | sort) 2>&1); then
@@ -142,13 +206,16 @@ fi
 # a session at the prompt: the lines after "hago> " and "hago| " are typed,
 # and those after "stdin> " are what an action reads; the transcript must
 # come out the same
-for t in repl/*.txt; do
+replayed() {
+  t=$1
   if actual=$(sed -n 's/^\(hago[>|]\|stdin>\) //p' "$t" | "$hago" repl 2>&1) && [ "$actual" == "$(cat "$t")" ]; then
     echo "ok   $t"
   else
-    echo "FAIL $t gave:"; diff <(echo "$actual") "$t" || true; failures=1
+    echo "FAIL $t gave:"; diff <(echo "$actual") "$t" || true
   fi
-done
+}
+export -f replayed
+each replayed repl/*.txt || true
 
 # modules looked for next to the program, then in -i's directories, then in
 # HAGO_PATH's; hago run builds in the Go module of the go.mod above the
@@ -171,16 +238,20 @@ else
   echo "ok   search-path/Main.hgo without -i cannot find its modules"
 fi
 
-for f in rejected/*.hgo; do
+rejected() {
+  f=$1
   expected=$(sed -n 's/^-- expects: //p' "$f")
-  if output=$("$hago" build "$f" -o "$out/rejected.go" 2>&1); then
-    echo "FAIL $f compiled, and it shouldn't"; failures=1
+  if output=$("$hago" build "$f" -o "$out/rejected-$(basename "$f" .hgo).go" 2>&1); then
+    echo "FAIL $f compiled, and it shouldn't"
   elif grep -qF "$expected" <<<"$output"; then
     echo "ok   $f is rejected: $expected"
   else
-    echo "FAIL $f is rejected, but not for the expected reason:"; echo "$output"; failures=1
+    echo "FAIL $f is rejected, but not for the expected reason:"; echo "$output"
   fi
-done
+}
+export -f rejected
+each rejected rejected/*.hgo || true
+
 # every example compiled without optimising (HAGO_OPTIMISE=0) prints the
 # same, or fails: optimising may leave out a computation that fails, or a
 # stack that overflows, but never changes a value or adds a failure
@@ -195,15 +266,8 @@ unoptimised() {
   fi
 }
 export -f unoptimised
-export hago out
-o0=$(for f in examples/*.out; do basename "$f" .out; done | xargs -P "$(nproc)" -I{} bash -c 'unoptimised {}')
-if [ -n "$o0" ]; then echo "$o0"; failures=1; else echo "ok   the examples print the same without optimising"; fi
+each unoptimised $examples && echo "ok   the examples print the same without optimising"
 
-# random programs (fuzz/), with fixed seeds, both ways
-if fuzzed=$(OUT="$out/fuzz" fuzz/fuzz.sh 60 1 2>&1); then
-  echo "ok   fuzz/: $(echo "$fuzzed" | tr '\n' ' ')"
-else
-  echo "FAIL fuzz/:"; echo "$fuzzed"; cat "$out"/fuzz/*.hgo 2>/dev/null | head -60; failures=1
-fi
+[ "$fuzz" == no ] || random_programs
 
 exit $failures

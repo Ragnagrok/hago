@@ -2,20 +2,51 @@ name: check
 on: [push, pull_request]
 jobs:
   check:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        # the oldest Go the README asks for, and the newest
-        go: ['1.25', 'stable']
+        # the oldest Go the README asks for, and the newest. The sixty random
+        # programs of fuzz/ run in a job of their own, beside the rest, and
+        # on the newest Go only: they check Hago against GHC, not Go
+        include:
+          - { name: 'check (1.25)', go: '1.25', fuzz: 'no' }
+          - { name: 'check (stable)', go: 'stable', fuzz: 'no' }
+          - { name: 'fuzz (stable)', go: 'stable', fuzz: 'only' }
     steps:
       - uses: actions/checkout@v4
-      - uses: haskell-actions/setup@v2
+      - id: image
+        run: echo "os=$ImageOS" >> "$GITHUB_OUTPUT"
+      # GHC as ghcup installs it, kept between runs: installing it takes three
+      # minutes, and with it there haskell-actions/setup only selects it
+      - uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/.ghcup/ghc/9.12.2
+            !/usr/local/.ghcup/ghc/9.12.2/share/doc
+          key: ghc-9.12.2-${{ steps.image.outputs.os }}-${{ runner.arch }}
+      - id: haskell
+        uses: haskell-actions/setup@v2
         with:
           ghc-version: '9.12.2'
           cabal-version: 'latest'
+      # the packages cabal builds (haskeline), and the compiler as the last
+      # run built it, so that only the modules changed since compile again
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.haskell.outputs.cabal-store }}
+            dist-newstyle
+          key: cabal-${{ steps.image.outputs.os }}-ghc-9.12.2-${{ hashFiles('hago.cabal', 'cabal.project') }}-${{ hashFiles('app/**', 'src/**', 'prelude/**', 'lib/**', 'runtime/**') }}
+          restore-keys: cabal-${{ steps.image.outputs.os }}-ghc-9.12.2-${{ hashFiles('hago.cabal', 'cabal.project') }}-
+      # no go.sum to key a cache on, and the Go that check.sh builds is in a
+      # new directory each time, which Go's cache does not find again
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ matrix.go }}
-      - run: cabal update
-      # check.sh vets the runtime, in both its versions
+          cache: false
+      # haskell-actions/setup has run cabal update; check.sh vets the
+      # runtime, in both its versions
       - run: ./check.sh
+        env:
+          CHECK_FUZZ: ${{ matrix.fuzz }}

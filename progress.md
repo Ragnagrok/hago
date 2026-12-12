@@ -1404,6 +1404,15 @@ Next, the language: what building real programs found missing, and what was talk
       - **`Traversable` for `Map`, `Seq` and `Vector`**, with `Map.traverseWithKey` and
         `Seq.traverseWithIndex`, so `traversed` and `each` go through them too.
       (`examples/lenses.hgo`.)
+- [x] **A faster CI** (2026-12-12). A run took about twelve minutes: three to four installing
+      GHC 9.12.2, which ghcup unpacks and installs anew each time, and five to seven in
+      `check.sh`, whose parts ran one program at a time on a machine with four processors.
+      Now CI keeps GHC's installation, the cabal store and `dist-newstyle` between runs
+      (`actions/cache`), so only the modules changed since compile again; `check.sh` runs the
+      programs of each part `JOBS` at a time, printing what each printed in the same order,
+      and vets the runtime while the compiler builds; and the sixty random programs of `fuzz/`
+      are a job of their own beside the rest (`CHECK_FUZZ`), on the newest Go only. Locally,
+      with the compiler built, `check.sh` went from 164 s to 83 s.
 - [ ] **Lists of records against GHC** (found 2026-12-10 with the lenses): moving 5,000
       particles 2,000 times with `map` and record updates takes 0.61 s, and 0.13 s in GHC
       with `-O2`. Each step makes a list of 5,000 cells, each with its tail's thunk and the
@@ -1597,3 +1606,9 @@ library, and fail every program in `rejected/` with its error. The pages in `doc
 what `hago doc` makes, and `hago fmt`, run on a copy of every `.hgo` but `rejected/`'s, must change
 nothing but whitespace and give the same file when run again.
 CI runs the same script on every push.
+
+The programs of each part run `JOBS` at a time (the processors there are, by default), and what
+each printed is shown in the same order as when they ran one by one. `CHECK_FUZZ=no ./check.sh`
+leaves out the sixty random programs of `fuzz/`, and `CHECK_FUZZ=only ./check.sh` builds the
+compiler and runs only them: CI runs the two halves as jobs of their own, side by side, the
+random programs on the newest Go only.
