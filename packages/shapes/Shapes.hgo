@@ -1,0 +1,15 @@
+-- The module named after the package hago.test/shapes: shapes and their
+-- perimeters. A package's modules are at the root of its Go module, as a
+-- program's are next to it: this is Shapes.hgo, and Shapes.Point is
+-- Shapes/Point.hgo.
+module Shapes (Shape (..), perimeter, module Shapes.Point) where
+
+import Shapes.Point
+
+data Shape = Polygon [Point] | Circle Point Double
+
+perimeter :: Shape -> Double
+perimeter shape = case shape of
+  Circle _ r -> 2 * pi * r
+  Polygon [] -> 0
+  Polygon ps@(first : _) -> sum (zipWith distance ps (drop 1 ps ++ [first]))

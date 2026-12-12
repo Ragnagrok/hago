@@ -3,7 +3,8 @@
 # output with the .out file next to it (the concurrent ones also under Go's
 # race detector), checks that every program in failing/ fails at run time,
 # replays every session in repl/, runs search-path/ (modules found through
-# -i and HAGO_PATH, hago run in a Go module), and checks that every file in
+# -i and HAGO_PATH, hago run in a Go module) and packages/ (a package that a
+# go.mod requires, and hago diff between versions), and checks that every file in
 # rejected/ fails with the error announced on its "-- expects:" line, with
 # hago build and with hago check, which must pass every example and module of
 # the library. Modules
@@ -166,7 +167,7 @@ check_rejects() {
 }
 export -f checks check_rejects
 checked=1
-each checks $(find examples lib -name '*.hgo' | sort) prelude/Prelude.hgo || checked=0
+each checks $(find examples lib packages -name '*.hgo' | sort) prelude/Prelude.hgo || checked=0
 each check_rejects rejected/*.hgo || checked=0
 [ $checked == 1 ] && echo "ok   hago check passes every example and module, and fails every rejected program"
 
@@ -193,11 +194,11 @@ formatted() {
   fi
 }
 export -f formatted
-each formatted $(find examples lib prelude -name '*.hgo' | sort) \
+each formatted $(find examples lib prelude packages -name '*.hgo' | sort) \
   && echo "ok   hago fmt keeps every file's syntax tree and comments, and gives the same file again"
 
 # and the repository's own files are as hago fmt lays them out
-if unformatted=$("$hago" fmt --check $(find examples lib prelude -name '*.hgo' | sort) 2>&1); then
+if unformatted=$("$hago" fmt --check $(find examples lib prelude packages -name '*.hgo' | sort) 2>&1); then
   echo "ok   every .hgo file is formatted"
 else
   echo "FAIL not formatted (run hago fmt on them):"; echo "$unformatted"; failures=1
@@ -236,6 +237,46 @@ if output=$("$hago" check search-path/Main.hgo 2>&1) || ! grep -qF "cannot find 
   echo "FAIL search-path/Main.hgo without -i gave:"; echo "$output"; failures=1
 else
   echo "ok   search-path/Main.hgo without -i cannot find its modules"
+fi
+
+# packages: the program's go.mod requires one, which a replace directive
+# points at a directory, as go get would at a version in Go's module cache
+# (and GOPROXY=off keeps go off the network); the package's modules and its
+# Go code are found there. Two packages with the same module are an error
+# that names both
+if actual=$(GOPROXY=off "$hago" run packages/app/Main.hgo 2>&1) && [ "$actual" == "$(cat packages/app/Main.out)" ]; then
+  echo "ok   packages/app/Main.hgo, with the package its go.mod requires"
+else
+  echo "FAIL packages/app/Main.hgo printed:"; echo "$actual"; failures=1
+fi
+mkdir "$out/conflict" && cp -R packages/app packages/shapes "$out/conflict" && cp -R packages/shapes "$out/conflict/other"
+printf 'module hago.test/other\n\ngo 1.25.0\n' >"$out/conflict/other/go.mod"
+printf '\nrequire hago.test/other v0.0.0\n\nreplace hago.test/other => ../other\n' >>"$out/conflict/app/go.mod"
+if output=$(GOPROXY=off "$hago" check "$out/conflict/app/Main.hgo" 2>&1) || ! grep -qF "cannot tell which module Shapes to use" <<<"$output" \
+  || ! grep -qF "hago.test/other v0.0.0, in" <<<"$output" || ! grep -qF "hago.test/shapes v0.0.0, in" <<<"$output"; then
+  echo "FAIL two packages with the module Shapes gave:"; echo "$output"; failures=1
+else
+  echo "ok   two packages with the module Shapes are an error that names both"
+fi
+
+# hago diff: packages/diff/'s versions of a package as the tags of a git
+# repository, and the last one in its working tree; and two directories
+repo="$out/diff/repo"
+mkdir -p "$repo/stack"
+g() { git -C "$repo" -c user.name=hago -c user.email=hago@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
+g init -q
+for v in v1.0.0 v1.1.0 v2.0.0; do
+  rm -rf "${repo:?}/stack/"*
+  cp -R "packages/diff/$v/." "$repo/stack"
+  [ $v == v2.0.0 ] || { g add -A && g commit -qm "$v" && g tag "$v"; }
+done
+minor=$(cd "$repo/stack" && GOPROXY=off "$hago" diff v1.0.0 v1.1.0 2>&1) || true
+major=$(cd "$repo/stack/Data" && GOPROXY=off "$hago" diff v1.1.0 2>&1) || true
+patch=$(GOPROXY=off "$hago" diff packages/diff/v1.1.0 packages/diff/v1.1.0 2>&1) || true
+if [ "$minor" == "$(cat packages/diff/minor.out)" ] && [ "$major" == "$(cat packages/diff/major.out)" ] && [ "$patch" == "Nothing in the API changed: a patch." ]; then
+  echo "ok   hago diff between two tags, a tag and the working tree, and two directories"
+else
+  echo "FAIL hago diff gave:"; diff <(echo "$minor") packages/diff/minor.out || true; diff <(echo "$major") packages/diff/major.out || true; echo "$patch"; failures=1
 fi
 
 rejected() {

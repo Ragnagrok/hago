@@ -23,7 +23,7 @@ import Data.List (intercalate, isPrefixOf, nub, sortOn, stripPrefix)
 import qualified Data.Map as M
 import Data.Maybe (fromMaybe, isJust)
 import Hago.Core (ClassInfo (..), ConInfo (..), DataInfo (..), InstInfo (..), Pred (..), Scheme (..), Type (..))
-import Hago.Driver (Virtual, checkProgram, checkProgramExports, generateProgram, noLines, quoteIn, quoteSource)
+import Hago.Driver (SearchPath (..), Virtual, checkProgram, checkProgramExports, generateProgram, noLines, quoteIn, quoteSource)
 import Hago.Parser (parseModule)
 import Hago.Rename (Renamed (..), Table (..))
 import Hago.Syntax
@@ -52,15 +52,15 @@ data Session = Session
   , sFrozen :: [Generation]     -- ^ oldest first
   , sChunks :: [Chunk]   -- ^ oldest first
   , sDir :: FilePath     -- ^ where the programs are written
-  , sPath :: [FilePath]  -- ^ where else modules are looked for (hago's -i and HAGO_PATH)
+  , sPath :: SearchPath  -- ^ where else modules are looked for (hago's -i, HAGO_PATH, the packages of go.mod)
   }
 
 -- | Where a session's modules are looked for after the current directory:
 -- next to the file loaded, then the search path.
-sessionDirs :: Session -> [FilePath]
-sessionDirs s = maybe [] (pure . takeDirectory) (sLoaded s) ++ sPath s
+sessionDirs :: Session -> SearchPath
+sessionDirs s = (sPath s) {spDirs = maybe [] (pure . takeDirectory) (sLoaded s) ++ spDirs (sPath s)}
 
-repl :: [FilePath] -> Maybe FilePath -> IO ()
+repl :: SearchPath -> Maybe FilePath -> IO ()
 repl path file = do
   hSetBuffering stdout LineBuffering
   tty <- hIsTerminalDevice stdin

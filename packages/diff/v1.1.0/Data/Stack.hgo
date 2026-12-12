@@ -1,0 +1,38 @@
+-- A stack: the package hago.test/stack at v1.1.0, which only adds to v1.0.0:
+-- peek, an Eq instance and Data.Stack.Pretty. push's type variable has
+-- another name, which changes nothing.
+module Data.Stack (Stack, Sized (..), empty, push, pop, peek, size, (<+>)) where
+
+infixr 5 <+>
+
+newtype Stack a = Stack [a]
+  deriving (Eq)
+
+class Sized f where
+  count :: f a -> Int
+
+instance Sized Stack where
+  count (Stack xs) = length xs
+
+instance Show a => Show (Stack a) where
+  show (Stack xs) = "Stack " ++ show xs
+
+empty :: Stack a
+empty = Stack []
+
+push :: e -> Stack e -> Stack e
+push x (Stack xs) = Stack (x : xs)
+
+pop :: Stack a -> Maybe (a, Stack a)
+pop (Stack xs) = case xs of
+  [] -> Nothing
+  x : rest -> Just (x, Stack rest)
+
+peek :: Stack a -> Maybe a
+peek s = fmap fst (pop s)
+
+size :: Stack a -> Int
+size = count
+
+(<+>) :: Stack a -> Stack a -> Stack a
+Stack xs <+> Stack ys = Stack (xs ++ ys)

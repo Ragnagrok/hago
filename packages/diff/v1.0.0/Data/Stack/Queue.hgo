@@ -1,0 +1,9 @@
+-- A queue made of two stacks.
+module Data.Stack.Queue (Queue (..), enqueue) where
+
+import Data.Stack
+
+data Queue a = Queue (Stack a) (Stack a)
+
+enqueue :: a -> Queue a -> Queue a
+enqueue x (Queue front back) = Queue front (push x back)

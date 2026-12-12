@@ -1,0 +1,33 @@
+-- A stack: the package hago.test/stack at v1.0.0. check.sh compares its
+-- versions with hago diff.
+module Data.Stack (Stack, Sized (..), empty, push, pop, size, (<+>)) where
+
+infixr 5 <+>
+
+newtype Stack a = Stack [a]
+
+class Sized f where
+  count :: f a -> Int
+
+instance Sized Stack where
+  count (Stack xs) = length xs
+
+instance Show a => Show (Stack a) where
+  show (Stack xs) = "Stack " ++ show xs
+
+empty :: Stack a
+empty = Stack []
+
+push :: a -> Stack a -> Stack a
+push x (Stack xs) = Stack (x : xs)
+
+pop :: Stack a -> Maybe (a, Stack a)
+pop (Stack xs) = case xs of
+  [] -> Nothing
+  x : rest -> Just (x, Stack rest)
+
+size :: Stack a -> Int
+size = count
+
+(<+>) :: Stack a -> Stack a -> Stack a
+Stack xs <+> Stack ys = Stack (xs ++ ys)

@@ -445,9 +445,11 @@ module Geometry (module Geometry.Shapes, scale) where   -- re-exports Geometry.S
 ```
 
 - **A module `A.B` lives in `A/B.hgo`,** next to the main file, which is `Main`, or under a
-  directory of the search path, or in the standard library, looked in in that order. The
-  search path is each `-i DIR` given to `hago` (`build`, `run`, `check`, `repl`), then the
-  directories of `HAGO_PATH`, separated as `PATH`'s are: `hago run -i engine/lib game/Main.hgo`.
+  directory of the search path, or in the standard library, or in a package, looked in in that
+  order. The search path is each `-i DIR` given to `hago` (`build`, `run`, `check`, `repl`),
+  then the directories of `HAGO_PATH`, separated as `PATH`'s are:
+  `hago run -i engine/lib game/Main.hgo`. The packages are those the program's `go.mod`
+  requires (see [Packages](#packages)).
 - **The imports come first,** before the module's declarations, as in Haskell; at the prompt
   an `import` can come at any time, as in GHCi.
 - **Export and import lists, `qualified`, `as` and `hiding`** work as in Haskell. A type
@@ -562,6 +564,81 @@ written on its own), so a program that prints a number is 5 KB of Go, not the wh
 The cache lives in `~/.cache/hago`; `HAGO_CACHE=dir` moves it, and `HAGO_CACHE=off` turns it
 off. Compiling an example takes about 0.35 s the first time and 0.15 s to 0.25 s after that,
 plus `go build`.
+
+### Packages
+
+A package is a Go module with Hago modules in it: module `Data.Foo` of a package is
+`Data/Foo.hgo` at the root of its repository, next to its `go.mod`, as a program's modules are
+next to the program, and the Go code its modules call is in the module's Go packages. Hago has
+no registry or tool of its own for them. A program asks for a package in its own `go.mod`, as
+for a Go package, and Go chooses the version, downloads it and checks its checksum:
+
+```sh
+go mod init example.com/game                 # once, next to the program
+go get github.com/someone/shapes@v1.2.0
+hago run Main.hgo                             # import Shapes finds the package's Shapes.hgo
+```
+
+The packages are looked in last, after `-i`, `HAGO_PATH` and the standard library, whose names
+are kept for it as Go keeps the paths of its own (a package cannot replace `Data.Map` for every
+program that uses it). So hago asks `go` about them only for a module it finds nowhere else,
+and a program that uses no package never calls `go`, with a `go.mod` or without. Then, with a
+`go.mod` at or above the main file, it asks `go list -m all` for the directory of every module
+the `go.mod` requires, directly or not (in Go's module cache, or where a `replace` directive
+points), and `go mod download` for those the cache does not have yet, so it works offline once
+the cache has them. The directories of the search path are looked in in order, the first that
+has a module giving it, but the packages are not: a module that two of them have is an error
+that names both, since which one a program gets should not depend on an order nobody chose. A
+package's modules need names of their own, as Go's packages have their paths, and starting them
+with the package's name (`Shapes`, `Shapes.Point`) is the simplest way. The program's own Go
+module is not a package: its modules are found next to the program. `hago run` builds in the
+program's Go module, so the package's Go code is found as the `go.mod` says. `packages/app/`
+uses `packages/shapes/`, through a `replace` directive to its directory, without the network.
+
+`go mod tidy` only keeps what the module's Go code imports, and it does not see the Go that hago
+generates, so it removes a package from `go.mod`: `go get` it again afterwards.
+
+`hago diff` says what changed in a package's API between two versions, and which number of the
+version that asks to change, as `elm diff` does. Run in the package's directory, `hago diff
+v1.2.0` compares the working tree with the git tag `v1.2.0`, and `hago diff v1.2.0 v1.3.0` two
+tags; a version can also be a directory with the package in it. The API is what each module of
+the package exports (its types with their exported constructors, its synonyms, its classes with
+their methods, its functions and values with their types and fixities) and the instances its
+modules define, with the types the type checker gives them, as `hago doc` shows them. Two
+versions of a thing are the same when they are written the same once type variables are named
+in the order they come and every type with its module, so `push :: e -> Stack e -> Stack e` is
+`push :: a -> Stack a -> Stack a`, and `(Ord k, Show v)` is `(Show v, Ord k)`. A data type is
+one thing with its exported constructors, and a class with its methods, as in Elm: a
+constructor or a method added changes it. Something removed or changed is a major version, only
+additions a minor one, and nothing in the API a patch:
+
+```
+$ hago diff v1.1.0
+Removed modules: Data.Stack.Queue.
+
+Data.Stack:
+  removed  size :: Stack a -> Int
+  changed  pop :: Stack a -> Maybe (a, Stack a)
+       to  pop :: Stack a -> (Maybe a, Stack a)
+  added    peek :: Stack a -> Maybe a
+
+Instances:
+  removed  instance Eq a => Eq (Stack a)
+
+Something was removed or changed: a major change, so the next version is v2.0.0.
+From v2 on, Go wants the module path to end in the major version: make the go.mod say
+  module example.com/stack/v2
+and programs get it with
+  go get example.com/stack/v2@v2.0.0
+```
+
+With two tags, it says whether the second is the version the changes ask for. It only reports,
+and exits with 0 whatever changed: the author tags. The modules of a package, for `hago diff`,
+are the `.hgo` files whose path from the root is their module's name, in directories whose
+names start with a capital letter: `examples/` and a Go package's directory are not looked in,
+nor a directory with a `go.mod` of its own, and `Main.hgo` at the root is a program. A git tag
+is taken out with `git archive` and compiled with the packages its own `go.mod` requires.
+`check.sh` compares the three versions in `packages/diff/` as the tags of a git repository.
 
 ## Records, without Haskell's mistakes
 
@@ -867,7 +944,9 @@ A package from outside Go's standard library (`github.com/...`) needs a `go.mod`
 which version to use. `hago run` looks for one next to the program and in the directories above
 it, and builds the program in that Go module, so what it requires and replaces holds, and the
 program can import the module's own Go packages (`search-path/` does). Without one, it names the
-packages and refuses. `hago build` only writes the Go file; building it is up to you.
+packages and refuses. `hago build` only writes the Go file; building it is up to you. A
+[package](#packages) of Hago modules can have Go code of its own, which its modules import by the
+package's module path (`hago.test/shapes/glue.Distance` in `packages/shapes/`).
 
 ## Lists, iterators and vectors
 
@@ -1351,6 +1430,7 @@ cabal run -v0 hago -- build examples/lazy.hgo -o lazy.go    # just compile (go b
 cabal run -v0 hago -- check examples/lazy.hgo              # just type check
 cabal run -v0 hago -- doc                                   # the library's reference, into docs/library
 cabal run -v0 hago -- fmt --check examples/*.hgo            # which files hago fmt would change
+cabal run -v0 hago -- diff v1.2.0                           # what a package's API changed since a tag
 cabal run -v0 hago -- repl                                  # evaluate expressions as you type them
 ./check.sh                                                  # every example and rejected program
 fuzz/fuzz.sh 1000                                           # a thousand random programs, both ways
@@ -1588,8 +1668,13 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
   function on the way, and Go's `any` in place of `r` boxes values and works only where `r`
   is not inside another type.
 - **`String` is Go's `string`, not `[Char]`.** Convert with `pack` and `unpack`.
-- **There is no package manager,** and the Go output is one file: specialisation needs the
-  whole program, so only the type checking of each module is kept between compilations.
+- **Packages are Go modules, with no registry or tool of Hago's own,** and the Go output is one
+  file: a package is compiled from its source with each program that uses it, since
+  specialisation needs the whole program, so only the type checking of each module is kept
+  between compilations. `go mod tidy` removes packages of Hago modules from `go.mod`, since it
+  does not see the Go that hago generates (see [Packages](#packages)), and the REPL builds what
+  it evaluates outside the program's Go module, so it cannot run code that calls a Go package
+  from outside Go's standard library.
 - **A monad you write as a function, like `newtype State s a = State (s -> (a, s))`, uses a Go
   stack frame per `>>=`,** because Go has no tail calls. Write long loops in it with `tailRecM`,
   or build it on the library's transformers, whose loops are flat.
@@ -1631,6 +1716,7 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
 | `src/Hago/Cache.hs` | separate compilation: what each module gives, kept on disk |
 | `src/Hago/Driver.hs` | finding modules, compiling each, then the whole program |
 | `src/Hago/Doc.hs` | `hago doc`: the library's reference, from the type checker and the comments |
+| `src/Hago/Diff.hs` | `hago diff`: a package's API in two versions, compared, and the version it asks for |
 | `src/Hago/Format.hs` | `hago fmt`: lays code out as gofmt does, checked to keep the syntax tree and the comments |
 | `runtime/runtime.go` | lists and trampolined IO, copied into every program |
 | `runtime/thunk_sequential.go` | thunks for a program on one goroutine |
@@ -1641,6 +1727,7 @@ into a typed core, Go generation) works from end to end, but a lot of Haskell 98
 | `docs/library/` | the library's reference, made by `hago doc` |
 | `editors/vscode/` | the VS Code extension: the TextMate grammar, and `hago check` on save |
 | `search-path/` | a program whose modules are found through `-i` and `HAGO_PATH`, run in its own Go module |
+| `packages/` | a program that uses a package its `go.mod` requires (`app/`, `shapes/`), and three versions of another for `hago diff` (`diff/`) |
 | `bench/json-input.go` | writes the JSON of the benchmark in [Performance](#performance) |
 | `bench/run.sh` | the programs of [Performance](#performance), built and timed, with one compiler or several side by side |
 | `bench/ghc/` | the same programs for GHC, and `run.sh`, which times them against Hago's |

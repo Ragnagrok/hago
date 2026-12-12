@@ -8,7 +8,7 @@
 -- signature) is its documentation, the block at the top of a file is the
 -- module's, and a comment line that ends in dashes (@-- Building -----@)
 -- starts a section.
-module Hago.Doc (documentLibrary) where
+module Hago.Doc (documentLibrary, dataDeclaration, classHead, context, stype, operator) where
 
 import Data.Char (isAlphaNum, isSpace)
 import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, sortOn)
@@ -124,44 +124,13 @@ moduleDoc allChecked origins (name, path, src, iface) =
       where
         code = case (M.lookup i (ckData allChecked), M.lookup i (ifSynonyms iface)) of
           (_, Just (ps, t)) -> [unwords ("type" : n : ps) ++ " = " ++ stype t]
-          (Just d, _) -> declaration d ++ instancesOf i
+          (Just d, _) -> dataDeclaration (ckCons allChecked) (ckRecords allChecked) exported n i d ++ instancesOf i
           _ -> ["data " ++ n]
-        declaration d = case diForeign d of
-          Just sym -> [unwords (["foreign import go type", show sym, n] ++ diParams d)]
-          Nothing ->
-            let keyword = if diNewtype d then "newtype" else "data"
-                lhs = unwords (keyword : n : diParams d)
-                cons = [constructor i k | k <- diCons d, exported k]
-                shownCons = [(k, ci) | k <- diCons d, exported k, Just ci <- [M.lookup k (ckCons allChecked)]]
-             in case cons of
-                  _ | any (not . null . ciExists . snd) shownCons ->
-                        (lhs ++ " where") : ["  " ++ conSignature i (diParams d) k ci | (k, ci) <- shownCons]
-                  [] -> [lhs]
-                  _ | length (lhs ++ concat cons) + 3 * length cons <= 90 -> [lhs ++ " = " ++ intercalate " | " cons]
-                  c : cs -> lhs : ("  = " ++ c) : map ("  | " ++) cs
-    constructor ty k = case M.lookup k (ckCons allChecked) of
-      Nothing -> unqual k
-      Just ci ->
-        let labels = case M.lookup ty (ckRecords allChecked) of
-              Just r -> sortOn snd [(l, j) | (l, (_, _, ks)) <- M.toList (recFields r), (k', j) <- ks, k' == k]
-              Nothing -> []
-            field (lz, t) = if lz then "(Lazy " ++ prettyAtom t ++ ")" else prettyAtom t
-            fields = ciFields ci
-         in case () of
-              _ | not (null labels), length labels == length fields ->
-                    unqual k ++ " { " ++ intercalate ", " [l ++ " :: " ++ (if lz then "Lazy " ++ prettyAtom t else pretty t) | ((l, _), (lz, t)) <- zip labels fields] ++ " }"
-                | isOperator (unqual k), [a, b] <- fields -> field a ++ " " ++ unqual k ++ " " ++ field b
-                | otherwise -> unwords (operator (unqual k) : map field fields)
 
     classEntry g n i = Entry False (gDoc g) code after
       where
         ci = ckClasses allChecked M.! i
-        supers = [p | p <- clsSupers ci]
-        dependency = case clsVars ci of
-          vs@(_ : _ : _) | (key, _ : _) <- (vs !! clsKey ci, [v | v <- vs, v /= vs !! clsKey ci]) ->
-            " | " ++ key ++ " -> " ++ unwords [v | v <- vs, v /= key]
-          _ -> ""
-        headLine = "class " ++ context supers ++ unwords (n : clsVars ci) ++ dependency ++ (if null methods then "" else " where")
+        headLine = classHead n ci ++ (if null methods then "" else " where")
         methods = [(unqual m, sc) | (m, sc) <- clsMethods ci, exported m]
         code = headLine : concat [map ("  " ++) (map ("-- " ++) (M.findWithDefault [] m (gMethodDocs g)) ++ [operator m ++ " :: " ++ method sc]) | (m, sc) <- methods]
 
@@ -203,6 +172,48 @@ moduleDoc allChecked origins (name, path, src, iface) =
     groupsByModule = M.fromListWith (flip (++))
       [ (fromMaybe "Prelude" (fst (splitQual i)), [n])
       | (n, i) <- M.toList (tVals table) ++ M.toList (tTypes table), not (own i n), not (isChild i) ]
+
+-- | A data type as declared, with the constructors the predicate says are
+-- exported: its name as written and its internal one, given every
+-- constructor and record.
+dataDeclaration :: M.Map Name ConInfo -> M.Map Name Record -> (Name -> Bool) -> Name -> Name -> DataInfo -> [String]
+dataDeclaration allCons records exported n i d = case diForeign d of
+  Just sym -> [unwords (["foreign import go type", show sym, n] ++ diParams d)]
+  Nothing ->
+    let keyword = if diNewtype d then "newtype" else "data"
+        lhs = unwords (keyword : n : diParams d)
+        cons = [constructor k | k <- diCons d, exported k]
+        shownCons = [(k, ci) | k <- diCons d, exported k, Just ci <- [M.lookup k allCons]]
+     in case cons of
+          _ | any (not . null . ciExists . snd) shownCons ->
+                (lhs ++ " where") : ["  " ++ conSignature i (diParams d) k ci | (k, ci) <- shownCons]
+          [] -> [lhs]
+          _ | length (lhs ++ concat cons) + 3 * length cons <= 90 -> [lhs ++ " = " ++ intercalate " | " cons]
+          c : cs -> lhs : ("  = " ++ c) : map ("  | " ++) cs
+  where
+    constructor k = case M.lookup k allCons of
+      Nothing -> unqual k
+      Just ci ->
+        let labels = case M.lookup i records of
+              Just r -> sortOn snd [(l, j) | (l, (_, _, ks)) <- M.toList (recFields r), (k', j) <- ks, k' == k]
+              Nothing -> []
+            field (lz, t) = if lz then "(Lazy " ++ prettyAtom t ++ ")" else prettyAtom t
+            fields = ciFields ci
+         in case () of
+              _ | not (null labels), length labels == length fields ->
+                    unqual k ++ " { " ++ intercalate ", " [l ++ " :: " ++ (if lz then "Lazy " ++ prettyAtom t else pretty t) | ((l, _), (lz, t)) <- zip labels fields] ++ " }"
+                | isOperator (unqual k), [a, b] <- fields -> field a ++ " " ++ unqual k ++ " " ++ field b
+                | otherwise -> unwords (operator (unqual k) : map field fields)
+
+-- | A class's first line, without its where: its superclasses, name,
+-- parameters and dependency.
+classHead :: Name -> ClassInfo -> String
+classHead n ci = "class " ++ context (clsSupers ci) ++ unwords (n : clsVars ci) ++ dependency
+  where
+    dependency = case clsVars ci of
+      vs@(_ : _ : _) | (key, _ : _) <- (vs !! clsKey ci, [v | v <- vs, v /= vs !! clsKey ci]) ->
+        " | " ++ key ++ " -> " ++ unwords [v | v <- vs, v /= key]
+      _ -> ""
 
 -- | Something documented: whether it is a value (whose code can share a
 -- block with others), its comment, its code, and text after the code.

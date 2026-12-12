@@ -1413,6 +1413,29 @@ Next, the language: what building real programs found missing, and what was talk
       and vets the runtime while the compiler builds; and the sixty random programs of `fuzz/`
       are a job of their own beside the rest (`CHECK_FUZZ`), on the newest Go only. Locally,
       with the compiler built, `check.sh` went from 164 s to 83 s.
+- [x] **Packages as Go modules, and `hago diff`** (2026-12-12), decided with the user, the last
+      idea taken from Elm. A package is a Go module with Hago modules at its root (`Data.Foo` is
+      `Data/Foo.hgo` next to its `go.mod`) and any Go code they call; a program asks for it in
+      its own `go.mod` (`go get example.com/x@v1.2.0`), and versions, downloads and checksums are
+      Go's, with nothing of Hago's own. The packages are looked in last, after `-i`,
+      `HAGO_PATH` and the standard library, whose names are kept for it as Go keeps its own
+      paths; so hago asks `go` only for a module it finds nowhere else, and a program that uses
+      no package never calls it. Then, with a `go.mod` at or above the main file, `go list -m
+      all` gives the directory of every module it requires, directly or not (in the module
+      cache, or where a `replace` points), and `go mod download` fetches those the cache does
+      not have, so it works offline once they are there. A module two packages have is an
+      error that names both. `hago diff OLD [NEW]` compares a
+      package's API between two git tags, a tag and the working tree, or two directories: what
+      each module exports and the instances the package defines, from the type checker's
+      interfaces, compared with type variables named in the order they come and every type
+      with its module; a data type is one thing with its exported constructors, and a class with
+      its methods. It lists what was removed, changed and added, and says the version it needs
+      (major, minor, patch, with v0's rule and Go's `/vN` for a new major version), without
+      enforcing anything. `packages/` and `check.sh` check both, without the network: a program
+      that uses a package through a `replace`, two packages with one module, and three versions
+      of a package as the tags of a git repository. Left open: `go mod tidy` removes a package
+      of Hago modules from `go.mod`, since it does not see the Go that hago generates, and the
+      REPL cannot yet run code that calls a package's Go code.
 - [ ] **Lists of records against GHC** (found 2026-12-10 with the lenses): moving 5,000
       particles 2,000 times with `map` and record updates takes 0.61 s, and 0.13 s in GHC
       with `-O2`. Each step makes a list of 5,000 cells, each with its tail's thunk and the

@@ -1,0 +1,28 @@
+Removed modules: Data.Stack.Queue.
+
+Data.Stack:
+  removed  size :: Stack a -> Int
+  changed  class Sized f where
+             count :: f a -> Int
+       to  class Sized f where
+             count :: f a -> Int
+             isEmpty :: f a -> Bool  -- has a default
+  changed  infixr 5 <+>
+           (<+>) :: Stack a -> Stack a -> Stack a
+       to  infixl 5 <+>
+           (<+>) :: Stack a -> Stack a -> Stack a
+  changed  pop :: Stack a -> Maybe (a, Stack a)
+       to  pop :: Stack a -> (Maybe a, Stack a)
+
+Data.Stack.Pretty:
+  changed  render :: Show a => Stack a -> String
+       to  render :: Show a => String -> Stack a -> String
+
+Instances:
+  removed  instance Eq a => Eq (Stack a)
+
+Something was removed or changed: a major change, so the next version is v2.0.0.
+From v2 on, Go wants the module path to end in the major version: make the go.mod say
+  module hago.test/stack/v2
+and programs get it with
+  go get hago.test/stack/v2@v2.0.0

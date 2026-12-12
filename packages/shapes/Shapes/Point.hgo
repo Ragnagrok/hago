@@ -1,0 +1,11 @@
+-- A point of the plane, and the distance between two, which the package's own
+-- Go code computes (glue/glue.go).
+module Shapes.Point (Point (..), distance) where
+
+foreign import go "hago.test/shapes/glue.Distance" goDistance :: Double -> Double -> Double -> Double -> Double
+
+data Point = Point {x :: Double, y :: Double}
+  deriving (Show)
+
+distance :: Point -> Point -> Double
+distance p q = goDistance p.x p.y q.x q.y

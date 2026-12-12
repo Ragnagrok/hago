@@ -1,0 +1,9 @@
+-- A stack written for people, a module new in v1.1.0.
+module Data.Stack.Pretty (render) where
+
+import Data.Stack
+
+render :: Show a => Stack a -> String
+render s = case pop s of
+  Nothing -> "(empty)"
+  Just (x, rest) -> show x ++ " " ++ render rest

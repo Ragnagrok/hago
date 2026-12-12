@@ -1,0 +1,13 @@
+-- A program that uses a package. Its go.mod requires hago.test/shapes, and a
+-- replace directive points that at ../shapes, where go get would have put a
+-- version of it in Go's module cache; either way hago looks for the modules
+-- this program imports at the package's root. hago run builds the program in
+-- this Go module, where the package's own Go code is found too.
+module Main where
+
+import Shapes
+
+main :: IO ()
+main = do
+  print (perimeter (Polygon [Point 0 0, Point 3 0, Point 3 4]))
+  print (perimeter (Circle (Point 0 0) 1))

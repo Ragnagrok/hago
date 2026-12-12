@@ -1,0 +1,9 @@
+-- A stack written for people, with the string given between its elements.
+module Data.Stack.Pretty (render) where
+
+import Data.Stack
+
+render :: Show a => String -> Stack a -> String
+render sep s = case pop s of
+  (Nothing, _) -> "(empty)"
+  (Just x, rest) -> show x ++ sep ++ render sep rest

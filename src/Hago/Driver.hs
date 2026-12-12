@@ -1,14 +1,17 @@
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TemplateHaskell #-}
 
 -- | From a source file to Go source: loading modules, renaming, type
 -- synonyms, deriving, type checking, specialisation, newtype erasure, code
 -- generation.
-module Hago.Driver (Virtual, compileFile, checkFile, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, searchPath) where
+module Hago.Driver (Virtual, SearchPath (..), Package (..), compileFile, checkFile, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, searchPath, packageSearchPath, goModRoot) where
 
 import Control.Applicative ((<|>))
+import Control.Exception (IOException, try)
 import Control.Monad (filterM, foldM)
-import Data.Char (isAlphaNum, isDigit, isUpper)
-import Data.List (intercalate, isPrefixOf, nub, stripPrefix)
+import Data.Char (isAlphaNum, isDigit, isSpace, isUpper)
+import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, stripPrefix)
+import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Maybe (listToMaybe)
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -30,8 +33,10 @@ import Hago.Syntax
 import Hago.Typecheck (Checked (..), instanceText, overlappingHeads, programOf, typecheckModule)
 import Hago.Core (ClassInfo (..), Program, TopBind (..), reachableFromMain)
 import Hago.TcMonad (InstHead (..))
-import System.Directory (doesFileExist, getCurrentDirectory)
+import System.Directory (canonicalizePath, doesFileExist, getCurrentDirectory, makeAbsolute)
 import System.Environment (lookupEnv)
+import System.Exit (ExitCode (..))
+import qualified System.Process as P
 import System.IO (hIsTerminalDevice, hPutStrLn, stderr)
 import System.FilePath (joinPath, splitDirectories, splitSearchPath, takeDirectory, takeFileName, (<.>), (</>))
 
@@ -217,17 +222,94 @@ data Unit = Unit FilePath Name String (Maybe Module)
 -- name, and their source. A program's main module can be one of them.
 type Virtual = M.Map Name (FilePath, String)
 
--- | The directories, besides the main file's, that modules are looked for
--- in, in order: those given (hago's -i), then those of HAGO_PATH, separated
--- as PATH's are. The standard library is looked in last.
-searchPath :: [FilePath] -> IO [FilePath]
-searchPath given = do
+-- | Where modules are looked for, besides the main file's directory, which
+-- comes first: directories, the first that has a module giving it, then the
+-- standard library, then the packages, which must not both have it. The
+-- packages are asked for the first time a module is in none of the others,
+-- so a program that uses none does not call go, and then kept.
+data SearchPath = SearchPath {spDirs :: [FilePath], spPackages :: IO (Either String [Package])}
+
+-- | A Go module that a go.mod requires, directly or not, as a package of
+-- Hago modules: its path and version as go names them, and its directory,
+-- in Go's module cache or where a replace directive points. Module A.B is
+-- A/B.hgo at its root.
+data Package = Package {pkgName :: String, pkgDir :: FilePath}
+
+-- | The search path of a program in a directory: the directories given
+-- (hago's -i), then those of HAGO_PATH, separated as PATH's are, and the
+-- packages of the nearest go.mod at or above the directory, if there is one.
+-- Without a go.mod, go is never called.
+searchPath :: [FilePath] -> FilePath -> IO SearchPath
+searchPath given from = do
   env <- lookupEnv "HAGO_PATH"
-  pure (given ++ filter (not . null) (maybe [] splitSearchPath env))
+  root <- makeAbsolute from >>= goModRoot
+  packages <- once (maybe (pure (Right [])) packagesAt root)
+  pure (SearchPath (given ++ filter (not . null) (maybe [] splitSearchPath env)) packages)
+
+-- | The search path of a package's own modules, at the root of its Go
+-- module: that directory, and the packages its go.mod requires.
+packageSearchPath :: FilePath -> IO SearchPath
+packageSearchPath dir = SearchPath [dir] <$> once (packagesAt dir)
+
+noPackages :: IO (Either String [Package])
+noPackages = pure (Right [])
+
+-- | An action that runs the first time it is needed, and gives the same
+-- after that.
+once :: IO a -> IO (IO a)
+once act = do
+  kept <- newIORef Nothing
+  pure (readIORef kept >>= maybe (act >>= \a -> writeIORef kept (Just a) >> pure a) pure)
+
+-- | The directory of the nearest go.mod at or above a directory.
+goModRoot :: FilePath -> IO (Maybe FilePath)
+goModRoot dir = do
+  here <- doesFileExist (dir </> "go.mod")
+  if here
+    then pure (Just dir)
+    else if takeDirectory dir == dir then pure Nothing else goModRoot (takeDirectory dir)
+
+-- | Every module the go.mod in a directory requires, directly or not, but
+-- the directory's own: what go list -m all lists, downloaded first if the
+-- module cache does not have it yet. Versions, downloads and checksums are
+-- Go's; with the cache full it works offline. A directory without a go.mod
+-- has none.
+packagesAt :: FilePath -> IO (Either String [Package])
+packagesAt root = do
+  hasMod <- doesFileExist (root </> "go.mod")
+  if not hasMod then pure (Right []) else do
+    own <- canonicalizePath root
+    listed <- list
+    fetched <- case listed of
+      Right mods | missing@(_ : _) <- [path | (path, _, _, "") <- mods] ->
+        either (pure . Left) (const list) =<< go "go mod download" ("mod" : "download" : missing)
+      other -> pure other
+    case fetched of
+      Left e -> pure (Left e)
+      Right mods -> do
+        -- the program's own module, which go lists first, is not a package
+        others <- filterM (\(_, _, main, dir) -> if main == "true" then (/= own) <$> canonicalizePath dir else pure True) [m | m@(_, _, _, dir) <- mods, not (null dir)]
+        pure (Right [Package (unwords (filter (not . null) [path, version])) dir | (path, version, _, dir) <- others])
+  where
+    -- -mod=readonly: go.mod is left as it is, and a vendor directory, which
+    -- has Go's files and not Hago's, is not looked at
+    list = fmap (map fields . lines) <$> go "go list -m all" ["list", "-mod=readonly", "-m", "-f", "{{.Path}}\t{{.Version}}\t{{.Main}}\t{{.Dir}}", "all"]
+    fields l = case splitOn '\t' l of
+      [path, version, main, dir] -> (path, version, main, dir)
+      _ -> (l, "", "", "")
+    splitOn c t = case break (== c) t of
+      (a, _ : rest) -> a : splitOn c rest
+      (a, []) -> [a]
+    go what args = do
+      r <- try (P.readCreateProcessWithExitCode (P.proc "go" args) {P.cwd = Just root} "") :: IO (Either IOException (ExitCode, String, String))
+      pure $ case r of
+        Left _ -> Left (root </> "go.mod" ++ ": hago asks go for the packages this go.mod requires, and go is not installed; install it from go.dev")
+        Right (ExitSuccess, out, _) -> Right out
+        Right (_, _, err) -> Left (root </> "go.mod" ++ ": " ++ what ++ " failed, so hago cannot find the packages it requires:\n" ++ dropWhileEnd isSpace err)
 
 -- | Compiles a program, looking for its modules next to it and in the
 -- directories given.
-compileFile :: [FilePath] -> FilePath -> IO (Either String String)
+compileFile :: SearchPath -> FilePath -> IO (Either String String)
 compileFile dirs file = do
   checked <- checkProgram dirs M.empty file
   either (const (pure ())) warnDebug checked
@@ -292,22 +374,22 @@ isLibraryFile p = p == "Prelude.hgo" || p `S.member` library
 
 -- | Every module of the program, type checked, dependencies first, with the
 -- Prelude. Errors are not quoted yet.
-checkProgram :: [FilePath] -> Virtual -> FilePath -> IO (Either String [(Name, Checked)])
+checkProgram :: SearchPath -> Virtual -> FilePath -> IO (Either String [(Name, Checked)])
 checkProgram dirs virtual file = fmap (\(mods, _, _) -> mods) <$> checkProgramExports dirs virtual file
 
 -- | checkProgram, also giving what each module exports, and the type
 -- synonyms, by internal name.
-checkProgramExports :: [FilePath] -> Virtual -> FilePath -> IO (Either String ([(Name, Checked)], Renamed, M.Map Name ([Name], SType)))
-checkProgramExports dirs virtual file = checkUnitsExports ("Prelude.hgo", preludeSource) virtual "Main" (takeDirectory file : dirs) file
+checkProgramExports :: SearchPath -> Virtual -> FilePath -> IO (Either String ([(Name, Checked)], Renamed, M.Map Name ([Name], SType)))
+checkProgramExports dirs virtual file = checkUnitsExports ("Prelude.hgo", preludeSource) virtual "Main" dirs {spDirs = takeDirectory file : spDirs dirs} file
 
 -- | The Prelude, at the path its errors name, with the modules loaded from
 -- the roots, starting from the named one.
-checkUnits :: (FilePath, String) -> Virtual -> Name -> [FilePath] -> FilePath -> IO (Either String [(Name, Checked)])
+checkUnits :: (FilePath, String) -> Virtual -> Name -> SearchPath -> FilePath -> IO (Either String [(Name, Checked)])
 checkUnits prelude virtual name roots file = fmap (\(mods, _, _) -> mods) <$> checkUnitsExports prelude virtual name roots file
 
 -- | checkUnits, also giving what each module exports, and the type synonyms.
 checkUnitsExports
-  :: (FilePath, String) -> Virtual -> Name -> [FilePath] -> FilePath
+  :: (FilePath, String) -> Virtual -> Name -> SearchPath -> FilePath
   -> IO (Either String ([(Name, Checked)], Renamed, M.Map Name ([Name], SType)))
 checkUnitsExports (preludePath, prelude) virtual name roots file = do
   loaded <- loadAll virtual name roots file
@@ -325,19 +407,19 @@ checkUnitsExports (preludePath, prelude) virtual name roots file = do
 -- a module of the standard library, or the Prelude (a file named
 -- Prelude.hgo without a module header). The directories given are looked in
 -- after that one. Errors are quoted.
-checkFile :: [FilePath] -> FilePath -> IO (Either String ())
+checkFile :: SearchPath -> FilePath -> IO (Either String ())
 checkFile dirs file = do
   src <- readFile file
   result <- case parseModule file src of
     Left e -> pure (Left e)
     Right m -> case modName m of
       -- the Prelude has no header
-      "Main" | takeFileName file == "Prelude.hgo" -> fmap (const ()) <$> checkUnits (file, src) M.empty "Prelude" [takeDirectory file] file
+      "Main" | takeFileName file == "Prelude.hgo" -> fmap (const ()) <$> checkUnits (file, src) M.empty "Prelude" (SearchPath [takeDirectory file] noPackages) file
       "Main" -> do
         checked <- checkProgram dirs M.empty file
         either (const (pure ())) warnDebug checked
         pure (checked >>= fmap (const ()) . specializeProgram file)
-      name -> fmap (const ()) <$> checkUnits ("Prelude.hgo", preludeSource) M.empty name (rootOf name : dirs) file
+      name -> fmap (const ()) <$> checkUnits ("Prelude.hgo", preludeSource) M.empty name dirs {spDirs = rootOf name : spDirs dirs} file
   either (fmap Left . quoteSource) (pure . Right) result
   where
     -- the directory A.B's imports are under, if the file is at <root>/A/B.hgo
@@ -356,11 +438,16 @@ checkFile dirs file = do
 -- hago, dependencies first: each module's name, file, source, and what it
 -- gives. For hago doc.
 libraryInterfaces :: IO (Either String [(Name, FilePath, String, Iface)])
-libraryInterfaces = do
-  let path n = "lib" </> moduleFile n
-      importer = unlines (["module Main where"] ++ ["import " ++ n ++ " ()" | n <- M.keys libraryModules] ++ ["main :: IO ()", "main = pure ()"])
-      virtual = M.insert "Main" ("<library>", importer) (M.mapWithKey (\n src -> (path n, src)) libraryModules)
-  loaded <- loadAll virtual "Main" [] "<library>"
+libraryInterfaces = interfacesOf (SearchPath [] noPackages) (M.keys libraryModules)
+
+-- | The modules named, found on the search path, with every module they
+-- import and the Prelude, compiled, dependencies first: each one's name,
+-- file, source, and what it gives. For hago doc and hago diff. Errors are not
+-- quoted yet.
+interfacesOf :: SearchPath -> [Name] -> IO (Either String [(Name, FilePath, String, Iface)])
+interfacesOf roots names = do
+  let importer = unlines (["module Main where"] ++ ["import " ++ n ++ " ()" | n <- names] ++ ["main :: IO ()", "main = pure ()"])
+  loaded <- loadAll (M.singleton "Main" ("<modules>", importer)) "Main" roots "<modules>"
   stamp <- compilerStamp
   cache <- cacheDirectory
   case loaded of
@@ -533,8 +620,9 @@ location s = case break (== ':') s of
 
 -- | The first module and everything it imports, dependencies first. A module
 -- A.B lives in root/A/B.hgo, in the first of the roots that has it (the main
--- file's directory first), or in the standard library.
-loadAll :: Virtual -> Name -> [FilePath] -> FilePath -> IO (Either String [(FilePath, String, Module)])
+-- file's directory first), or in the standard library, or in the one
+-- package that has it.
+loadAll :: Virtual -> Name -> SearchPath -> FilePath -> IO (Either String [(FilePath, String, Module)])
 loadAll virtual first roots firstFile
   | first == "Prelude" = pure (Right [])
   | otherwise = do
@@ -547,16 +635,30 @@ loadAll virtual first roots firstFile
         | M.member name seen -> pure acc
         | name `elem` stack -> pure (Left ("import cycle: " ++ intercalate " -> " (reverse (name : stack))))
         | otherwise -> do
-            let candidates = maybe [root </> moduleFile name | root <- roots] pure path
+            let candidates = maybe [root </> moduleFile name | root <- spDirs roots] pure path
+                at = maybe "" ((++ ": ") . showLoc) from
+                notFound more = at ++ "cannot find module " ++ name ++ " (looked for " ++ intercalate ", " candidates ++ more
             onDisk <- filterM doesFileExist candidates
             found <- case (M.lookup name virtual, onDisk, M.lookup name libraryModules) of
-              (Just v, _, _) -> pure (Just v)
-              (_, p : _, _) -> Just . (,) p <$> readFile p
-              (_, [], Just src) -> pure (Just ("lib" </> moduleFile name, src))
-              _ -> pure Nothing
+              (Just v, _, _) -> pure (Right v)
+              (_, p : _, _) -> Right . (,) p <$> readFile p
+              (_, [], Just src) -> pure (Right ("lib" </> moduleFile name, src))
+              _ | path /= Nothing -> pure (Left (notFound ")"))
+              _ -> spPackages roots >>= \case
+                Left e -> pure (Left (notFound ")\n" ++ e))
+                Right packages -> filterM (doesFileExist . (</> moduleFile name) . pkgDir) packages >>= \case
+                  [pkg] -> let p = pkgDir pkg </> moduleFile name in Right . (,) p <$> readFile p
+                  pkg : pkg' : _ -> pure . Left $
+                    at ++ "cannot tell which module " ++ name ++ " to use, since two packages go.mod requires have it:\n"
+                      ++ concat ["  " ++ pkgName k ++ ", in " ++ pkgDir k </> moduleFile name ++ "\n" | k <- [pkg, pkg']]
+                      ++ "A package's modules need names of their own, as Go's packages have their paths: require only one of the two, or ask their authors to rename theirs."
+                  [] -> pure . Left . notFound $ case packages of
+                    [] -> ")"
+                    [k] -> ", and in the package go.mod requires, " ++ pkgName k ++ ")"
+                    _ -> ", and in the " ++ show (length packages) ++ " packages go.mod requires)"
             case found of
-              Nothing -> pure (Left (maybe "" ((++ ": ") . showLoc) from ++ "cannot find module " ++ name ++ " (looked for " ++ intercalate ", " candidates ++ ")"))
-              Just (path', src) ->
+              Left e -> pure (Left e)
+              Right (path', src) ->
                 case parseModule path' src of
                   Left e -> pure (Left e)
                   Right m

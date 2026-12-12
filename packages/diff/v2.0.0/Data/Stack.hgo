@@ -1,0 +1,47 @@
+-- A stack: the package hago.test/stack at v2.0.0. Against v1.1.0, size is
+-- gone, pop gives back a stack in any case, <+> associates to the left,
+-- Sized has another method, and the Eq instance and Data.Stack.Queue are
+-- gone. Stack is a data type of its own now, which changes nothing, since it
+-- is abstract.
+module Data.Stack (Stack, Sized (..), empty, push, pop, peek, (<+>)) where
+
+infixl 5 <+>
+
+data Stack a = Empty | Push a (Stack a)
+
+class Sized f where
+  count :: f a -> Int
+  isEmpty :: f a -> Bool
+  isEmpty s = count s == 0
+
+instance Sized Stack where
+  count s = case s of
+    Empty -> 0
+    Push _ rest -> 1 + count rest
+
+instance Show a => Show (Stack a) where
+  show s = "Stack " ++ show (toList s)
+
+toList :: Stack a -> [a]
+toList s = case s of
+  Empty -> []
+  Push x rest -> x : toList rest
+
+empty :: Stack a
+empty = Empty
+
+push :: a -> Stack a -> Stack a
+push = Push
+
+pop :: Stack a -> (Maybe a, Stack a)
+pop s = case s of
+  Empty -> (Nothing, Empty)
+  Push x rest -> (Just x, rest)
+
+peek :: Stack a -> Maybe a
+peek s = fst (pop s)
+
+(<+>) :: Stack a -> Stack a -> Stack a
+a <+> b = case a of
+  Empty -> b
+  Push x rest -> Push x (rest <+> b)

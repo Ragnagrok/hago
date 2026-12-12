@@ -1,0 +1,9 @@
+New modules: Data.Stack.Pretty.
+
+Data.Stack:
+  added    peek :: Stack a -> Maybe a
+
+Instances:
+  added    instance Eq a => Eq (Stack a)
+
+Only additions: a minor change, and v1.1.0 says so.
