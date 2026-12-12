@@ -1,0 +1,19 @@
+data Point = Point {x :: Double, y :: Double}
+
+data Particle = Particle {pos :: Point, vel :: Point}
+
+-- every particle moved by its velocity, with the record updates the lenses of
+-- bench/lens-particles.hgo stand for: x, then y
+step :: [Particle] -> [Particle]
+step = map (\p -> let q = p {pos = p.pos {x = p.pos.x + p.vel.x}} in q {pos = q.pos {y = q.pos.y + q.vel.y}})
+
+particles :: [Particle]
+particles = [Particle (Point (fromIntegral i) 0) (Point 1 (fromIntegral (i `mod` 7))) | i <- [1 .. 5000 :: Int]]
+
+run :: Int -> [Particle] -> [Particle]
+run n ps = if n == 0 then ps else run (n - 1) (step ps)
+
+main :: IO ()
+main = do
+  let ps = run 2000 particles
+  print (sum (map (.pos.x) ps), sum (map (.pos.y) ps))

@@ -14,6 +14,7 @@ Its source is [`lib/Data/Vector.hgo`](../../lib/Data/Vector.hgo).
 ```haskell
 foreign import go type "[]" Vector a
 
+instance Ixed (Vector a) Int a  -- in Control.Lens
 instance Eq a => Eq (Vector a)
 instance Foldable Vector
 instance Functor Vector

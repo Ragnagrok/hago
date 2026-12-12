@@ -1,0 +1,438 @@
+-- Lenses and the rest of the optics, as Haskell's lens library has them, by
+-- name (view, over, set), without its operators.
+--
+-- A lens is a function, as in van Laarhoven's encoding: given what to do
+-- with a part (a -> f b), it does it to the whole (s -> f t). Which f says
+-- what is done: reading (Const), changing (Id), collecting (Const of a
+-- Monoid). So lenses compose with (.), outermost first:
+--
+--   over (#center . #x) (+ 1) circle
+--   toListOf (traversed . #name) people
+--   set (ix 2 . _1) 'z' [('a', 1), ('b', 2), ('c', 3)]
+--
+-- #name is the lens of the field name, of any record that has it, made by
+-- the compiler. Each optic is a function with a class constraint, which
+-- Hago copies for each functor it is used at, so a lens costs what the
+-- code it stands for would: over (#center . #x) (+ 1) c is
+-- c { center = c.center { x = c.center.x + 1 } }.
+--
+-- Hago has no rank-2 types, so a function that takes an optic takes it at
+-- the functor it uses (view takes a Getting, over an ASetter), and one that
+-- would use it two ways takes two.
+module Control.Lens
+  ( -- * The kinds of optics
+    Lens, Lens', Traversal, Traversal', Iso, Iso', Prism, Prism'
+  , Getter, Fold, Setter, Setter'
+  , Getting, ASetter, ASetter', AReview, AnIso, APrism
+  , Id, runId, Tagged (..), Exchange (..), Market (..)
+  , Profunctor (..), Choice (..)
+    -- * Making them
+  , lens, iso, prism, prism', to, folded, sets
+    -- * Reading
+  , view, views, toListOf, preview, has, hasn't, foldMapOf, foldrOf
+  , sumOf, productOf, lengthOf, nullOf, anyOf, allOf, elemOf, findOf
+  , firstOf, lastOf, maximumOf, minimumOf
+    -- * Changing
+  , over, set, traverseOf, forOf
+    -- * Building, through a prism or an iso
+  , review, from, withIso, withPrism, matching
+    -- * Optics
+  , _1, _2, both, traversed, mapped, filtered, _head, _last
+  , _Just, _Nothing, _Left, _Right, non
+  , Ixed (..), At (..)
+    -- * In a state monad
+  , use, uses, assign, modifying
+  ) where
+
+import Control.Monad.State (MonadState, gets, modify)
+import Data.Functor.Const
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Data.Monoid (First (..), Last (..), getFirst, getLast)
+import qualified Data.Sequence as Seq
+import Data.Sequence (Seq)
+import qualified Data.Vector as Vector
+import Data.Vector (Vector)
+
+-- The kinds of optics -------------------------------------------------------------------
+
+-- Reads one a in an s and changes it into a b, which makes the s a t: a
+-- field, say. Most are Lens' s a, which change a part into one of its type.
+type Lens s t a b = forall f. Functor f => (a -> f b) -> s -> f t
+
+type Lens' s a = Lens s s a a
+
+-- Any number of a in an s, in order: every element of a list, the element
+-- at an index if there is one.
+type Traversal s t a b = forall f. Applicative f => (a -> f b) -> s -> f t
+
+type Traversal' s a = Traversal s s a a
+
+-- An s is an a, both ways: a temperature in Celsius and in Fahrenheit.
+type Iso s t a b = forall p f. (Profunctor p, Functor f) => p a (f b) -> p s (f t)
+
+type Iso' s a = Iso s s a a
+
+-- An s may be an a, and an a is an s: the Just of a Maybe, a constructor of
+-- a type of several.
+type Prism s t a b = forall p f. (Choice p, Applicative f) => p a (f b) -> p s (f t)
+
+type Prism' s a = Prism s s a a
+
+-- Reads an a from an s, and only reads: to fst.
+type Getter s a = forall r. (a -> Const r a) -> s -> Const r s
+
+-- Reads any number of a from an s, and only reads.
+type Fold s a = forall r. Monoid r => (a -> Const r a) -> s -> Const r s
+
+-- Changes the a in an s, and only changes: mapped, sets.
+type Setter s t a b = (a -> Id b) -> s -> Id t
+
+type Setter' s a = Setter s s a a
+
+-- What a function that reads takes: any optic, at the functor that reads.
+type Getting r s a = (a -> Const r a) -> s -> Const r s
+
+-- What a function that changes takes: any optic, at the functor that changes.
+type ASetter s t a b = (a -> Id b) -> s -> Id t
+
+type ASetter' s a = ASetter s s a a
+
+-- What review takes: a prism or an iso, the other way round.
+type AReview t b = Tagged b (Id b) -> Tagged t (Id t)
+
+-- What from and withIso take: an iso, taken apart.
+type AnIso s t a b = Exchange a b a (Id b) -> Exchange a b s (Id t)
+
+-- What withPrism and matching take: a prism, taken apart.
+type APrism s t a b = Market a b a (Id b) -> Market a b s (Id t)
+
+-- The functor that changes: what is done to the part is done.
+newtype Id a = Id a
+
+runId :: Id a -> a
+runId (Id a) = a
+
+instance Functor Id where
+  fmap f (Id a) = Id (f a)
+
+instance Applicative Id where
+  pure a = Id a
+  Id f <*> Id a = Id (f a)
+
+-- Something that goes from a to b, which can be given what comes before
+-- and after it: functions, and the profunctors prisms and isos are made of.
+class Profunctor p where
+  dimap :: (a -> b) -> (c -> d) -> p b c -> p a d
+
+-- One that can also go through the Right of an Either, leaving the Left.
+class Profunctor p => Choice p where
+  right' :: p a b -> p (Either c a) (Either c b)
+
+instance Profunctor (->) where
+  dimap f g h = \a -> g (h (f a))
+
+instance Choice (->) where
+  right' f e = case e of
+    Left c -> Left c
+    Right a -> Right (f a)
+
+-- A b, as if made from an s: a prism used backwards, to build (review).
+newtype Tagged s b = Tagged b
+
+instance Profunctor Tagged where
+  dimap _ g (Tagged b) = Tagged (g b)
+
+instance Choice Tagged where
+  right' (Tagged b) = Tagged (Right b)
+
+-- An iso's two ways, as functions (withIso, from).
+data Exchange a b s t = Exchange (s -> a) (b -> t)
+
+instance Profunctor (Exchange a b) where
+  dimap f g (Exchange sa bt) = Exchange (\s -> sa (f s)) (\b -> g (bt b))
+
+-- A prism's two ways, as functions (withPrism, matching): how to build,
+-- and how to take apart.
+data Market a b s t = Market (b -> t) (s -> Either t a)
+
+instance Profunctor (Market a b) where
+  dimap f g (Market bt seta) = Market (\b -> g (bt b)) (\s -> case seta (f s) of
+    Left t -> Left (g t)
+    Right a -> Right a)
+
+instance Choice (Market a b) where
+  right' (Market bt seta) = Market (\b -> Right (bt b)) (\cs -> case cs of
+    Left c -> Left (Left c)
+    Right s -> case seta s of
+      Left t -> Left (Right t)
+      Right a -> Right a)
+
+-- Making them ---------------------------------------------------------------------------
+
+-- From a function that reads the part and one that puts it back.
+--
+--   lens (.x) (\p v -> p { x = v }) is #x
+lens :: (s -> a) -> (s -> b -> t) -> Lens s t a b
+lens get put f s = fmap (put s) (f (get s))
+
+-- From the two ways.
+--
+--   iso (\c -> c * 9 / 5 + 32) (\f -> (f - 32) * 5 / 9)
+iso :: (s -> a) -> (b -> t) -> Iso s t a b
+iso sa bt = dimap sa (fmap bt)
+
+-- From how to build an s, and how to take an a out of one, or say what
+-- the s is when it has none (as a t).
+prism :: (b -> t) -> (s -> Either t a) -> Prism s t a b
+prism bt seta p = dimap seta (either pure (fmap bt)) (right' p)
+
+-- The same, for a prism that keeps the type.
+prism' :: (b -> s) -> (s -> Maybe a) -> Prism s s a b
+prism' bs sma = prism bs (\s -> maybe (Left s) Right (sma s))
+
+-- A getter of what the function gives.
+--
+--   view (_1 . to length) ("abc", 'x')   -- 3
+to :: (s -> a) -> Getter s a
+to k f s = case f (k s) of
+  Const r -> Const r
+
+-- Every element of a Foldable, as a fold.
+folded :: Foldable t => Fold (t a) a
+folded f xs = Const (foldMap (\a -> getConst (f a)) xs)
+
+-- A setter from a function that changes the parts with the one given, as
+-- fmap does.
+sets :: ((a -> b) -> s -> t) -> Setter s t a b
+sets g f s = Id (g (\a -> runId (f a)) s)
+
+-- Reading -------------------------------------------------------------------------------
+
+-- The part: of a lens, the one there is; of a traversal or a fold, all of
+-- them joined with <> (so of a Monoid).
+view :: Getting a s a -> s -> a
+view l s = getConst (l Const s)
+
+-- The function, on the part.
+views :: Getting r s a -> (a -> r) -> s -> r
+views l f s = getConst (l (\a -> Const (f a)) s)
+
+-- Every part, in order.
+toListOf :: Getting [a] s a -> s -> [a]
+toListOf l s = getConst (l (\a -> Const [a]) s)
+
+-- The first part, if there is one.
+preview :: Getting (First a) s a -> s -> Maybe a
+preview l s = getFirst (getConst (l (\a -> Const (First (Just a))) s))
+
+firstOf :: Getting (First a) s a -> s -> Maybe a
+firstOf l s = preview l s
+
+lastOf :: Getting (Last a) s a -> s -> Maybe a
+lastOf l s = getLast (getConst (l (\a -> Const (Last (Just a))) s))
+
+-- Whether there is a part.
+has :: Getting (First a) s a -> s -> Bool
+has l s = case preview l s of
+  Just _ -> True
+  Nothing -> False
+
+hasn't :: Getting (First a) s a -> s -> Bool
+hasn't l s = not (has l s)
+
+foldMapOf :: Getting r s a -> (a -> r) -> s -> r
+foldMapOf l f s = views l f s
+
+foldrOf :: Getting [a] s a -> (a -> b -> b) -> b -> s -> b
+foldrOf l f z s = Prelude.foldr (\a acc -> f a acc) z (toListOf l s)
+
+sumOf :: Num a => Getting [a] s a -> s -> a
+sumOf l s = sum (toListOf l s)
+
+productOf :: Num a => Getting [a] s a -> s -> a
+productOf l s = product (toListOf l s)
+
+lengthOf :: Getting [a] s a -> s -> Int
+lengthOf l s = length (toListOf l s)
+
+nullOf :: Getting (First a) s a -> s -> Bool
+nullOf l s = hasn't l s
+
+anyOf :: Getting [a] s a -> (a -> Bool) -> s -> Bool
+anyOf l p s = any p (toListOf l s)
+
+allOf :: Getting [a] s a -> (a -> Bool) -> s -> Bool
+allOf l p s = all p (toListOf l s)
+
+elemOf :: Eq a => Getting [a] s a -> a -> s -> Bool
+elemOf l x s = elem x (toListOf l s)
+
+-- The first part that is such.
+findOf :: Getting [a] s a -> (a -> Bool) -> s -> Maybe a
+findOf l p s = find p (toListOf l s)
+
+maximumOf :: Ord a => Getting [a] s a -> s -> Maybe a
+maximumOf l s = maximum (toListOf l s)
+
+minimumOf :: Ord a => Getting [a] s a -> s -> Maybe a
+minimumOf l s = minimum (toListOf l s)
+
+-- Changing ------------------------------------------------------------------------------
+
+-- The function, on every part.
+over :: ASetter s t a b -> (a -> b) -> s -> t
+over l f s = runId (l (\a -> Id (f a)) s)
+
+-- Every part, this value.
+set :: ASetter s t a b -> b -> s -> t
+set l b s = runId (l (\_ -> Id b) s)
+
+-- An action on every part, in order, and the whole with what they give:
+-- traverseOf traversed is traverse.
+traverseOf :: ((a -> f b) -> s -> f t) -> (a -> f b) -> s -> f t
+traverseOf l f s = l f s
+
+forOf :: ((a -> f b) -> s -> f t) -> s -> (a -> f b) -> f t
+forOf l s f = l f s
+
+-- Building ------------------------------------------------------------------------------
+
+-- An s, built from an a through a prism or an iso: review _Just 3 is Just 3.
+review :: AReview t b -> b -> t
+review l b = case l (Tagged (Id b)) of
+  Tagged (Id t) -> t
+
+-- The iso the other way round.
+from :: AnIso s t a b -> Iso b a t s
+from l = withIso l (\sa bt -> iso bt sa)
+
+-- An iso's two ways, given to the function.
+withIso :: AnIso s t a b -> ((s -> a) -> (b -> t) -> r) -> r
+withIso l k = case l (Exchange (\a -> a) Id) of
+  Exchange sa bt -> k sa (\b -> runId (bt b))
+
+-- A prism's two ways, given to the function.
+withPrism :: APrism s t a b -> ((b -> t) -> (s -> Either t a) -> r) -> r
+withPrism l k = case l (Market Id Right) of
+  Market bt seta -> k (\b -> runId (bt b)) (\s -> case seta s of
+    Left t -> Left (runId t)
+    Right a -> Right a)
+
+-- The a, if the prism's s has one, or the s as a t.
+matching :: APrism s t a b -> s -> Either t a
+matching l s = withPrism l (\_ seta -> seta s)
+
+-- Optics --------------------------------------------------------------------------------
+
+-- A pair's first and second.
+_1 :: Lens (a, c) (b, c) a b
+_1 f (a, c) = fmap (\b -> (b, c)) (f a)
+
+_2 :: Lens (c, a) (c, b) a b
+_2 f (c, a) = fmap (\b -> (c, b)) (f a)
+
+-- Both of a pair of one type.
+both :: Traversal (a, a) (b, b) a b
+both f (x, y) = (,) <$> f x <*> f y
+
+-- Every element of a Traversable.
+traversed :: Traversable t => Traversal (t a) (t b) a b
+traversed f xs = traverse f xs
+
+-- Every element of a Functor, to change.
+mapped :: Functor g => Setter (g a) (g b) a b
+mapped f xs = Id (fmap (\a -> runId (f a)) xs)
+
+-- The parts that are such: over (traversed . filtered even) (* 10).
+filtered :: (a -> Bool) -> Traversal' a a
+filtered p f a = if p a then f a else pure a
+
+-- The first element of a list, and the last, if there is one.
+_head :: Traversal' [a] a
+_head f xs = case xs of
+  [] -> pure []
+  x : rest -> fmap (\y -> y : rest) (f x)
+
+_last :: Traversal' [a] a
+_last f xs = case reverse xs of
+  [] -> pure []
+  x : rest -> fmap (\y -> reverse (y : rest)) (f x)
+
+_Just :: Prism (Maybe a) (Maybe b) a b
+_Just = prism Just (\m -> case m of
+  Just a -> Right a
+  Nothing -> Left Nothing)
+
+_Nothing :: Prism' (Maybe a) ()
+_Nothing = prism' (\_ -> Nothing) (\m -> case m of
+  Nothing -> Just ()
+  Just _ -> Nothing)
+
+_Left :: Prism (Either a c) (Either b c) a b
+_Left = prism Left (\e -> case e of
+  Left a -> Right a
+  Right c -> Left (Right c))
+
+_Right :: Prism (Either c a) (Either c b) a b
+_Right = prism Right (\e -> case e of
+  Right a -> Right a
+  Left c -> Left (Left c))
+
+-- A Maybe a as an a, with Nothing as this value, both ways: in a map of
+-- counts, over (at k . non 0) (+ 1) adds one to a count that may not be
+-- there, and a count of 0 leaves the map.
+non :: Eq a => a -> Iso' (Maybe a) a
+non d = iso (\m -> case m of
+  Just a -> a
+  Nothing -> d) (\a -> if a == d then Nothing else Just a)
+
+-- The element at an index or key, if there is one.
+class Ixed m k a | m -> k a where
+  ix :: k -> Traversal' m a
+
+instance Ixed [a] Int a where
+  ix i f xs = case splitAt i xs of
+    (before, x : after) | i >= 0 -> fmap (\y -> before ++ y : after) (f x)
+    _ -> pure xs
+
+instance Ord k => Ixed (Map k v) k v where
+  ix k f m = case Map.lookup k m of
+    Just v -> fmap (\v' -> Map.insert k v' m) (f v)
+    Nothing -> pure m
+
+instance Ixed (Seq a) Int a where
+  ix i f s = case Seq.lookup i s of
+    Just x -> fmap (\y -> Seq.update i y s) (f x)
+    Nothing -> pure s
+
+instance Ixed (Vector a) Int a where
+  ix i f v = case v Vector.!? i of
+    Just x -> fmap (\y -> Vector.imap (\j z -> if j == i then y else z) v) (f x)
+    Nothing -> pure v
+
+-- The value at a key, there or not: set (at k) Nothing deletes it.
+class At m k a | m -> k a where
+  at :: k -> Lens' m (Maybe a)
+
+instance Ord k => At (Map k v) k v where
+  at k f m = fmap (\r -> case r of
+    Just v -> Map.insert k v m
+    Nothing -> Map.delete k m) (f (Map.lookup k m))
+
+-- In a state monad ----------------------------------------------------------------------
+
+-- The part of the state.
+use :: MonadState s m => Getting a s a -> m a
+use l = gets (view l)
+
+uses :: MonadState s m => Getting r s a -> (a -> r) -> m r
+uses l f = gets (views l f)
+
+-- The part of the state, this value.
+assign :: MonadState s m => ASetter s s a b -> b -> m ()
+assign l b = modify (set l b)
+
+-- The function, on the part of the state.
+modifying :: MonadState s m => ASetter s s a b -> (a -> b) -> m ()
+modifying l f = modify (over l f)

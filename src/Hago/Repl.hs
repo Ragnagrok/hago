@@ -1059,6 +1059,11 @@ prettySType = go (0 :: Int)
     go p (STCon c ts) = paren (p > 1) (unwords (unqual c : map (go 2) ts))
     go p (STFun a b) = paren (p > 0) (go 1 a ++ " -> " ++ go 0 b)
     go p (STApp f xs) = paren (p > 1) (unwords (go 2 f : map (go 2) xs))
+    go p (STForall vs cx t) = paren (p > 0) ("forall " ++ unwords vs ++ ". " ++ contextOfS cx ++ go 0 t)
+    contextOfS cx = case [unwords (unqual c : map (go (2 :: Int)) ts) | (c, ts) <- cx] of
+      [] -> ""
+      [c] -> c ++ " => "
+      cs -> "(" ++ intercalate ", " cs ++ ") => "
     paren True x = "(" ++ x ++ ")"
     paren False x = x
 

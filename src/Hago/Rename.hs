@@ -340,6 +340,7 @@ rnType sc = \case
   STCon c ts -> STCon <$> resolveType sc c <*> mapM (rnType sc) ts
   STFun a b -> STFun <$> rnType sc a <*> rnType sc b
   STApp h ts -> STApp <$> rnType sc h <*> mapM (rnType sc) ts
+  STForall vs ctx t -> STForall vs <$> rnContext sc ctx <*> rnType sc t
 
 -- Expressions -----------------------------------------------------------------------
 

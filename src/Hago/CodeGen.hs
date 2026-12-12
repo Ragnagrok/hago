@@ -2927,8 +2927,13 @@ fuseFoldrLazy ctx0 t k0 z xs0 = do
             SYield h _ -> do
               h' <- genExpr c' h
               tl <- freshName "t"
+              -- the cell and its tail's thunk, one allocation, as map's
+              let cellT = "Cons[" ++ goTy ctx (elemOf res) ++ "]"
               pure [ tl ++ " := " ++ c ++ ".F1"
-                   , "return &Cons[" ++ goTy ctx (elemOf res) ++ "]{" ++ h' ++ ", rt_lazy(func() " ++ resT ++ " { return " ++ go ++ "(" ++ tl ++ ".force()) })}" ]
+                   , "hg_c := &struct{ c " ++ cellT ++ "; t1 rt_thunk[" ++ resT ++ "] }{c: " ++ cellT ++ "{F0: " ++ h'
+                       ++ "}, t1: rt_thunk[" ++ resT ++ "]{f: func() " ++ resT ++ " { return " ++ go ++ "(" ++ tl ++ ".force()) }}}"
+                   , "hg_c.c.F1 = &hg_c.t1"
+                   , "return &hg_c.c" ]
             SIf cond a b -> do
               cond' <- genExpr c' cond
               as <- step c' a

@@ -1,0 +1,9 @@
+-- expects: the type synonym Lens has a forall, so it can only be a signature's whole type
+type Lens s a = forall f. Functor f => (a -> f a) -> s -> f s
+
+-- a lens taken as an argument would be a rank-2 type
+twice :: Lens s Int -> s -> s
+twice l s = s
+
+main :: IO ()
+main = print 1

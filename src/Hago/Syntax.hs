@@ -46,6 +46,9 @@ data SType
   | STCon Name [SType]
   | STFun SType SType
   | STApp SType [SType]   -- ^ a type variable applied to arguments, as in @m a@
+  | STForall [Name] Context SType
+    -- ^ @forall f. Functor f => t@: only the body of a type synonym, which goes
+    -- to the top of the signature it is used in (see Hago.Expand)
   deriving (Eq, Show, Data)
 
 data Pat

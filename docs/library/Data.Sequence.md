@@ -16,6 +16,7 @@ Its source is [`lib/Data/Sequence.hgo`](../../lib/Data/Sequence.hgo).
 ```haskell
 data Seq a
 
+instance Ixed (Seq a) Int a  -- in Control.Lens
 instance Eq a => Eq (Seq a)
 instance Foldable Seq
 instance Functor Seq

@@ -1,0 +1,21 @@
+Just 1.0
+Just (Shape {name = "a", center = Point {x = 1.0, y = 20.0}, tags = ["red"]})
+Just (Shape {name = "renamed", center = Point {x = 1.0, y = 2.0}, tags = ["red"]})
+Box {contents = "now a string", label = "b"}
+(5.0,Point {x = 6.0, y = 8.0})
+[1.0,3.0,5.0]
+(12.0,3)
+["a","untagged","c"]
+((2,4),['b'],[1,2,3])
+(Just "red",False,Just 5.0)
+(True,Just (Point {x = 3.0, y = 4.0}))
+(3,[1,0,2],[3])
+(Just 2,([2,4],'x'),'y')
+([(-1,'a')],[1,2,4])
+(Just 'x',Nothing,Right 'r')
+([Just 2,Nothing,Just 4],True)
+(Right 'a',Left (Right 2))
+(100.0,32.0,212.0,68.0)
+(Just 1,[("a",1),("b",2),("c",3)],[("b",2)])
+([("a",1),("b",2),("z",5)],Just 2,[("a",1),("b",200)])
+Game {score = 10, players = fromList [("ana",3),("bo",8),("cy",1)]}

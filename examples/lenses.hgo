@@ -1,0 +1,71 @@
+-- Lenses, traversals, prisms and isos (Control.Lens), with the lens of each
+-- field written #name.
+import Control.Lens
+import Control.Monad.State
+import qualified Data.Map as Map
+
+data Point = Point {x :: Double, y :: Double}
+  deriving (Show)
+
+data Shape = Shape {name :: String, center :: Point, tags :: [String]}
+  deriving (Show)
+
+data Box a = Box {contents :: a, label :: String}
+  deriving (Show)
+
+-- a lens of one's own, from a getter and a setter
+norm :: Lens' Point Double
+norm = lens (\p -> sqrt (p.x * p.x + p.y * p.y)) (\p r -> let k = r / sqrt (p.x * p.x + p.y * p.y) in Point (p.x * k) (p.y * k))
+
+celsius :: Iso' Double Double
+celsius = iso (\f -> (f - 32) * 5 / 9) (\c -> c * 9 / 5 + 32)
+
+shapes :: [Shape]
+shapes =
+  [ Shape {name = "a", center = Point 1 2, tags = ["red"]}
+  , Shape {name = "b", center = Point 3 4, tags = []}
+  , Shape {name = "c", center = Point 5 6, tags = ["blue", "big"]} ]
+
+-- state through lenses
+data Game = Game {score :: Int, players :: Map.Map String Int}
+  deriving (Show)
+
+turn :: State Game ()
+turn = do
+  modifying #score (+ 10)
+  assign (#players . at "ana") (Just 3)
+  modifying (#players . ix "bo") (* 2)
+  s <- use #score
+  when (s > 5) (modifying (#players . at "cy" . non 0) (+ 1))
+
+main :: IO ()
+main = do
+  let s = head shapes
+  -- lenses
+  print (fmap (view (#center . #x)) s)
+  print (fmap (over (#center . #y) (* 10)) s)
+  print (fmap (set #name "renamed") s)
+  print (set #contents "now a string" (Box {contents = 1 :: Int, label = "b"}))
+  print (view norm (Point 3 4), set norm 10 (Point 3 4))
+  -- traversals and folds
+  print (toListOf (traversed . #center . #x) shapes)
+  print (sumOf (traversed . #center . #y) shapes, lengthOf (traversed . #tags . traversed) shapes)
+  print (map (view #name) (over (traversed . filtered (\sh -> null sh.tags)) (set #name "untagged") shapes))
+  print (over both (* 2) (1, 2), toListOf (ix 1 . _2) [(1, 'a'), (2, 'b')], set (ix 5) 0 [1, 2, 3])
+  print (preview (traversed . #tags . _head) shapes, has (ix 3) shapes, maximumOf (traversed . #center . #x) shapes)
+  print (anyOf (traversed . #name) (== "c") shapes, findOf (traversed . #center) (\p -> p.x > 2) shapes)
+  print (view (to length) [1, 2, 3], views (traversed . #tags) (\t -> [length t]) shapes, toListOf folded (Just 3))
+  print (over mapped (+ 1) (Just 1), over (_1 . mapped) (* 2) ([1, 2], 'x'), view _2 (1, 'y'))
+  print (over (_head . _1) negate [(1, 'a')], over _last (+ 1) [1, 2, 3])
+  -- prisms
+  print (preview _Just (Just 'x'), preview _Left (Right 2 :: Either Int Int), review _Right 'r' :: Either () Char)
+  print (over (traversed . _Just) (+ 1) [Just 1, Nothing, Just 3], has _Nothing (Nothing :: Maybe Int))
+  print (matching _Left (Left 'a' :: Either Char Int), matching _Left (Right 2 :: Either Char Int))
+  -- isos
+  print (view celsius 212, review celsius 0, view (from celsius) 100, over celsius (+ 10) 50)
+  -- maps
+  let m = Map.fromList [("a", 1), ("b", 2)]
+  print (view (at "a") m, Map.toList (set (at "c") (Just 3) m), Map.toList (set (at "a") Nothing m))
+  print (Map.toList (over (at "z" . non 0) (+ 5) m), preview (ix "b") m, Map.toList (over (ix "b") (* 100) m))
+  -- state
+  print (execState turn Game {score = 0, players = Map.fromList [("bo", 4)]})

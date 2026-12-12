@@ -119,6 +119,7 @@ describe = \case
   TChar c -> "character " ++ show c
   TStr s -> "string " ++ show s
   TProj s -> "field access ." ++ s
+  TLabel s -> "the lens #" ++ s
   TSpecial s -> show s
   TKey k -> show k
   TOpenN _ _ -> "layout"
@@ -171,6 +172,21 @@ varSym :: Parser Name
 varSym = satisfyT f <?> "operator"
   where f (TVarSym s) = Just s
         f _ = Nothing
+
+fieldLabel :: Parser Name
+fieldLabel = satisfyT f <?> "a field's lens"
+  where f (TLabel s) = Just s
+        f _ = Nothing
+
+-- | #name: the lens of the field name, of any record that has it, as
+-- Control.Lens's lens (.name) (\r v -> r { name = v }) would be, written
+-- out so that no import is needed:
+-- \f r -> fmap (\v -> r { name = v }) (f r.name).
+fieldLens :: Name -> Expr
+fieldLens x =
+  ELam [PVar "_lensF", PVar "_lensR"]
+    (EApp (EApp (EVar "Prelude.fmap") (ELam [PVar "_lensV"] (ERecUpd (EVar "_lensR") [(x, EVar "_lensV")] [])))
+      (EApp (EVar "_lensF") (EField (EVar "_lensR") x [])))
 
 proj :: Parser Name
 proj = satisfyT f <?> "field access"
@@ -354,6 +370,7 @@ gadtDecl l name params = do
       STCon _ ts -> concatMap stypeVars ts
       STFun a b -> stypeVars a ++ stypeVars b
       STApp h ts -> stypeVars h ++ concatMap stypeVars ts
+      STForall vs ctx t -> filter (`notElem` vs) (concatMap stypeVars (t : concatMap snd ctx))
 
 plainData :: Loc -> Name -> [Name] -> Bool -> Parser Decl
 plainData l name params nt = do
@@ -371,7 +388,18 @@ typeDecl = do
   name <- conId <?> "the type's name"
   params <- many varId
   key "="
-  DType name params <$> pType
+  DType name params <$> (forallType <|> pType)
+
+-- | forall f. Functor f => (a -> f b) -> s -> f t, a synonym's body.
+forallType :: Parser SType
+forallType = do
+  try (varId >>= \v -> if v == "forall" then pure () else fail "forall")
+  vs <- many1 varId
+  dot
+  ctx <- context
+  STForall vs ctx <$> pType
+  where
+    dot = key "." <?> "a dot after the variables"
 
 contextInExpr :: String
 contextInExpr = "a signature in an expression has no context in Hago: give the type itself, as in (3 :: Int), \
@@ -827,6 +855,7 @@ aExpr = do
     -- a hole: the type checker says what goes there
     , (EVar "_" <$ key "_") <?> "identifier"
     , ECon <$> conId
+    , fieldLens <$> fieldLabel
     , ELit <$> literal
     , special "[" *> listExpr
     , special "(" *> parenExpr

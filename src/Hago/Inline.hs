@@ -213,6 +213,24 @@ app ret d f as0 = case f of
     r <- bindArgs (zip ps' now) b
     case r of
       Just b' -> simpAt (ret && null later) (d + 1) b' >>= \b'' -> app ret d b'' later
+      -- the arguments in variables, computed once and in order, as the call
+      -- would: Go statements instead of a function made and called there
+      Nothing | null later, CLam _ rt _ <- f ->
+        CLet [CBind p t (arityOf a) a | ((p, t), a) <- zip ps' now] <$> simpAt ret (d + 1) b <*> pure rt
+      Nothing -> pure (CApp f as)
+  -- given fewer arguments than it takes, all of them values (as a lens is
+  -- given the function to apply to the part, by (.)): the lambda that takes
+  -- the rest, with those in place, since nothing is computed when they are
+  -- given
+  CLam ps r _ | length as < length ps, all (\a -> atomic a || value a) as -> do
+    let bs = coreBinders f
+        clean = length bs == S.size (S.fromList bs) && S.disjoint (S.fromList bs) (S.fromList (concatMap coreRefs as))
+    (ps', b) <- lamParts <$> if clean then pure f else freshen f
+    let (now, rest) = splitAt (length as) ps'
+    res <- bindArgs (zip now as) (CLam rest r b)
+    case res of
+      Just (CLam rest' r' b') -> CLam rest' r' <$> simpAt True (d + 1) b'
+      Just e -> pure e
       Nothing -> pure (CApp f as)
   CVar x (Inst ts _) _ | d < 8 -> do
     cands <- gets sCands
@@ -417,7 +435,21 @@ lamParts = \case
 -- them can be (see the module's comment). The parameters are fresh names,
 -- bound nowhere else.
 bindArgs :: [((Name, Type), CExpr)] -> CExpr -> M (Maybe CExpr)
-bindArgs pas body
+bindArgs pas0 body0 = bindArgs' pas body
+  where
+    -- a suspension forced, given to a parameter the body only suspends
+    -- again (ys in the lazy tail of y : ys): the suspension itself, not
+    -- forced now. It is computed when the tail is, or never: less, never
+    -- more, as fusion leaves out the element after the last one taken.
+    resuspended = [(p, v) | ((p, _), CForce v@(CVar _ _ _)) <- pas0, onlySuspended p]
+    onlySuspended p = uses p body0 >= 1 && uses p body0 == length [() | CDelay _ (CVar x _ _) <- everything body0, x == p]
+    body = foldr (\(p, v) -> everywhere (\case
+      CDelay _ (CVar x _ _) | x == p -> v
+      e -> e)) body0 resuspended
+    pas = [pa | pa@((p, _), _) <- pas0, p `notElem` map fst resuspended]
+
+bindArgs' :: [((Name, Type), CExpr)] -> CExpr -> M (Maybe CExpr)
+bindArgs' pas body
   | all ok pas && length heavy <= 1 || forwards =
       pure (Just (substVars (M.fromList [(p, a) | ((p, _), a) <- pas]) body))
   | otherwise = pure Nothing
@@ -446,6 +478,12 @@ bindArgs pas body
       | CLam {} <- a = uses p body <= 1
       | value a = uses p body <= 1 && not (underLam p body)
       | otherwise = uses p body == 1 && not (underLam p body) && not (inDo p body)
+
+-- | How many parameters a value bound to a variable takes.
+arityOf :: CExpr -> Int
+arityOf = \case
+  CLam ps _ _ -> length ps
+  _ -> 0
 
 -- | A variable or a literal: copying it costs nothing.
 atomic :: CExpr -> Bool

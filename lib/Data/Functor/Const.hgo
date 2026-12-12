@@ -1,0 +1,24 @@
+-- The functor that holds a value of another type and none of its own: fmap
+-- leaves it as it is. Reading through a lens is mapping into one
+-- (Control.Lens's view), and its Applicative, over a Monoid, collects what
+-- a traversal reads.
+module Data.Functor.Const (Const (..), getConst) where
+
+newtype Const r a = Const r
+  deriving (Eq, Ord, Show)
+
+getConst :: Const r a -> r
+getConst (Const r) = r
+
+instance Functor (Const r) where
+  fmap _ (Const r) = Const r
+
+instance Monoid r => Applicative (Const r) where
+  pure _ = Const mempty
+  Const a <*> Const b = Const (a <> b)
+
+instance Foldable (Const r) where
+  foldr _ z _ = z
+
+instance Traversable (Const r) where
+  traverse _ (Const r) = pure (Const r)

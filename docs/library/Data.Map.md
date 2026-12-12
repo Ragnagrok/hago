@@ -19,6 +19,8 @@ Its source is [`lib/Data/Map.hgo`](../../lib/Data/Map.hgo).
 ```haskell
 data Map k v
 
+instance Ord k => At (Map k v) k v  -- in Control.Lens
+instance Ord k => Ixed (Map k v) k v  -- in Control.Lens
 instance (Eq k, Eq v) => Eq (Map k v)
 instance Foldable (Map k)
 instance Functor (Map k)

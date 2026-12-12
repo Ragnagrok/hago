@@ -1,0 +1,20 @@
+import Control.Lens
+
+data Point = Point {x :: Double, y :: Double}
+
+data Particle = Particle {pos :: Point, vel :: Point}
+
+-- every particle moved by its velocity, through lenses
+step :: [Particle] -> [Particle]
+step = over traversed (\p -> over (#pos . #x) (+ view (#vel . #x) p) (over (#pos . #y) (+ view (#vel . #y) p) p))
+
+particles :: [Particle]
+particles = [Particle (Point (fromIntegral i) 0) (Point 1 (fromIntegral (i `mod` 7))) | i <- [1 .. 5000 :: Int]]
+
+run :: Int -> [Particle] -> [Particle]
+run n ps = if n == 0 then ps else run (n - 1) (step ps)
+
+main :: IO ()
+main = do
+  let ps = run 2000 particles
+  print (sumOf (traversed . #pos . #x) ps, sumOf (traversed . #pos . #y) ps)

@@ -13,6 +13,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Control.Concurrent.Async](Control.Concurrent.Async.md) | Running actions at the same time and waiting for their results, without handling threads: async starts one, wait gives its result. |
 | [Control.Concurrent.Channel](Control.Concurrent.Channel.md) | Go's channels. |
 | [Control.Exception](Control.Exception.md) | Failures and cleanup. |
+| [Control.Lens](Control.Lens.md) | Lenses and the rest of the optics, as Haskell's lens library has them, by name (view, over, set), without its operators. |
 | [Control.Monad](Control.Monad.md) | Functions on monads beyond the Prelude's (which has when, unless, join, guard, forever, mapM_, forM_ and sequence, and which this module also exports, so that importing it works as it does in Haskell). |
 | [Control.Monad.Except](Control.Monad.Except.md) | Errors over any monad, and the MonadError class, as in mtl. |
 | [Control.Monad.Reader](Control.Monad.Reader.md) | An environment over any monad, and the MonadReader class, as in mtl. |
@@ -29,6 +30,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Data.Complex](Data.Complex.md) | Complex numbers, as Haskell's Data.Complex: x :+ y is x + iy, of any RealFloat (Double or Float). |
 | [Data.Encoding](Data.Encoding.md) | Writing any bytes with a few safe characters, and back: base64 (RFC 4648, with padding) and hexadecimal. |
 | [Data.Foldable](Data.Foldable.md) | Foldable and its functions, as Haskell's Data.Foldable: all of them are the Prelude's, so this module only gives them under that name, with foldl' (which is foldl: Hago computes as it goes). |
+| [Data.Functor.Const](Data.Functor.Const.md) | The functor that holds a value of another type and none of its own: fmap leaves it as it is. |
 | [Data.Functor.Identity](Data.Functor.Identity.md) | The identity monad, trampolined: it runs on the same machinery as IO, so a long chain of binds runs in constant stack, and so does every transformer over it (State s is StateT s Identity). |
 | [Data.HashTable](Data.HashTable.md) | Mutable hash tables, on Go's maps: insert, lookup and delete in constant time on average. |
 | [Data.IORef](Data.IORef.md) | Mutable references in IO. |

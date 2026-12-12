@@ -100,6 +100,7 @@ stypeVars = nub . go
     go (STCon _ ts) = concatMap go ts
     go (STFun a b) = go a ++ go b
     go (STApp h ts) = go h ++ concatMap go ts
+    go (STForall vs _ t) = filter (`notElem` vs) (go t)
 
 -- | How many arguments each type variable takes: those it is applied to, or
 -- those that the parameter of the data type it is given to takes.
@@ -112,6 +113,7 @@ stypeArities kinds = go
       STCon c ts -> M.unionsWith max ([M.singleton v k | (STVar v, k) <- zip ts (M.findWithDefault [] c kinds), k > 0] ++ map go ts)
       STFun a b -> M.unionWith max (go a) (go b)
       STVar _ -> M.empty
+      STForall _ _ t -> go t
 
 -- | The parameters' kinds of the data types, with those known already: a
 -- type's follow from those it uses, itself too, so until nothing changes.
@@ -135,6 +137,7 @@ kindError env whole = go whole
       STApp h ts -> firstJust (go h : map go ts)
       STFun a b -> firstJust [at Nothing 0 a, at Nothing 0 b, go a, go b]
       STVar _ -> Nothing
+      STForall _ _ b -> go b
     at c want t
       | have == want = Nothing
       | want == 0 = Just (shown ++ " still takes " ++ count have ++ ", and " ++ maybe "here goes a type" (\c' -> unqual c' ++ " takes a type there") c)
@@ -160,6 +163,8 @@ fromSType env vars = \st -> do
     go (STVar v) = maybe (throw ("type variable not in scope: " ++ v)) pure (M.lookup v vars)
     go (STFun a b) = TFun <$> go a <*> go b
     go (STApp h ts) = foldl tApp <$> go h <*> mapM go ts
+    -- Hago.Expand takes every forall to the top of its signature, or refuses it
+    go (STForall {}) = throw "internal: a forall inside a type"
     go (STCon c ts) = case M.lookup c (envTypes env) of
       Nothing -> do
         spelt <- gets (snd . stSpellings)

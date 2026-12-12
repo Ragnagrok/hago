@@ -280,6 +280,11 @@ stype = go (0 :: Int)
       STCon c ts -> paren (p > 1) (unwords (unqual c : map (go 2) ts))
       STApp f ts -> paren (p > 1) (unwords (go 2 f : map (go 2) ts))
       STFun a b -> paren (p > 0) (go 1 a ++ " -> " ++ go 0 b)
+      STForall vs ctx t -> paren (p > 0) ("forall " ++ unwords vs ++ ". " ++ contextOf ctx ++ go 0 t)
+    contextOf ctx = case [unwords (unqual c : map (go (2 :: Int)) ts) | (c, ts) <- ctx] of
+      [] -> ""
+      [c] -> c ++ " => "
+      cs -> "(" ++ intercalate ", " cs ++ ") => "
     paren b s = if b then "(" ++ s ++ ")" else s
 
 isOperator :: Name -> Bool

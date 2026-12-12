@@ -53,6 +53,8 @@ progs=(
   "frequencies of 1M, Data.Map|examples/frequencies.hgo|1000000 map"
   "typed interpreter, tagless final|bench/interp-tagless.hgo|"
   "the same, a tree and a Value|bench/interp-value.hgo|"
+  "particles moved through lenses|bench/lens-particles.hgo|"
+  "the same with record updates|bench/lens-particles-hand.hgo|"
 )
 
 for p in "${progs[@]}"; do

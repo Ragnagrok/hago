@@ -9,7 +9,7 @@
 #   bench/ghc/run.sh            # the hago of this tree, and ghc -O2
 #   bench/ghc/run.sh HAGO       # another hago
 #
-# It needs GHC with cabal; vector, hashtables and parallel are installed
+# It needs GHC with cabal; vector, hashtables, parallel and microlens are installed
 # into a package environment of its own (from Hackage the first time).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
@@ -20,7 +20,7 @@ hago=$1
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 go run bench/json-input.go > "$work/input.json"
-cabal install -v0 --lib vector hashtables parallel --package-env "$work/env" || exit 1
+cabal install -v0 --lib vector hashtables parallel microlens --package-env "$work/env" || exit 1
 
 ghcBuild() { # name, flags...
   local n=$1; shift
@@ -62,6 +62,8 @@ progs=(
   "typed interpreter, tagless final|bench/interp-tagless.hgo|interp-tagless||"
   "the same, a tree and a Value|bench/interp-value.hgo|interp-value||"
   "the same, a Value in Hago, a GADT in GHC|bench/interp-value.hgo|interp-gadt||"
+  "particles moved through lenses (microlens in GHC)|bench/lens-particles.hgo|lens-particles||"
+  "the same with record updates|bench/lens-particles-hand.hgo|lens-particles-hand||"
 )
 
 echo "| Program | Hago | | GHC | |"

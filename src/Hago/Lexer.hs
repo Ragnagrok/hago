@@ -16,6 +16,7 @@ data Tok
   | TChar Char
   | TStr String
   | TProj String      -- ^ @.x@ written tight against what precedes it: a field
+  | TLabel String     -- ^ @#x@, the lens of the field x (see 'labels')
   | TSpecial String   -- ^ ( ) [ ] , ; ` { }
   | TKey String       -- ^ keywords and reserved operators
   | TOpenN String Int -- ^ layout marker {n}, with the keyword that opened it
@@ -53,7 +54,7 @@ lexer src = filter ((/= TEnd) . tokVal) <$> lexerWithEnd src
 -- | The tokens, and last a TEnd right after the last one, where an error
 -- at the end of the input is reported.
 lexerWithEnd :: String -> Either String [Token]
-lexerWithEnd src = lambdaCase . fieldDots . bangs src <$> go (1, 1) 1 1 src
+lexerWithEnd src = lambdaCase . forallDots . labels . fieldDots . bangs src <$> go (1, 1) 1 1 src
   where
     -- e is the place right after the last token so far
     go :: (Int, Int) -> Int -> Int -> String -> Either String [Token]
@@ -298,6 +299,44 @@ fieldDots = go Nothing
       TProj s -> Just (length s + 1)
       TSpecial s | s `elem` [")", "]", "}", "("] -> Just 1
       _ -> Nothing
+
+-- | The dot of type T = forall f. ..., a key of its own: it binds, and is
+-- not the composition a dot elsewhere is.
+forallDots :: [Token] -> [Token]
+forallDots = \case
+  t@(Token _ _ (TKey "=")) : f@(Token _ _ (TVarId "forall")) : rest ->
+    let (vs, after) = span isVar rest
+     in case after of
+          d@(Token _ _ (TVarSym ".")) : more | not (null vs) -> t : f : vs ++ d {tokVal = TKey "."} : forallDots more
+          _ -> t : f : forallDots rest
+  t : rest -> t : forallDots rest
+  [] -> []
+  where
+    isVar = \case
+      Token _ _ (TVarId _) -> True
+      _ -> False
+
+-- | A # touching the name after it, and not what comes before, is a label,
+-- the lens of the field of that name: #name, (#pos . #x). a # b and a#b stay
+-- the operator #.
+labels :: [Token] -> [Token]
+labels = go Nothing
+  where
+    go prev (h : n : rest)
+      | TVarSym "#" <- tokVal h
+      , TVarId x <- tokVal n
+      , '.' `notElem` x
+      , tokLine n == tokLine h
+      , tokCol n == tokCol h + 1
+      , maybe True (not . touches h) prev =
+          let t = h {tokVal = TLabel x} in t : go (Just t) rest
+    go _ (t : rest) = t : go (Just t) rest
+    go _ [] = []
+    touches h p = tokLine p == tokLine h && tokCol p < tokCol h && case tokVal p of
+      TVarId s -> tokCol p + length s == tokCol h
+      TConId s -> tokCol p + length s == tokCol h
+      TSpecial s | s `elem` [")", "]", "}"] -> tokCol p + 1 == tokCol h
+      _ -> False
 
 -- | One (possibly escaped) character: value, characters consumed, rest.
 -- The escapes are the Report's (section 2.6): \n and its kind, \^A, the

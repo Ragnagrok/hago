@@ -172,6 +172,7 @@ functorHeads a = \case
   STCon _ ts -> concatMap (functorHeads a) ts
   STFun x y -> functorHeads a x ++ functorHeads a y
   STVar _ -> []
+  STForall _ _ t -> functorHeads a t
 
 mentions :: Name -> SType -> Bool
 mentions a = \case
@@ -179,6 +180,7 @@ mentions a = \case
   STCon _ ts -> any (mentions a) ts
   STFun x y -> mentions a x || mentions a y
   STApp h ts -> mentions a h || any (mentions a) ts
+  STForall vs _ t -> a `notElem` vs && mentions a t
 
 conFields :: ConDecl -> [(Bool, SType)]
 conFields (ConDecl _ fs _) = fs

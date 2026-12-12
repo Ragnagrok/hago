@@ -436,6 +436,8 @@ gap env n prev next ticks
   where
     rule p q
       | TProj _ <- q = 0
+      -- forall f. t
+      | q == TKey "." = 0
       -- braces keep the author's spaces: { x = 1 } and {x = 1} are both usual
       | p == TSpecial "{" || q == TSpecial "}" = written
       | isOpen p = if closesOnLine env n prev then 0 else written

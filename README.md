@@ -648,6 +648,42 @@ changes a type parameter (below) needs the type to be known.
 As in Haskell 98, an update can change a type parameter that only the updated fields mention:
 setting the `item` of a `Box Int` to a string gives a `Box String`.
 
+### Lenses
+
+`Control.Lens` has the optics of Haskell's lens library, by name and without its operators:
+lenses, traversals, folds, getters, setters, prisms and isos, all of them functions that compose
+with `(.)`, outermost first. `#name` is the lens of the field `name`, of any record that has it,
+so no `makeLenses` is needed:
+
+```haskell
+import Control.Lens
+
+over (#center . #x) (+ 1) circle             -- circle { center = circle.center { x = ... } }
+toListOf (traversed . #name) people          -- every name
+set (ix 2 . _1) 'z' [('a', 1), ('b', 2), ('c', 3)]
+over (#players . at "ana" . non 0) (+ 1) game -- a count that may not be there yet
+preview (traversed . #tags . _head) shapes   -- the first tag of all, if there is one
+review _Just 3                               -- Just 3
+modifying #score (+ 10)                      -- in a state monad: use, assign, modifying
+```
+
+They are van Laarhoven's: `type Lens s t a b = forall f. Functor f => (a -> f b) -> s -> f t`.
+A synonym like that is a type with a `forall`, which Hago takes only as a signature's whole
+type or what its arrows give in the end (`ix :: Int -> Traversal' [a] a`), where its variable
+and context go to the signature's; so a lens is an ordinary function with a `Functor`
+constraint, of rank 1. A function that takes one takes it at the functor it uses, as the lens
+library's do: `view` takes a `Getting`, `over` an `ASetter`. One that would use it both ways
+takes it twice.
+
+Each optic is copied for the functor it is used at (`Const` to read, `Id` to change), whose
+constructors are erased, and copied into the code that uses it, so a lens costs what the
+update it stands for does: moving 5,000 particles 2,000 times with `over traversed` and two
+lenses each takes the time of the same updates written with record syntax and `map`
+(`bench/lens-particles.hgo`).
+
+`#name` is a `#` touching the name after it and not what comes before; `a # b` and `a#b` stay
+an operator `#`. `examples/lenses.hgo` uses everything.
+
 ## Newtypes are free, and so is data with one field
 
 In a strict language, `newtype` means the same as `data` with one constructor and one strict
@@ -679,7 +715,11 @@ data Tree a = Leaf | Node (Tree a) a (Tree a)
 ```
 
 - **`type` synonyms** take parameters and can be exported. They must be given all their
-  arguments, and a synonym that refers to itself is an error.
+  arguments, and a synonym that refers to itself is an error. One can be a type with a
+  `forall` and a context (`type Lens s a = forall f. Functor f => (a -> f a) -> s -> f s`): it
+  can only be a signature's whole type, or what its arrows give in the end, and its variable
+  and context become the signature's (see [Lenses](#lenses)); anywhere else it would be a
+  rank-2 type, and the error says so.
 - **Guards** have several qualifiers, as in Haskell 2010: conditions, patterns
   (`| Just v <- Map.lookup k m, v > 10 = ...`) and `let`s; when one fails, the next guard is tried,
   then the next clause (`examples/pattern-guards.hgo`). The expression a pattern is matched

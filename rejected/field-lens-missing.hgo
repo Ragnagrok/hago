@@ -1,0 +1,7 @@
+-- expects: has no field age
+import Control.Lens
+
+data Person = Person {name :: String}
+
+main :: IO ()
+main = print (view #age (Person "ana"))

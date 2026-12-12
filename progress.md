@@ -1356,9 +1356,43 @@ Next, the language: what building real programs found missing, and what was talk
       `examples/properties.hgo`. 100,000 tests of a property that sorts a list: 0.87 s
       against GHC's QuickCheck's 0.35 s, nearly all of it the property (Hago's lists and
       `sort`), not the library. Left out: `CoArbitrary`, labels and coverage.
-- [ ] **Ideas for libraries, from the user:** lenses (simple ones, or van Laarhoven's at rank 1,
-      to see how well they inline) and FRP (events over goroutines and channels, or Yampa's
-      arrows at a fixed step, as Hög's update is).
+- [x] **Ideas for libraries, from the user:** FRP over goroutines is `Ragnagrok/hago-frp`
+      (2026-12-08), and lenses are `Control.Lens` (below).
+- [x] **Lenses** (2026-12-10), decided with the user: the whole of lens's optics, by name
+      without operators, and `#name` for a field. `Control.Lens`: `Lens`, `Traversal`, `Iso`,
+      `Prism`, `Getter`, `Fold`, `Setter`, `Getting`, `ASetter`, `AReview`, `AnIso`,
+      `APrism`; `lens`, `iso`, `prism`, `prism'`, `to`, `folded`, `sets`; `view`, `views`,
+      `toListOf`, `preview`, `has`, the `...Of` folds, `over`, `set`, `traverseOf`, `review`,
+      `from`, `withIso`, `withPrism`, `matching`; `_1`, `_2`, `both`, `traversed`, `mapped`,
+      `filtered`, `_head`, `_last`, `_Just`, `_Nothing`, `_Left`, `_Right`, `non`, `ix`
+      (lists, maps, `Seq`, `Vector`), `at` (maps); `use`, `uses`, `assign`, `modifying`.
+      `Data.Functor.Const` too. What it took:
+      - **Synonyms with a `forall` and a context** (`STForall`): only a signature's whole type
+        or what its arrows give in the end, where `Hago.Expand` takes the variables (renamed
+        apart) and the context to the signature's; elsewhere an error that names the synonym
+        (`rejected/forall-synonym-*.hgo`). No rank-2 types: a function that takes an optic
+        takes it at one functor.
+      - **`#name`**, a token of its own (`labels`), for `\f r -> fmap (\v -> r { name = v })
+        (f r.name)`, so the field classes make it work for any record with the field, and
+        updates that change a type.
+      - **Inlining**: a lambda given fewer arguments than it takes, all values, is the
+        lambda of the rest with those in place (a lens given its function by `(.)`); a lambda
+        applied to arguments that cannot be put in place binds them in a `let`, computed once
+        and in order, instead of being a Go function made and called there; and a suspension
+        forced, given to a parameter the body only suspends again (`ys` in the lazy tail of
+        `y : ys`), is passed as it is, which makes `traverse` at the functor that changes a
+        lazy `map` (it computes less, never more). And a list made lazily by a fused `foldr`
+        allocates each cell with its tail's thunk at once, as `map` does.
+      Moving 5,000 particles 2,000 times through two lenses each (`bench/lens-particles.hgo`):
+      0.62 s, and 0.61 s with the same updates in record syntax; before the inlining, 1.06 s.
+      GHC with microlens takes 0.13 s, and 0.13 s by hand: the difference is Hago's lists, not
+      its lenses. (`examples/lenses.hgo`.)
+- [ ] **Lists of records against GHC** (found 2026-12-10 with the lenses): moving 5,000
+      particles 2,000 times with `map` and record updates takes 0.61 s, and 0.13 s in GHC
+      with `-O2`. Each step makes a list of 5,000 cells, each with its tail's thunk and the
+      closure that computes it, and two `Point`s and two `Particle`s: to measure with pprof
+      before choosing what to change (a strict `map` where the list is consumed whole, cells
+      without a thunk when the tail is computed at once).
 
 Known rough edges, found on the way and not fixed yet:
 

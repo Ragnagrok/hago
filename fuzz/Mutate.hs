@@ -77,11 +77,12 @@ replace i0 = snd . foldl step (i0, [])
 -- language, and Hago's defaults.
 haskell :: String -> String
 haskell src = intercalate "\n"
-  [ "{-# LANGUAGE FlexibleInstances, FlexibleContexts, ExtendedDefaultRules #-}"
+  [ "{-# LANGUAGE FlexibleInstances, FlexibleContexts, ExtendedDefaultRules, NoPolyKinds #-}"
   , "module Main (main) where"
   , "import Prelude hiding (head)"
   , ""
-  -- Hago's defaults: () for a type only shown or compared, then Int, Double
+  -- Hago's defaults: () for a type only shown or compared, then Int, Double;
+  -- and a parameter no field uses is of kind *, as in Haskell 2010
   , "default ((), Int, Double)"
   , ""
   , "type Lazy a = a"
