@@ -60,18 +60,19 @@ data S = S
   , sStatics :: M.Map Name Static
   , sSpecs :: M.Map (Name, String) Name   -- ^ the copies made, by function and argument
   , sNew :: [TopBind]                     -- ^ the copies, to add to the program
+  , sCopies :: M.Map Name Copy            -- ^ the copies of producers, as the calls they stand for
   , sGlobals :: S.Set Name                -- ^ the names an argument may use and still be closed
   }
 
 type M = State S
 
 inlineSmall :: Program -> Program
-inlineSmall prog = prog {progBinds = map (done M.!) (map tbName (progBinds prog)) ++ reverse new}
+inlineSmall prog = prog {progBinds = map (done M.!) (map tbName (progBinds prog)) ++ reverse new, progCopies = sCopies final}
   where
     -- callees first: specialisation adds its copies after their callers
     order = flattenSCCs (stronglyConnComp [(tb, tbName tb, coreRefs (tbBody tb)) | tb <- progBinds prog])
     globals = S.unions [S.fromList (map tbName (progBinds prog)), M.keysSet (progForeign prog), M.keysSet primSchemes]
-    (results, final) = runState (mapM top order) (S 0 M.empty M.empty M.empty M.empty [] globals)
+    (results, final) = runState (mapM top order) (S 0 M.empty M.empty M.empty M.empty [] M.empty globals)
     done = M.fromList [(tbName tb, tb) | tb <- results]
     new = sNew final
     top tb = do
@@ -287,7 +288,7 @@ staticParam tb = case tbBody tb of
     -- another parameter too: the copy of a function of only this one would
     -- be a value (arr f = SF (\a -> (f a, arr f)))
     | length ps == tbArity tb, tbArity tb > 1, size inner <= 300, not (null calls), saturatedOnly
-    , tbName tb `notElem` fused ->
+    , tbName tb `notElem` folds ->
         case [j | (j, (_, t)) <- zip [0 ..] ps, isFun t, all (\args -> passed j (args !! j)) calls] of
           j : _ -> Just j
           [] -> Nothing
@@ -307,13 +308,21 @@ staticParam tb = case tbBody tb of
       TFun _ _ -> True
       _ -> False
 
+-- | The Prelude's folds, which code generation makes loops of where the list
+-- they fold is made by the producers below: a copy would hide them.
+folds :: [Name]
+folds = ["listFoldr", "listFoldl"]
+
 -- | The Prelude's list functions that code generation makes loops of where
--- their lists are folded (see Hago.CodeGen's Prod), by their names: a copy
--- would hide them.
-fused :: [Name]
-fused =
+-- their lists are folded (see Hago.CodeGen's Prod), by their names. A copy
+-- of one (map for a lambda) is recorded with the call it stands for, which
+-- code generation reads in its place where the list is folded; where it is
+-- not, the copy is called, and the closure of each cell it makes holds the
+-- rest of the list alone, without the function.
+producers :: [Name]
+producers =
   [ "map", "filter", "take", "takeWhile", "drop", "dropWhile", "repeat", "iterate", "append"
-  , "zip", "zipWith", "zip3", "zipWith3", "listFoldr", "listFoldl", "intsTo", "intsFrom" ]
+  , "zip", "zipWith", "zip3", "zipWith3", "intsTo", "intsFrom" ]
 
 -- | The names a parameter goes by: itself, and the variables patterns bind
 -- it to.
@@ -378,6 +387,8 @@ specialiseOn tb ts j a = do
           body <- simp 0 (CLam [q | (i, q) <- zip [0 :: Int ..] ps, i /= j] r body1)
           let tb' = TopBind name [] [] t' (tbArity tb - 1) body False (tbLoc tb)
           modify (\s -> s {sNew = tb' : sNew s, sGlobals = S.insert name (sGlobals s)})
+          when (tbName tb `elem` producers) $
+            modify (\s -> s {sCopies = M.insert name (Copy (tbName tb) ts t j a) (sCopies s)})
           pure (Just (name, t'))
       | otherwise -> pure Nothing
 

@@ -1564,6 +1564,7 @@ programOf ck = Program
   , progBinds = ckBinds ck
   , progSubst = IM.empty
   , progSolved = IM.empty
+  , progCopies = M.empty
   }
 
 builtinData :: M.Map Name DataInfo
@@ -1994,6 +1995,7 @@ tcModule interactive modName' before ds = do
         , progBinds = map (located . (byName M.!)) (order ++ defaults)
         , progSubst = stSub st
         , progSolved = stSolved st
+        , progCopies = M.empty
         }
       own n = not (M.member n (ckVars before) || M.member n primSchemes)
   pure $ closeUp (stSub st) (stSolved st) Checked

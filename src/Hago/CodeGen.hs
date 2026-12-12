@@ -11,6 +11,7 @@ import Control.Monad
 import Control.Monad.State
 import Data.Char
 import Data.Data (Data, gmapQ)
+import Data.Functor.Identity (runIdentity)
 import Data.Graph (SCC (..), flattenSCCs, stronglyConnComp)
 import Data.List (find, intercalate, isPrefixOf, nub, sort, stripPrefix)
 import qualified Data.IntMap as IM
@@ -18,7 +19,7 @@ import qualified Data.Map as M
 import qualified Data.Set as S
 import Data.Maybe (fromMaybe, isNothing, listToMaybe, mapMaybe)
 import Hago.Core
-import Hago.Inline (renameBinders)
+import Hago.Inline (freeVars, renameBinders)
 import Hago.Syntax (Lit (..), Loc, Name, splitQual, tupleArity, unqual)
 import Hago.Specialize (instMethodName, typeTag)
 import Hago.Typecheck (primSchemes)
@@ -66,8 +67,19 @@ data Ctx = Ctx
 
 -- | gsLoop: a self tail call went round the loop; gsJumped: the tail calls
 -- from one function of the loop to another, by their place in it (see
--- 'genRunLoop').
-data GS = GS {gsNext :: Int, gsLoop :: Bool, gsJumped :: [(Int, Int)]}
+-- 'genRunLoop'); gsHoisted: the Go functions made while generating a
+-- definition, to be written after it (see 'fuseFoldrLazy').
+data GS = GS {gsNext :: Int, gsLoop :: Bool, gsJumped :: [(Int, Int)], gsHoisted :: [String]}
+
+-- | What a generation gives, and the functions it hoisted, in order.
+withHoisted :: Gen a -> Gen (a, [String])
+withHoisted g = do
+  before <- gets gsHoisted
+  modify (\s -> s {gsHoisted = []})
+  a <- g
+  hs <- gets gsHoisted
+  modify (\s -> s {gsHoisted = before})
+  pure (a, reverse hs)
 
 type Gen = State GS
 
@@ -256,28 +268,33 @@ generate optimise runtime lns prog =
     dataDecls = concatMap (genData prog unboxed)
       [(n, d) | (n, d) <- M.toList (progData prog), n `notElem` ["[]", "Bool"], null (hkPositions prog n), diForeign d == Nothing]
     hkDecls = concatMap (genHkData prog) (hkInstances prog)
-    (loopFns, tops, inits, mainRun) = flip evalState (GS 0 False []) $ do
+    (loopFns, tops, inits, mainRun) = flip evalState (GS 0 False [] []) $ do
       loops <- forM topLoops $ \bs -> case bs of
         [] -> pure Nothing
         b0 : _ -> do
           let name = "hgloop_" ++ mangle (tbName b0)
               ctx = ctx0 {cxGroup = groupOf (tbName b0), cxTParams = tbParams b0, cxLine = lineOf (tbLoc b0)}
-          r <- genRunLoop False ctx name [(tbName b, ps, inner) | b <- bs, CLam ps _ inner <- [tbBody b]] (runResult b0)
-          pure (fmap (\(fn, entries) -> (located (tbLoc b0) ("func " ++ name ++ tparamList (tbParams b0) ++ fn), entries)) r)
+          (r, hs) <- withHoisted (genRunLoop False ctx name [(tbName b, ps, inner) | b <- bs, CLam ps _ inner <- [tbBody b]] (runResult b0))
+          pure (fmap (\(fn, entries) -> (located (tbLoc b0) ("func " ++ name ++ tparamList (tbParams b0) ++ fn ++ after hs), entries)) r)
       ploops <- forM pureLoops $ \bs -> case bs of
         [] -> pure Nothing
         b0 : _ -> do
           let name = "hgloop_" ++ mangle (tbName b0)
               ctx = ctx0 {cxGroup = groupOf (tbName b0), cxTParams = tbParams b0, cxLine = lineOf (tbLoc b0)}
-          r <- genRunLoop True ctx name [(tbName b, ps, inner) | b <- bs, CLam ps _ inner <- [tbBody b]] (pureResult b0)
-          pure (fmap (\(fn, es) -> (located (tbLoc b0) ("func " ++ name ++ tparamList (tbParams b0) ++ fn), es)) r)
+          (r, hs) <- withHoisted (genRunLoop True ctx name [(tbName b, ps, inner) | b <- bs, CLam ps _ inner <- [tbBody b]] (pureResult b0))
+          pure (fmap (\(fn, es) -> (located (tbLoc b0) ("func " ++ name ++ tparamList (tbParams b0) ++ fn ++ after hs), es)) r)
       let entries = M.fromList (concat [es | Just (_, es) <- loops])
           pentries = M.fromList (concat [es | Just (_, es) <- ploops])
-      (ts, is) <- unzip <$> mapM (\b -> genTop ctx0 {cxGroup = groupOf (tbName b)} (S.member (tbName b) deferred) (M.lookup (tbName b) pentries) (M.lookup (tbName b) entries) b) topBinds
-      ms <- case mainBind of
+      -- the functions a definition hoists, its value's included, are
+      -- written after it, at its place in the source
+      (ts, is) <- unzip <$> mapM (\b -> do
+        ((t, i), hs) <- withHoisted (genTop ctx0 {cxGroup = groupOf (tbName b)} (S.member (tbName b) deferred) (M.lookup (tbName b) pentries) (M.lookup (tbName b) entries) b)
+        pure (t ++ after hs, i)) topBinds
+      (ms, mhs) <- withHoisted $ case mainBind of
         Just b | isMainRun b -> Just <$> genRun ctx0 {cxGroup = groupOf "main", cxLine = lineOf (tbLoc b)} RDiscard (tbBody b)
         _ -> pure Nothing
-      pure ([fn | Just (fn, _) <- loops ++ ploops], ts, is, ms)
+      pure ([fn | Just (fn, _) <- loops ++ ploops] ++ [located (mainBind >>= tbLoc) h | h <- mhs], ts, is, ms)
+    after = concatMap ("\n\n" ++)
     -- main, when nothing refers to it, is not an action made and then run:
     -- its body is run (see 'genRun'), so that a loop it calls is its run form
     mainBind = find ((== "main") . tbName) (progBinds prog)
@@ -883,6 +900,11 @@ genStmts ctx e = case e of
         as <- mapM (genExpr ctx) args
         modify (\s -> s {gsLoop = True})
         pure [commas (map nextName (cxSelfParams ctx)) ++ " = " ++ commas as, "continue"]
+  -- a cell with its thunks, returned: made by statements of the function's
+  -- own, in a block of theirs
+  CApp (CCon k targs _) args | isCell ctx k args -> do
+    (ls, v) <- genCell ctx k targs args
+    pure (if null ls then ["return " ++ v] else ["{"] ++ ls ++ ["return " ++ v, "}"])
   _ -> do
     e' <- genExpr ctx e
     pure ["return " ++ e']
@@ -1284,26 +1306,12 @@ genExpr ctx e = case e of
     CVar x ref t | Just ar <- knownArity x, ar > 0 ->
       genApp ctx f args (Just ar) (\as -> call ctx x ref t as) t
     -- a cell kept behind a pointer, given suspensions for its lazy fields
-    -- (a list's cell and its tail), is one allocation with its thunks
-    -- instead of one each
+    -- (see 'genCell'), in the middle of an expression
     CCon k targs t
-      | length args == conArity k, any isDelay args
-      , Just ci <- M.lookup k (progCons (cxProg ctx)), Just Pointer <- M.lookup (ciType ci) (cxUnboxed ctx) -> do
-          parts <- forM (zip [0 :: Int ..] args) $ \case
-            (i, CDelay ty inner) | Just v <- nilTail ty inner -> pure (Left (i, v))
-            (i, CDelay ty inner) -> do
-              th <- thunkValue ty inner
-              pure (Right (i, ty, th))
-            (i, a) -> Left . (,) i <$> genExpr ctx a
-          let st = conRef ctx k targs
-              (_, r) = splitFun (length args) (zonk (progSubst (cxProg ctx)) t)
-              thunks = [(i, ty, th) | Right (i, ty, th) <- parts]
-          if null thunks then pure (conValue ctx k targs [v | Left (_, v) <- parts]) else pure $ "func() " ++ goTy ctx r ++ " {\n"
-            ++ "hg_c := &struct{ c " ++ st ++ concat ["; t" ++ show i ++ " rt_thunk[" ++ goTy ctx ty ++ "]" | (i, ty, _) <- thunks] ++ " }{"
-            ++ commas (("c: " ++ st ++ "{" ++ commas ["F" ++ show i ++ ": " ++ v | Left (i, v) <- parts] ++ "}") : ["t" ++ show i ++ ": " ++ th | (i, _, th) <- thunks])
-            ++ "}\n"
-            ++ concat ["hg_c.c.F" ++ show i ++ " = &hg_c.t" ++ show i ++ "\n" | (i, _, _) <- thunks]
-            ++ "return &hg_c.c\n}()"
+      | isCell ctx k args -> do
+          (ls, v) <- genCell ctx k targs args
+          let (_, r) = splitFun (length args) (zonk (progSubst (cxProg ctx)) t)
+          pure (if null ls then v else "func() " ++ goTy ctx r ++ " {\n" ++ unlines ls ++ "return " ++ v ++ "\n}()")
     CCon k targs t -> genApp ctx f args (Just (conArity k)) (\as -> pure (conValue ctx k targs as)) t
     _ -> do
       h <- genExpr ctx f
@@ -1352,39 +1360,8 @@ genExpr ctx e = case e of
       CFrac {} -> True
       _ -> False
     conArity k = length (ciFields (progCons (cxProg ctx) M.! k))
-    isDelay = \case
-      CDelay {} -> True
-      _ -> False
-    -- [] suspended, computed already: the one thunk every list shares
-    nilTail ty inner = case (zonk (progSubst (cxProg ctx)) ty, inner) of
-      (TCon "[]" [el], CCon "[]" _ _) -> Just ("rt_nilTail[" ++ goTy ctx el ++ "]()")
-      _ -> Nothing
-    -- a suspension as a thunk's value, to be kept inside another struct,
-    -- computed now when that does the same (see CDelay)
-    thunkValue ty inner
-      | isValue inner = (\v -> "rt_thunk[" ++ goTy ctx ty ++ "]{v: " ++ v ++ ", state: 2}") <$> genExpr ctx inner
-      | otherwise = do
-          ls <- genStmts (noSelf ctx) inner
-          pure ("rt_thunk[" ++ goTy ctx ty ++ "]{f: func() " ++ goTy ctx ty ++ " {\n" ++ unlines ls ++ "}}")
-    -- computing it now does the same as later: it is total, cheap, and does
-    -- not read a variable that is still being defined
-    isValue = \case
-      CLit _ -> True
-      CNum {} -> True
-      CFrac {} -> True
-      CCon {} -> True
-      CLam {} -> True
-      CDelay {} -> True
-      CVar x _ _
-        | S.member x (cxPending ctx) -> False
-        | otherwise -> case M.lookup x (cxVars ctx) of
-            Just (VKLocal _) -> True
-            Just (VKTop a _ _) -> a > 0
-            Just (VKForeign f) -> fArity f > 0
-            Just (VKPrim a) -> a > 0
-            Nothing -> False
-      CApp (CCon _ _ _) as -> all isValue as
-      _ -> False
+    nilTail = nilTailOf ctx
+    isValue = valueNow ctx
     iife t = do
       ls <- genStmts (noSelf ctx) e
       pure ("func() " ++ goTy ctx t ++ " {\n" ++ unlines ls ++ "}()")
@@ -1392,6 +1369,76 @@ genExpr ctx e = case e of
     applyAll h (a : as) = do
       a' <- genExpr ctx a
       applyAll (h ++ "(" ++ a' ++ ")") as
+
+-- | [] suspended, computed already: the one thunk every list shares.
+nilTailOf :: Ctx -> Type -> CExpr -> Maybe String
+nilTailOf ctx ty inner = case (zonk (progSubst (cxProg ctx)) ty, inner) of
+  (TCon "[]" [el], CCon "[]" _ _) -> Just ("rt_nilTail[" ++ goTy ctx el ++ "]()")
+  _ -> Nothing
+
+-- | Whether computing an expression now does the same as later: it is total,
+-- cheap, and does not read a variable that is still being defined.
+valueNow :: Ctx -> CExpr -> Bool
+valueNow ctx = \case
+  CLit _ -> True
+  CNum {} -> True
+  CFrac {} -> True
+  CCon {} -> True
+  CLam {} -> True
+  CDelay {} -> True
+  CVar x _ _
+    | S.member x (cxPending ctx) -> False
+    | otherwise -> case M.lookup x (cxVars ctx) of
+        Just (VKLocal _) -> True
+        Just (VKTop a _ _) -> a > 0
+        Just (VKForeign f) -> fArity f > 0
+        Just (VKPrim a) -> a > 0
+        Nothing -> False
+  CApp (CCon _ _ _) as -> all (valueNow ctx) as
+  _ -> False
+
+-- | Whether a constructor given these arguments is a cell kept behind a
+-- pointer, given suspensions for its lazy fields (a list's cell and its
+-- tail): see 'genCell'.
+isCell :: Ctx -> Name -> [CExpr] -> Bool
+isCell ctx k args = case M.lookup k (progCons (cxProg ctx)) of
+  Just ci | Just Pointer <- M.lookup (ciType ci) (cxUnboxed ctx) ->
+    length args == length (ciFields ci) && any isDelay args
+  _ -> False
+  where
+    isDelay = \case
+      CDelay {} -> True
+      _ -> False
+
+-- | A cell kept behind a pointer, given suspensions for its lazy fields, is
+-- one allocation with its thunks instead of one each: the statements that
+-- make it, and its value. Where it is returned, those statements are the
+-- function's own; in the middle of an expression, a function called on the
+-- spot, which Go copies in but which made map's step a seventh slower.
+genCell :: Ctx -> Name -> [Type] -> [CExpr] -> Gen ([String], String)
+genCell ctx k targs args = do
+  parts <- forM (zip [0 :: Int ..] args) $ \case
+    (i, CDelay ty inner) | Just v <- nilTailOf ctx ty inner -> pure (Left (i, v))
+    (i, CDelay ty inner) -> do
+      th <- thunkValue ty inner
+      pure (Right (i, ty, th))
+    (i, a) -> Left . (,) i <$> genExpr ctx a
+  let st = conRef ctx k targs
+      thunks = [(i, ty, th) | Right (i, ty, th) <- parts]
+  pure $ if null thunks then ([], conValue ctx k targs [v | Left (_, v) <- parts]) else
+    ( [ "hg_c := &struct{ c " ++ st ++ concat ["; t" ++ show i ++ " rt_thunk[" ++ goTy ctx ty ++ "]" | (i, ty, _) <- thunks] ++ " }{"
+          ++ commas (("c: " ++ st ++ "{" ++ commas ["F" ++ show i ++ ": " ++ v | Left (i, v) <- parts] ++ "}") : ["t" ++ show i ++ ": " ++ th | (i, _, th) <- thunks])
+          ++ "}" ]
+        ++ ["hg_c.c.F" ++ show i ++ " = &hg_c.t" ++ show i | (i, _, _) <- thunks]
+    , "&hg_c.c" )
+  where
+    -- a suspension as a thunk's value, to be kept inside another struct,
+    -- computed now when that does the same (see CDelay)
+    thunkValue ty inner
+      | valueNow ctx inner = (\v -> "rt_thunk[" ++ goTy ctx ty ++ "]{v: " ++ v ++ ", state: 2}") <$> genExpr ctx inner
+      | otherwise = do
+          ls <- genStmts (noSelf ctx) inner
+          pure ("rt_thunk[" ++ goTy ctx ty ++ "]{f: func() " ++ goTy ctx ty ++ " {\n" ++ unlines ls ++ "}}")
 
 -- | A head that takes n arguments directly: saturated calls go straight to
 -- it, partial ones go through a curried wrapper, extra arguments are applied
@@ -2269,6 +2316,14 @@ isTop ctx n = case M.lookup n (cxVars ctx) of
 
 prodOf :: Ctx -> CExpr -> Prod
 prodOf ctx e = case e of
+  -- a copy of a producer for the function it was given is that producer
+  -- given the function (see Hago.Inline's producers), whose names are made
+  -- the copy's own, so that none is taken for one of the code around it
+  CApp (CVar f _ _) as
+    | Just cp <- M.lookup f (progCopies (cxProg ctx)), isTop ctx (cpOf cp), cpParam cp <= length as ->
+        let g = runIdentity (renameBinders (\x -> pure (x ++ "%" ++ f)) (cpArg cp))
+            (before, after) = splitAt (cpParam cp) as
+         in prodOf ctx (CApp (CVar (cpOf cp) (Inst (cpTypes cp) []) (cpType cp)) (before ++ g : after))
   CApp (CVar f _ _) as | isTop ctx f -> case (f, as) of
     ("intsTo", [a, b, c]) -> PRange a (By b) (Just c)
     ("intsFrom", [a, b]) -> PRange a (By b) Nothing
@@ -2918,6 +2973,20 @@ fuseFoldrLazy ctx0 t k0 z xs0 = do
       go <- freshName "go"
       c <- freshName "c"
       zv <- freshName "z"
+      -- a list that ends in [], made by a step that uses no local variable
+      -- (traverse's at a functor that is none, a comprehension of
+      -- constants): the loop is a top-level Go function, so the closure of
+      -- each cell's tail holds the rest of the source alone, not the loop
+      -- too, and calls it directly
+      let hoisted = isNil z && all global (S.toList (freeVars k))
+          global v = case M.lookup v (cxVars ctx) of
+            Just (VKLocal _) -> False
+            Just _ -> True
+            Nothing -> False
+          isNil = \case
+            CCon "[]" _ _ -> True
+            _ -> False
+          goCall = go ++ (if hoisted && not (null (cxTParams ctx)) then "[" ++ commas (map tyVar (cxTParams ctx)) ++ "]" else "")
       z' <- genExpr ctx z
       xs' <- genExpr ctx xs
       let ctx' = bindLocals ctx [(x, 0)]
@@ -2931,7 +3000,7 @@ fuseFoldrLazy ctx0 t k0 z xs0 = do
               let cellT = "Cons[" ++ goTy ctx (elemOf res) ++ "]"
               pure [ tl ++ " := " ++ c ++ ".F1"
                    , "hg_c := &struct{ c " ++ cellT ++ "; t1 rt_thunk[" ++ resT ++ "] }{c: " ++ cellT ++ "{F0: " ++ h'
-                       ++ "}, t1: rt_thunk[" ++ resT ++ "]{f: func() " ++ resT ++ " { return " ++ go ++ "(" ++ tl ++ ".force()) }}}"
+                       ++ "}, t1: rt_thunk[" ++ resT ++ "]{f: func() " ++ resT ++ " { return " ++ goCall ++ "(" ++ tl ++ ".force()) }}}"
                    , "hg_c.c.F1 = &hg_c.t1"
                    , "return &hg_c.c" ]
             SIf cond a b -> do
@@ -2949,15 +3018,22 @@ fuseFoldrLazy ctx0 t k0 z xs0 = do
               pure ([m ++ ":", "for {"] ++ ls ++ ["}"])
             _ -> error "fuseFoldrLazy: not a step that makes one element"
       ls <- step ctx' st
-      pure $ intercalate "\n" $
-        [ "func() " ++ resT ++ " {"
-        , zv ++ " := " ++ z'
-        , "var " ++ go ++ " func(" ++ goTy ctx srcT ++ ") " ++ resT
-        , go ++ " = func(" ++ c ++ " " ++ goTy ctx srcT ++ ") " ++ resT ++ " {"
-        , "for ; " ++ c ++ " != nil; " ++ c ++ " = " ++ c ++ ".F1.force() {"
-        , mangle x ++ " := " ++ c ++ ".F0", "_ = " ++ mangle x ]
-        ++ ls ++
-        [ "}", "return " ++ zv, "}", "return " ++ go ++ "(" ++ xs' ++ ")", "}()" ]
+      let loop = [ "for ; " ++ c ++ " != nil; " ++ c ++ " = " ++ c ++ ".F1.force() {"
+                 , mangle x ++ " := " ++ c ++ ".F0", "_ = " ++ mangle x ] ++ ls ++ ["}"]
+      if hoisted
+        then do
+          modify (\s -> s {gsHoisted = intercalate "\n" (
+            maybe [] (pure . markLine) (cxLine ctx)
+              ++ ["func " ++ go ++ tparamList (cxTParams ctx) ++ "(" ++ c ++ " " ++ goTy ctx srcT ++ ") " ++ resT ++ " {"]
+              ++ loop ++ ["return nil", "}"]) : gsHoisted s})
+          pure (goCall ++ "(" ++ xs' ++ ")")
+        else pure $ intercalate "\n" $
+          [ "func() " ++ resT ++ " {"
+          , zv ++ " := " ++ z'
+          , "var " ++ go ++ " func(" ++ goTy ctx srcT ++ ") " ++ resT
+          , go ++ " = func(" ++ c ++ " " ++ goTy ctx srcT ++ ") " ++ resT ++ " {" ]
+          ++ loop ++
+          [ "return " ++ zv, "}", "return " ++ go ++ "(" ++ xs' ++ ")", "}()" ]
     _ -> error "fuseFoldrLazy: not a fold that makes a list"
   where
     elemOf = \case

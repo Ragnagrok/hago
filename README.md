@@ -1156,7 +1156,7 @@ main = do
   changing anything. Mutation pays when the algorithm is written in terms of it, reaching and
   changing elements by position or by key: a sieve, a dynamic programming table, the visited
   set of a graph search, counts in buckets. `examples/sieve.hgo` is eighty times faster on a
-  mutable vector than with a `Data.Map`, and `examples/frequencies.hgo` 3 times faster on a hash
+  mutable vector than with a `Data.Map`, and `examples/frequencies.hgo` twice as fast on a hash
   table (see [Performance](#performance)).
 - **In IO:** `Data.IORef`, `Data.Vector.Mutable` (`IOVector a`) and `Data.HashTable`
   (`IOHashTable k v`).
@@ -1254,7 +1254,7 @@ side by side with others (`bench/run.sh OLD_HAGO NEW_HAGO`).
 | the same with a `Data.Map` | 2.5 s | ~37 MB |
 | the same, hand-written Go | 0.03 s | ~12 MB |
 | how often each of a million numbers appears, in a `HashTable` in ST (`examples/frequencies.hgo`) | 0.10 s | ~35 MB |
-| the same with a `Data.Map` | 0.38 s | ~35 MB |
+| the same with a `Data.Map` (its list fused into the fold) | 0.21 s | ~12 MB |
 
 The JSON is the one `bench/json-input.go` writes, always the same:
 `go run bench/json-input.go > input.json`, then `hago run examples/json.hgo input.json`.
@@ -1287,7 +1287,13 @@ The JSON is the one `bench/json-input.go` writes, always the same:
   [Lists, iterators and vectors](#lists-iterators-and-vectors)). A list kept in a variable and
   folded later is made: every cell allocates its thunk with it, and the closure that computes
   the rest; the fold is a loop over its cells. A cell known to be the last shares one thunk
-  with every other for its empty tail, and `[x] ++ ys` is one cell whose tail is `ys`.
+  with every other for its empty tail, and `[x] ++ ys` is one cell whose tail is `ys`. The
+  closure holds the rest of the source list alone, and calls a top-level function on it,
+  where the list is made by one: a copy of `map` for a lambda (see below), or the loop of a
+  comprehension or a `traverse` that uses no local variable, made a Go function of its own.
+  Moving 5,000 particles 2,000 times with `map` took 0.50 s and takes 0.40 s, and through
+  lenses 0.56 s and 0.40 s (`bench/lens-particles*.hgo`; GHC takes 0.13 s, forcing each
+  step's list, which Hago's `run` leaves as 2,000 `map`s nested).
 - **Parser combinators** need care. `Text.Parser`'s reply to each step is one constructor small
   enough to be kept by value (the value as a `Maybe`, the input left, what was expected there),
   so a step allocates nothing; whether it consumed input is whether what it left is what it was
@@ -1318,8 +1324,12 @@ The JSON is the one `bench/json-input.go` writes, always the same:
   parameter as it is to every call to itself, as `insertWith` passes its `f`, would call it
   through a curried closure on every step; given a lambda that uses no local variable, or a
   top-level function, at concrete types, it gets a copy without that parameter, the function
-  put in its place, and its calls copied in (`examples/specialise.hgo`). The list functions
-  that fusion makes loops of are left as they are.
+  put in its place, and its calls copied in (`examples/specialise.hgo`). `map`, `filter` and
+  the other list functions that fusion makes loops of get copies too, each recorded with the
+  call it stands for: where the list is folded, code generation reads the copy as that call
+  and makes its loop; anywhere else the copy is called, and the closure of each cell it
+  makes holds the rest of the list alone, without the function. The folds themselves are
+  left as they are.
 - **Mutable structures** are faster than the trees of `Data.Map` for what they are for, and a
   loop over a mutable vector is Go's loop. In a program with threads, a vector made in IO takes
   a lock on each access, unless no other thread can reach it, which the sieve's cannot (0.03 s
@@ -1381,7 +1391,7 @@ combinators, reply and pretty printer ported line by line onto `Data.Text`.
 | the same on an `IOVector` (`IOUArray`) | 0.03 s | 0.04 s |
 | the same, in a program with threads | 0.03 s | 0.04 s |
 | frequencies of a million numbers, in a hash table in ST | 0.14 s, 36 MB | 0.20 s, 44 MB |
-| the same with a `Data.Map` | 0.39 s, 36 MB | 0.53 s, 27 MB |
+| the same with a `Data.Map` | 0.21 s, 12 MB | 0.53 s, 27 MB |
 
 - **Even:** strict code at concrete types, newtypes, folds of lists made where they are
   folded (both make loops of them, in IO and in `StateT` too), recursive IO loops, functions

@@ -387,6 +387,23 @@ data Program = Program
   , progBinds :: [TopBind]   -- ^ in dependency order
   , progSubst :: Subst
   , progSolved :: IM.IntMap Dict
+  , progCopies :: M.Map Name Copy
+    -- ^ the copies of the Prelude's list producers made for the functions
+    -- they are given (see Hago.Inline), by their names
+  }
+  deriving (Show, Data)
+
+-- | A copy of a list producer (map, filter) made for the function it is
+-- given, as the call it stands for: the producer, its type arguments and
+-- type there, and the function and its position. Code generation reads a
+-- call to the copy as that call where it makes a loop of the list (see
+-- Hago.CodeGen's Prod), and calls the copy anywhere else.
+data Copy = Copy
+  { cpOf :: Name
+  , cpTypes :: [Type]
+  , cpType :: Type
+  , cpParam :: Int
+  , cpArg :: CExpr
   }
   deriving (Show, Data)
 
@@ -450,12 +467,18 @@ coreBinders x =
 -- | Only the definitions main reaches. Specialisation emits only those, but
 -- inlining leaves behind what it copied into every caller (IO's pure in
 -- main = pure ()), and append, which code generation calls for ++ on lists,
--- is kept for that alone: what nothing calls any more is not written to Go.
+-- is kept for that alone, as a producer is with its copies: what nothing
+-- calls any more is not written to Go.
 reachableFromMain :: Program -> Program
 reachableFromMain prog = prog {progBinds = filter ((`S.member` live) . tbName) (progBinds prog)}
   where
     byName = M.fromList [(tbName b, b) | b <- progBinds prog]
-    refs b = let rs = coreRefs (tbBody b) in if "primAppend" `elem` rs then "append" : rs else rs
+    refs b =
+      let rs = coreRefs (tbBody b)
+          -- a copy of a producer is read as the producer given its function
+          -- where its list is folded, so both are kept with it
+          originals = concat [cpOf c : coreRefs (cpArg c) | r <- rs, Just c <- [M.lookup r (progCopies prog)]]
+       in (if "primAppend" `elem` rs then "append" : rs else rs) ++ originals
     live = go S.empty ["main"]
     go seen = \case
       [] -> seen

@@ -1436,12 +1436,38 @@ Next, the language: what building real programs found missing, and what was talk
       of a package as the tags of a git repository. Left open: `go mod tidy` removes a package
       of Hago modules from `go.mod`, since it does not see the Go that hago generates, and the
       REPL cannot yet run code that calls a package's Go code.
-- [ ] **Lists of records against GHC** (found 2026-12-10 with the lenses): moving 5,000
-      particles 2,000 times with `map` and record updates takes 0.61 s, and 0.13 s in GHC
-      with `-O2`. Each step makes a list of 5,000 cells, each with its tail's thunk and the
-      closure that computes it, and two `Point`s and two `Particle`s: to measure with pprof
-      before choosing what to change (a strict `map` where the list is consumed whole, cells
-      without a thunk when the tail is computed at once).
+- [x] **Lists of records against GHC** (found 2026-12-10 with the lenses; 2026-12-12):
+      moving 5,000 particles 2,000 times with `map` and record updates took 0.50 s, and
+      0.13 s in GHC with `-O2`. What pprof showed: the records cost nothing (a `Particle` is
+      a struct of two `Point` structs, by value, in the cell), and nearly all the time is the
+      ten million cells, made lazily: 875 MB allocated, a 64-byte cell with its tail's thunk
+      and a 32-byte closure per cell (the function, the rest, `map`'s dictionary), and
+      `run`, which never forces a step, leaves 2,000 `map`s nested, so each element of the
+      last list is computed through 2,000 thunks on the stack. The same program forcing each
+      step, as the GHC one does, takes 0.25 s (GHC without forcing: 0.18 s). Three changes:
+      - **`map` and the other producers get copies for a known function**, as other recursive
+        functions did: a copy is recorded with the call it stands for (`progCopies`), which
+        code generation reads in its place where the list is folded, so fusion sees `map`
+        as before. The closure of each cell holds the rest alone (16 bytes), and the lambda
+        is copied in. A function whose body becomes that small is copied into its callers in
+        turn: `numbers n = map f (take n (iterate g 42))` is now fused into the fold of
+        `examples/frequencies.hgo`, which with a `Data.Map` went from 0.36–0.41 s and 36 MB
+        to 0.21 s and 12 MB (the README's figures for it are these now).
+      - **A cell that is returned is made by the function's own statements**, not in a Go
+        function called on the spot, which Go copies in but which cost the step a seventh.
+      - **A comprehension or `traverse` that uses no local variable and ends in `[]`** makes
+        its cells in a top-level Go function instead of a local closure, so each cell's
+        closure holds the rest alone and calls it directly (`hoisted` in `fuseFoldrLazy`).
+      With record updates: 0.50 s → 0.40 s; through lenses: 0.56 s → 0.40 s. Tried and not
+      kept: a strict `map` builds each step at once (0.14 s), but computes elements the
+      program may never ask for, and could fail or never end where the lazy one does not,
+      unless a whole-program analysis proved every list consumed, total and finite; the
+      thunk's closure in the cell's allocation, through an interface in the thunk, saved
+      nothing for `map` alone (the thunk grows to hold it) and made every other thunk an
+      indirect call slower; a thunk without the `defer` that resets it after a caught
+      failure is 5% faster here, but nothing else finds the thunks a caught failure left
+      half computed. What is left is the nesting and the cells themselves: Go's allocator
+      and its stack against GHC's bump allocation.
 
 Known rough edges, found on the way and not fixed yet:
 
