@@ -11,6 +11,8 @@ foreign import go "math.MaxInt32"  maxInt32     :: Int
 
 - `Int`, `Bool`, `Char` and `String` are Go's `int`, `bool`, `rune` and `string`, so values cross
   the boundary unchanged. `Integer` is a `*big.Int` that is never modified.
+- A Go slice is a `Data.Vector`, and `[]byte` is `Data.ByteString`'s `ByteString` too. Hago code
+  never changes one, so a Go function that writes on the slice it is given must be given a copy.
 - A Go function that returns `(T, error)` is declared as returning `Either String T`, or
   `IO (Either String T)` if it has effects. One that returns only an `error` is an
   `Either String ()`. Declared with `IOError` instead of `String`, the error comes as the

@@ -1,0 +1,11 @@
+loaded app/Own.hgo
+hago> main
+7
+hago> distance (Point 0 0) (Point 3 4)
+5.0
+hago> let far = distance (Point 0 0)
+hago> d <- pure (far (Point 6 8))
+hago> d
+10.0
+hago> four
+4

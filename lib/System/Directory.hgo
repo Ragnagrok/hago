@@ -1,0 +1,191 @@
+-- Files and directories: listing, making, moving, copying and removing
+-- them, as Haskell's directory package does, over Go's os. The names of
+-- files are taken apart and joined with System.FilePath, and what is in
+-- them is read with the Prelude's readFile, System.IO and Data.ByteString.
+--
+-- What can fail gives its error as a value, an IOError, as readFile does,
+-- so a program can tell a file that is not there from one it may not touch:
+--
+--   r <- removeFile "cache.db"
+--   case r of
+--     Left e | e.kind /= NotFound -> putStrLn e.message
+--     _ -> pure ()
+--
+-- The questions (doesFileExist and the others like it) give a Bool, which
+-- is False too when the path cannot be looked at. And between a question
+-- and what is done after it, another program may make or remove the file:
+-- trying, and looking at the error's kind, has no such gap.
+module System.Directory
+  ( -- listing
+    listDirectory, listFilesRecursive, listFilesInside
+    -- directories
+  , createDirectory, createDirectoryIfMissing
+  , removeDirectory, removeDirectoryRecursive, removePathForcibly, renameDirectory
+    -- files
+  , removeFile, renameFile, renamePath, copyFile
+  , getFileSize, getModificationTime, setModificationTime
+    -- questions
+  , doesPathExist, doesFileExist, doesDirectoryExist
+    -- where things are
+  , getCurrentDirectory, setCurrentDirectory, withCurrentDirectory
+  , getHomeDirectory, getTemporaryDirectory, makeAbsolute, canonicalizePath
+    -- temporary files and directories
+  , withSystemTempFile, withSystemTempDirectory, withTempFile, withTempDirectory
+  , createTempDirectory
+  ) where
+
+import Control.Exception (finally)
+import Data.Time (Time)
+import System.FilePath
+import System.IO
+
+-- Listing ---------------------------------------------------------------------
+
+-- The names in a directory, in order, without "." and "..": the names
+-- alone, so dir </> name is the path of each.
+foreign import go "rt_listDirectory" listDirectory :: FilePath -> IO (Either IOError [FilePath])
+
+-- The paths of all the files under a directory, in the directories inside
+-- it too, a directory's in order. They start with the directory given:
+-- listFilesRecursive "src" has "src/Main.hgo". (It is listFilesRecursive of
+-- Haskell's extra package.) A link is listed as a file, and not followed.
+listFilesRecursive :: FilePath -> IO (Either IOError [FilePath])
+listFilesRecursive dir = listFilesInside (\_ -> pure True) dir
+
+-- listFilesRecursive, going only into the directories for which the action,
+-- given their paths, gives True.
+--
+--   listFilesInside (\d -> pure (takeFileName d /= ".git")) "."
+foreign import go "rt_listFilesInside" listFilesInside :: (FilePath -> IO Bool) -> FilePath -> IO (Either IOError [FilePath])
+
+-- Directories -----------------------------------------------------------------
+
+-- Makes a directory, in one that is there. It is an error, AlreadyExists, if
+-- there is something with that name.
+foreign import go "rt_createDirectory" createDirectory :: FilePath -> IO (Either IOError ())
+
+-- Makes a directory if it is not there, and with True, those it is in too.
+foreign import go "rt_createDirectoryIfMissing" createDirectoryIfMissing :: Bool -> FilePath -> IO (Either IOError ())
+
+foreign import go "rt_remove" goRemove :: Bool -> FilePath -> IO (Either IOError ())
+foreign import go "rt_rename" goRename :: Bool -> FilePath -> FilePath -> IO (Either IOError ())
+
+-- Removes a directory, which must be empty: one that is not is an error,
+-- AlreadyExists, the kind Go gives it.
+removeDirectory :: FilePath -> IO (Either IOError ())
+removeDirectory dir = goRemove True dir
+
+-- Removes a directory and all that is in it. Links in it are removed, and
+-- not what they lead to.
+foreign import go "rt_removeDirectoryRecursive" removeDirectoryRecursive :: FilePath -> IO (Either IOError ())
+
+-- Removes whatever is there, a file or a directory with all that is in it;
+-- nothing there is not an error.
+foreign import go "rt_removePathForcibly" removePathForcibly :: FilePath -> IO (Either IOError ())
+
+renameDirectory :: FilePath -> FilePath -> IO (Either IOError ())
+renameDirectory from to = goRename True from to
+
+-- Files -----------------------------------------------------------------------
+
+-- Removes a file, or a link; a directory is an error, IsADirectory.
+removeFile :: FilePath -> IO (Either IOError ())
+removeFile path = goRemove False path
+
+-- Gives a file another name, or another directory in the same disk, in one
+-- step, in the place of the file that had that name, if there was one.
+renameFile :: FilePath -> FilePath -> IO (Either IOError ())
+renameFile from to = goRename False from to
+
+-- renameFile or renameDirectory, whichever it is.
+foreign import go "rt_renamePath" renamePath :: FilePath -> FilePath -> IO (Either IOError ())
+
+-- Copies a file, with its permissions, in the place of the one that had
+-- that name, if there was one, which stays as it was if the copy fails.
+foreign import go "rt_copyFile" copyFile :: FilePath -> FilePath -> IO (Either IOError ())
+
+-- The size in bytes.
+foreign import go "rt_getFileSize" getFileSize :: FilePath -> IO (Either IOError Int)
+
+-- When what is in the file last changed.
+foreign import go "rt_getModificationTime" getModificationTime :: FilePath -> IO (Either IOError Time)
+foreign import go "rt_setModificationTime" setModificationTime :: FilePath -> Time -> IO (Either IOError ())
+
+-- Questions -------------------------------------------------------------------
+
+-- Whether there is a file or a directory there. These look at what a link
+-- leads to.
+foreign import go "rt_doesPathExist" doesPathExist :: FilePath -> IO Bool
+foreign import go "rt_doesFileExist" doesFileExist :: FilePath -> IO Bool
+foreign import go "rt_doesDirectoryExist" doesDirectoryExist :: FilePath -> IO Bool
+
+-- Where things are ------------------------------------------------------------
+
+-- The directory that paths without a "/" at the start are in.
+foreign import go "rt_getCurrentDirectory" getCurrentDirectory :: IO (Either IOError FilePath)
+
+-- Changes it, for the whole program, every thread included.
+foreign import go "rt_setCurrentDirectory" setCurrentDirectory :: FilePath -> IO (Either IOError ())
+
+-- Runs the action in another directory, and goes back to the one it was in
+-- whether it ends, fails or exits.
+withCurrentDirectory :: FilePath -> IO a -> IO (Either IOError a)
+withCurrentDirectory dir action = getCurrentDirectory >>= andThen (\before ->
+  setCurrentDirectory dir >>= andThen (\_ ->
+    fmap Right (action `finally` setCurrentDirectory before)))
+
+foreign import go "rt_getHomeDirectory" getHomeDirectory :: IO (Either IOError FilePath)
+
+-- Where temporary files go: $TMPDIR, or /tmp.
+foreign import go "rt_getTemporaryDirectory" getTemporaryDirectory :: IO FilePath
+
+-- The path from the root, normalised; the file need not be there.
+makeAbsolute :: FilePath -> IO (Either IOError FilePath)
+makeAbsolute path
+  | isAbsolute path = pure (Right (normalise path))
+  | otherwise = fmap (fmap (\dir -> normalise (dir </> path))) getCurrentDirectory
+
+-- The path from the root with every link followed and no "..", so that two
+-- paths to a file give the same one. The file has to be there: where
+-- Haskell's gives a path for one that is not, this gives an error, NotFound.
+foreign import go "rt_canonicalizePath" canonicalizePath :: FilePath -> IO (Either IOError FilePath)
+
+-- Temporary files and directories ---------------------------------------------
+
+-- Makes an empty file with a name no other has, gives its path and a handle
+-- to write to it, and removes it whether the action ends, fails or exits. An
+-- error writing to it is the Left, as with withFile; to read it, or have
+-- another program read it, close the handle first.
+--
+-- The name is the one given with some digits in the place of its last "*",
+-- as Go has it, or at its end if it has none: "report-*.csv" gives
+-- "report-1840125.csv".
+withSystemTempFile :: String -> (FilePath -> Handle -> IO a) -> IO (Either IOError a)
+withSystemTempFile name action = getTemporaryDirectory >>= \dir -> withTempFile dir name action
+
+-- A new directory, as withSystemTempFile's file, which is removed with all
+-- that was left in it.
+--
+--   withSystemTempDirectory "build" $ \dir ->
+--     writeFile (dir </> "main.go") source >> compile dir
+withSystemTempDirectory :: String -> (FilePath -> IO a) -> IO (Either IOError a)
+withSystemTempDirectory name action = getTemporaryDirectory >>= \dir -> withTempDirectory dir name action
+
+-- withSystemTempFile, in the directory given: renameFile needs the file to
+-- be in the disk it goes to.
+withTempFile :: FilePath -> String -> (FilePath -> Handle -> IO a) -> IO (Either IOError a)
+withTempFile dir name action = goCreateTempFile dir name >>= andThen (\path ->
+  withFile path WriteMode (action path) `finally` removePathForcibly path)
+
+withTempDirectory :: FilePath -> String -> (FilePath -> IO a) -> IO (Either IOError a)
+withTempDirectory dir name action = createTempDirectory dir name >>= andThen (\path ->
+  fmap Right (action path `finally` removePathForcibly path))
+
+foreign import go "rt_createTempFile" goCreateTempFile :: FilePath -> String -> IO (Either IOError FilePath)
+
+-- A new directory in the one given, which stays until it is removed.
+foreign import go "rt_createTempDirectory" createTempDirectory :: FilePath -> String -> IO (Either IOError FilePath)
+
+-- The rest, if what came before did not fail.
+andThen :: (a -> IO (Either e b)) -> Either e a -> IO (Either e b)
+andThen next r = either (\e -> pure (Left e)) next r

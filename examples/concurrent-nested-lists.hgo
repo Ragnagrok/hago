@@ -1,0 +1,23 @@
+-- Maps left nested (examples/nested-lists.hgo) and shared by threads: a list
+-- and the ones it is made from, each computed by whichever thread needs it
+-- first. One that fails lets go of every list it was computing.
+import Control.Concurrent.Async
+import Control.Exception
+
+nest :: Int -> [Int] -> [Int]
+nest n xs = if n == 0 then xs else nest (n - 1) (map (+ 1) xs)
+
+main :: IO ()
+main = do
+  let xs = nest 300 [1 .. 300]
+      ys = nest 300 xs
+      zs = nest 300 ys
+  sums <- mapConcurrently (evaluate . sum) [zs, xs, ys, zs, ys, xs]
+  print sums
+
+  let bad = nest 100 (map (\x -> if x == 150 then error "at 150" else x) (nest 100 [1 ..]))
+      worse = nest 100 bad
+  rs <- mapConcurrently (try . evaluate . sum) [worse, bad, worse, bad]
+  print (rs :: [Either String Int])
+  ok <- mapConcurrently (evaluate . sum . take 49) [worse, bad, worse, bad]
+  print ok

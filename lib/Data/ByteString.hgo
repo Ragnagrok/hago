@@ -1,0 +1,434 @@
+-- Bytes: the files that are not text, and what goes over a network, through
+-- a compressor or into a hash. A ByteString is a Go []byte that Hago code
+-- never changes, so a Go function that takes or gives a []byte takes or
+-- gives a ByteString, and one that writes on the bytes it is given must be
+-- given a copy. The functions are those of Haskell's strict Data.ByteString,
+-- on Word8. Import it qualified:
+-- import qualified Data.ByteString as Bytes.
+--
+-- take, drop, uncons, span, split and the others that give a part of a
+-- ByteString share its bytes instead of copying them, so they take constant
+-- time, or the time of finding where to cut. Adding a byte or joining two
+-- copies, so many pieces are joined with concat, not one by one.
+--
+-- No function fails: where Haskell's would, on an empty ByteString or an
+-- index that is not there (head, tail, maximum, !?), these give a Maybe.
+--
+-- A String is text in UTF-8, and encodeUtf8 gives its bytes. The other way
+-- can find bytes that are not UTF-8: decodeUtf8 gives Nothing, and
+-- decodeUtf8Lenient puts U+FFFD in their place. None of them copies, but
+-- for decodeUtf8Lenient when there is something to replace. A String that
+-- came from a file, from another program or from a server has its bytes as
+-- they came, even if they are not UTF-8, so encodeUtf8 gives those back.
+--
+-- show writes what GHC does: a String literal with a character for each
+-- byte, "caf\195\169", and read reads it. There is no Data.ByteString.Char8:
+-- encodeUtf8 "GET " is how a literal is written, and text is decoded and
+-- read as a String.
+--
+-- A ByteString cannot be the key of a Data.HashTable, since Go does not
+-- compare slices; it can be one of a Data.Map.
+module Data.ByteString
+  ( ByteString
+    -- making one
+  , empty, singleton, pack, unpack, replicate, unfoldr, encodeUtf8, decodeUtf8
+  , decodeUtf8Lenient, isValidUtf8
+    -- its ends, and joining
+  , length, null, head, last, tail, init, uncons, unsnoc, cons, snoc, append, concat, intercalate, concatMap
+    -- each byte
+  , map, reverse, sort, filter, partition, foldl, foldl', foldr, any, all, maximum, minimum
+  , zip, zipWith, packZipWith
+    -- parts
+  , take, takeEnd, drop, dropEnd, splitAt, takeWhile, takeWhileEnd, dropWhile, dropWhileEnd
+  , span, spanEnd, break, breakEnd, split, splitWith, group, groupBy, inits, tails
+  , stripPrefix, stripSuffix, breakSubstring, copy
+    -- searching
+  , isPrefixOf, isSuffixOf, isInfixOf, elem, notElem, find, indexMaybe, (!?)
+  , elemIndex, elemIndexEnd, elemIndices, findIndex, findIndexEnd, findIndices, count
+    -- files, handles and the standard input and output
+  , readFile, writeFile, appendFile
+  , hGet, hGetSome, hGetLine, hGetContents, hPut, hPutStr
+  , getLine, getContents, putStr, interact
+  ) where
+
+import Prelude hiding
+  ( length, null, head, last, tail, init, replicate, map, filter, foldl, foldr, any, all, maximum, minimum
+  , reverse, concat, concatMap, zip, zipWith, take, drop, splitAt, takeWhile, dropWhile, span
+  , break, elem, notElem, readFile, writeFile, appendFile, getLine, getContents, putStr, interact )
+import qualified Prelude
+import Data.Word (Word8)
+import System.IO (Handle, stdin, stdout)
+
+foreign import go type "[]byte" ByteString
+
+-- Making one ------------------------------------------------------------------
+
+empty :: ByteString
+empty = pack []
+
+singleton :: Word8 -> ByteString
+singleton x = replicate 1 x
+
+foreign import go "rt_bytesPack" pack :: [Word8] -> ByteString
+
+-- The bytes as a list, made as it is read.
+foreign import go "rt_bytesUnpack" unpack :: ByteString -> [Word8]
+
+foreign import go "rt_vecReplicate" replicate :: Int -> Word8 -> ByteString
+
+-- The bytes a function gives from a seed, with the next seed, until it gives
+-- Nothing.
+unfoldr :: (a -> Maybe (Word8, a)) -> a -> ByteString
+unfoldr f seed = pack (go seed)
+  where
+    go s = case f s of
+      Nothing -> []
+      Just (x, s') -> x : go s'
+
+-- The bytes of a String, its text in UTF-8.
+foreign import go "rt_bytesOfString" encodeUtf8 :: String -> ByteString
+
+foreign import go "rt_bytesDecode" goDecode :: ByteString -> Either String String
+
+-- The text the bytes are in UTF-8, or Nothing if they are not.
+decodeUtf8 :: ByteString -> Maybe String
+decodeUtf8 b = either (const Nothing) Just (goDecode b)
+
+-- The text the bytes are in UTF-8, with U+FFFD, the replacement character,
+-- in the place of each byte that is not part of one.
+foreign import go "rt_bytesDecodeLenient" decodeUtf8Lenient :: ByteString -> String
+foreign import go "rt_bytesIsUTF8" isValidUtf8 :: ByteString -> Bool
+
+-- Its ends, and joining ---------------------------------------------------------
+
+foreign import go "rt_vecLength" length :: ByteString -> Int
+
+null :: ByteString -> Bool
+null b = length b == 0
+
+head :: ByteString -> Maybe Word8
+head b = b !? 0
+
+last :: ByteString -> Maybe Word8
+last b = b !? (length b - 1)
+
+-- All but the first byte; Nothing if there is none.
+tail :: ByteString -> Maybe ByteString
+tail b = if null b then Nothing else Just (drop 1 b)
+
+-- All but the last byte; Nothing if there is none.
+init :: ByteString -> Maybe ByteString
+init b = if null b then Nothing else Just (dropEnd 1 b)
+
+-- The first byte and the rest, in constant time.
+uncons :: ByteString -> Maybe (Word8, ByteString)
+uncons b = fmap (\x -> (x, drop 1 b)) (head b)
+
+-- The last byte, after the ones before it.
+unsnoc :: ByteString -> Maybe (ByteString, Word8)
+unsnoc b = fmap (\x -> (dropEnd 1 b, x)) (last b)
+
+cons :: Word8 -> ByteString -> ByteString
+cons x b = append (singleton x) b
+
+snoc :: ByteString -> Word8 -> ByteString
+snoc b x = append b (singleton x)
+
+foreign import go "rt_vecAppend" append :: ByteString -> ByteString -> ByteString
+
+-- Joins them all in one pass.
+concat :: [ByteString] -> ByteString
+concat bs = intercalate empty bs
+
+-- concat, with the first argument between each two.
+foreign import go "rt_bytesJoin" intercalate :: ByteString -> [ByteString] -> ByteString
+
+concatMap :: (Word8 -> ByteString) -> ByteString -> ByteString
+concatMap f b = concat (Prelude.map f (unpack b))
+
+-- Each byte ---------------------------------------------------------------------
+
+foreign import go "rt_vecMap" map :: (Word8 -> Word8) -> ByteString -> ByteString
+foreign import go "rt_vecReverse" reverse :: ByteString -> ByteString
+foreign import go "rt_bytesSort" sort :: ByteString -> ByteString
+foreign import go "rt_bytesFilter" filter :: (Word8 -> Bool) -> ByteString -> ByteString
+
+-- The bytes that satisfy p, and those that do not.
+partition :: (Word8 -> Bool) -> ByteString -> (ByteString, ByteString)
+partition p b = (filter p b, filter (\x -> not (p x)) b)
+
+foreign import go "rt_vecFoldl" foldl :: (b -> Word8 -> b) -> b -> ByteString -> b
+
+-- foldl, which computes as it goes.
+foldl' :: (b -> Word8 -> b) -> b -> ByteString -> b
+foldl' f z b = foldl f z b
+
+foldr :: (Word8 -> Lazy b -> b) -> b -> ByteString -> b
+foldr f z b = Prelude.foldr f z (unpack b)
+
+any :: (Word8 -> Bool) -> ByteString -> Bool
+any p b = goIndexFunc p b >= 0
+
+all :: (Word8 -> Bool) -> ByteString -> Bool
+all p b = not (any (\x -> not (p x)) b)
+
+maximum :: ByteString -> Maybe Word8
+maximum b = fmap (\x -> foldl max x b) (head b)
+
+minimum :: ByteString -> Maybe Word8
+minimum b = fmap (\x -> foldl min x b) (head b)
+
+zip :: ByteString -> ByteString -> [(Word8, Word8)]
+zip a b = Prelude.zip (unpack a) (unpack b)
+
+zipWith :: (Word8 -> Word8 -> a) -> ByteString -> ByteString -> [a]
+zipWith f a b = Prelude.zipWith f (unpack a) (unpack b)
+
+-- zipWith, for a function that gives bytes.
+foreign import go "rt_vecZipWith" packZipWith :: (Word8 -> Word8 -> Word8) -> ByteString -> ByteString -> ByteString
+
+-- Parts -------------------------------------------------------------------------
+
+foreign import go "rt_bytesSlice" slice :: Int -> Int -> ByteString -> ByteString
+
+-- The bytes before a position and from it on; one outside is the nearest
+-- end, as for a list.
+splitAt :: Int -> ByteString -> (ByteString, ByteString)
+splitAt n b = (take n b, drop n b)
+
+take :: Int -> ByteString -> ByteString
+take n b = slice 0 (within b n) b
+
+drop :: Int -> ByteString -> ByteString
+drop n b = slice (within b n) (length b) b
+
+within :: ByteString -> Int -> Int
+within b n = max 0 (min n (length b))
+
+-- The last n bytes.
+takeEnd :: Int -> ByteString -> ByteString
+takeEnd n b = drop (length b - n) b
+
+-- All but the last n.
+dropEnd :: Int -> ByteString -> ByteString
+dropEnd n b = take (length b - n) b
+
+-- The longest run at the front whose bytes satisfy p, and the rest.
+span :: (Word8 -> Bool) -> ByteString -> (ByteString, ByteString)
+span p b = break (\x -> not (p x)) b
+
+-- What comes before the first byte that satisfies p, and from it on.
+break :: (Word8 -> Bool) -> ByteString -> (ByteString, ByteString)
+break p b = splitAt (maybe (length b) id (findIndex p b)) b
+
+-- The longest run at the end whose bytes satisfy p, after what is before it.
+spanEnd :: (Word8 -> Bool) -> ByteString -> (ByteString, ByteString)
+spanEnd p b = breakEnd (\x -> not (p x)) b
+
+-- Up to the last byte that satisfies p, and what comes after it.
+breakEnd :: (Word8 -> Bool) -> ByteString -> (ByteString, ByteString)
+breakEnd p b = splitAt (goLastFunc p b + 1) b
+
+takeWhile :: (Word8 -> Bool) -> ByteString -> ByteString
+takeWhile p b = fst (span p b)
+
+dropWhile :: (Word8 -> Bool) -> ByteString -> ByteString
+dropWhile p b = snd (span p b)
+
+takeWhileEnd :: (Word8 -> Bool) -> ByteString -> ByteString
+takeWhileEnd p b = snd (spanEnd p b)
+
+dropWhileEnd :: (Word8 -> Bool) -> ByteString -> ByteString
+dropWhileEnd p b = fst (spanEnd p b)
+
+-- The parts between the bytes equal to the one given, which are left out;
+-- none in an empty ByteString.
+--
+--   split 10 (encodeUtf8 "one\ntwo\n")   -- ["one", "two", ""]
+split :: Word8 -> ByteString -> [ByteString]
+split x b = if null b then [] else go b
+  where
+    go rest = case elemIndex x rest of
+      Nothing -> [rest]
+      Just i -> take i rest : go (drop (i + 1) rest)
+
+-- split, at the bytes that satisfy p.
+splitWith :: (Word8 -> Bool) -> ByteString -> [ByteString]
+splitWith p b = if null b then [] else go b
+  where
+    go rest = case findIndex p rest of
+      Nothing -> [rest]
+      Just i -> take i rest : go (drop (i + 1) rest)
+
+-- The runs of equal bytes.
+group :: ByteString -> [ByteString]
+group b = groupBy (==) b
+
+-- The runs of bytes that eq holds for with the first of the run.
+groupBy :: (Word8 -> Word8 -> Bool) -> ByteString -> [ByteString]
+groupBy eq b = case uncons b of
+  Nothing -> []
+  Just (x, rest) ->
+    let n = 1 + length (takeWhile (\y -> eq x y) rest)
+     in take n b : groupBy eq (drop n b)
+
+-- All it starts with, from the empty one to the whole.
+inits :: ByteString -> [ByteString]
+inits b = [take n b | n <- [0 .. length b]]
+
+-- All it ends with, from the whole to the empty one.
+tails :: ByteString -> [ByteString]
+tails b = [drop n b | n <- [0 .. length b]]
+
+-- What comes after the first argument, if it starts with it.
+stripPrefix :: ByteString -> ByteString -> Maybe ByteString
+stripPrefix p b = if isPrefixOf p b then Just (drop (length p) b) else Nothing
+
+-- What comes before the first argument, if it ends with it.
+stripSuffix :: ByteString -> ByteString -> Maybe ByteString
+stripSuffix s b = if isSuffixOf s b then Just (dropEnd (length s) b) else Nothing
+
+-- What comes before the first place another is in, and from it on; all and
+-- nothing if it is not in it.
+--
+--   breakSubstring (encodeUtf8 "\r\n\r\n") message   -- headers, and body
+breakSubstring :: ByteString -> ByteString -> (ByteString, ByteString)
+breakSubstring part b = let i = goIndex part b in splitAt (if i < 0 then length b else i) b
+
+-- The same bytes on their own: a small part keeps all of the ByteString it
+-- comes from in memory, and a copy of it does not.
+foreign import go "rt_bytesClone" copy :: ByteString -> ByteString
+
+-- Searching ----------------------------------------------------------------------
+
+foreign import go "rt_bytesIndex" goIndex :: ByteString -> ByteString -> Int
+foreign import go "rt_bytesIndexByte" goIndexByte :: Word8 -> ByteString -> Int
+foreign import go "rt_bytesLastByte" goLastByte :: Word8 -> ByteString -> Int
+foreign import go "rt_bytesIndexFunc" goIndexFunc :: (Word8 -> Bool) -> ByteString -> Int
+foreign import go "rt_bytesLastFunc" goLastFunc :: (Word8 -> Bool) -> ByteString -> Int
+foreign import go "rt_vecIndex" goAt :: ByteString -> Int -> Either String Word8
+
+-- Go gives -1 for what is not there.
+found :: Int -> Maybe Int
+found i = if i < 0 then Nothing else Just i
+
+isPrefixOf, isSuffixOf, isInfixOf :: ByteString -> ByteString -> Bool
+isPrefixOf p b = take (length p) b == p
+isSuffixOf s b = takeEnd (length s) b == s
+isInfixOf part b = goIndex part b >= 0
+
+elem :: Word8 -> ByteString -> Bool
+elem x b = goIndexByte x b >= 0
+
+notElem :: Word8 -> ByteString -> Bool
+notElem x b = not (elem x b)
+
+-- The first byte that satisfies p.
+find :: (Word8 -> Bool) -> ByteString -> Maybe Word8
+find p b = findIndex p b >>= \i -> b !? i
+
+-- The byte at a position, counting from 0, if there is one.
+indexMaybe, (!?) :: ByteString -> Int -> Maybe Word8
+indexMaybe b i = b !? i
+b !? i = either (const Nothing) Just (goAt b i)
+
+infixl 9 !?
+
+-- Where a byte is first.
+elemIndex :: Word8 -> ByteString -> Maybe Int
+elemIndex x b = found (goIndexByte x b)
+
+-- Where a byte is last.
+elemIndexEnd :: Word8 -> ByteString -> Maybe Int
+elemIndexEnd x b = found (goLastByte x b)
+
+elemIndices :: Word8 -> ByteString -> [Int]
+elemIndices x b = findIndices (== x) b
+
+-- Where the first byte that satisfies p is.
+findIndex :: (Word8 -> Bool) -> ByteString -> Maybe Int
+findIndex p b = found (goIndexFunc p b)
+
+-- Where the last byte that satisfies p is.
+findIndexEnd :: (Word8 -> Bool) -> ByteString -> Maybe Int
+findIndexEnd p b = found (goLastFunc p b)
+
+findIndices :: (Word8 -> Bool) -> ByteString -> [Int]
+findIndices p b = [i | (i, x) <- Prelude.zip [0 ..] (unpack b), p x]
+
+-- How many times a byte is in it.
+foreign import go "rt_bytesCountByte" count :: Word8 -> ByteString -> Int
+
+-- Files, handles and the standard input and output --------------------------------
+
+-- A whole file, and the error of reading or writing it, as the Prelude's
+-- functions of these names.
+foreign import go "rt_readFileBytes" readFile :: FilePath -> IO (Either IOError ByteString)
+foreign import go "rt_writeFileBytes" writeFile :: FilePath -> ByteString -> IO (Either IOError ())
+foreign import go "rt_appendFileBytes" appendFile :: FilePath -> ByteString -> IO (Either IOError ())
+
+-- The next n bytes of a handle, waiting for them; fewer only at the end.
+-- A handle of System.IO reads and writes bytes as they are: there is no
+-- binary mode to open a file in.
+foreign import go "rt_fileGet" hGet :: Handle -> Int -> IO ByteString
+
+-- What there is to read, n bytes at most, waiting only while there is
+-- nothing; empty at the end, or when asked for none.
+foreign import go "rt_fileGetSome" hGetSome :: Handle -> Int -> IO ByteString
+
+-- A line, without its "\n", but with the "\r" before it if it has one;
+-- empty at the end, which hIsEOF tells apart.
+foreign import go "rt_fileGetLineBytes" hGetLine :: Handle -> IO ByteString
+
+-- What is left to read.
+foreign import go "rt_fileGetBytes" hGetContents :: Handle -> IO ByteString
+
+foreign import go "rt_filePut" hPut :: Handle -> ByteString -> IO ()
+
+-- hPut, under its other name.
+hPutStr :: Handle -> ByteString -> IO ()
+hPutStr h b = hPut h b
+
+getLine :: IO ByteString
+getLine = hGetLine stdin
+
+getContents :: IO ByteString
+getContents = hGetContents stdin
+
+putStr :: ByteString -> IO ()
+putStr b = hPut stdout b
+
+-- The whole of standard input, given to f, and what f gives written out.
+interact :: (ByteString -> ByteString) -> IO ()
+interact f = getContents >>= \b -> putStr (f b)
+
+-- Instances ----------------------------------------------------------------------
+
+foreign import go "rt_bytesEqual" goEqual :: ByteString -> ByteString -> Bool
+foreign import go "rt_bytesCompare" goCompare :: ByteString -> ByteString -> Int
+foreign import go "rt_bytesShow" goShow :: ByteString -> String
+foreign import go "rt_bytesFromCodes" goFromCodes :: String -> Either String ByteString
+
+instance Eq ByteString where
+  a == b = goEqual a b
+
+-- Byte by byte, as a list of them.
+instance Ord ByteString where
+  compare a b = compare (goCompare a b) 0
+
+instance Show ByteString where
+  show b = goShow b
+
+-- | A String literal whose characters are all bytes: those past "\255" are
+-- refused.
+instance Read ByteString where
+  readsPrec d s = do
+    (codes, rest) <- readsPrec d s
+    b <- either (const Nothing) Just (goFromCodes codes)
+    pure (b, rest)
+
+instance Semigroup ByteString where
+  a <> b = append a b
+
+instance Monoid ByteString where
+  mempty = empty

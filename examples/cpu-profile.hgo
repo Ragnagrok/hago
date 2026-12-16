@@ -1,0 +1,32 @@
+-- A profile of the processor's time, for go tool pprof and for go build,
+-- which optimises for it when it is called default.pgo (see Debug.Profile).
+import Control.Exception
+import Debug.Profile
+
+foreign import go "os.Remove" remove :: String -> IO (Either IOError ())
+
+nfib :: Int -> Int
+nfib n = if n < 2 then 1 else nfib (n - 1) + nfib (n - 2) + 1
+
+-- whether a profile was written: it is compressed, so it is not text
+written :: FilePath -> IO Bool
+written path = do
+  contents <- readFile path
+  remove path
+  pure (either (const False) (/= "") contents)
+
+main :: IO ()
+main = do
+  -- the result is the action's
+  withCPUProfile "example.pgo" (pure (nfib 25)) >>= print
+  written "example.pgo" >>= print
+  -- the file is whole also when the action fails
+  try (withCPUProfile "failed.pgo" (print (nfib 5 `div` 0))) >>= print
+  written "failed.pgo" >>= print
+  -- Go takes one profile at a time, and writes where it can
+  try (withCPUProfile "outer.pgo" (withCPUProfile "inner.pgo" (pure ()))) >>= print
+  mapM written ["outer.pgo", "inner.pgo"] >>= print
+  try (withCPUProfile "no such directory/a.pgo" (pure ())) >>= print
+  -- the next one works
+  withCPUProfile "example.pgo" (putStrLn "profiled")
+  written "example.pgo" >>= print

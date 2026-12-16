@@ -4,21 +4,22 @@
 -- | From a source file to Go source: loading modules, renaming, type
 -- synonyms, deriving, type checking, specialisation, newtype erasure, code
 -- generation.
-module Hago.Driver (Virtual, SearchPath (..), Package (..), compileFile, checkFile, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, searchPath, packageSearchPath, goModRoot) where
+module Hago.Driver (Virtual, SearchPath (..), Package (..), compileFile, checkFile, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, searchPath, packageSearchPath) where
 
 import Control.Applicative ((<|>))
 import Control.Exception (IOException, try)
-import Control.Monad (filterM, foldM)
+import Control.Monad (filterM, foldM, when)
 import Data.Char (isAlphaNum, isDigit, isSpace, isUpper)
 import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, stripPrefix)
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.Maybe (listToMaybe)
+import Data.Maybe (listToMaybe, mapMaybe)
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Hago.CodeGen (Lines (..), Runtime (..), RuntimePart (..), generate, noLines)
+import Hago.CodeGen (Lines (..), Runtime (..), RuntimePart (..), generate, noLines, symbolPackage)
 import Hago.Derive (expandDeriving)
 import Hago.Embed (embedFile)
 import Hago.Expand (expandSynonyms, synonymsOf)
+import Hago.GoModule (goModRoot, keepInGoMod, removedByTidy)
 import Hago.Inline (inlineSmall)
 import Hago.Tail (endless, tailBools)
 import Hago.Lift (floatStatics, liftLocals, uniqueBinders)
@@ -59,6 +60,8 @@ libraryModules = M.fromList
   , ("System.Environment", $(embedFile "lib/System/Environment.hgo"))
   , ("System.IO", $(embedFile "lib/System/IO.hgo"))
   , ("System.Exit", $(embedFile "lib/System/Exit.hgo"))
+  , ("System.FilePath", $(embedFile "lib/System/FilePath.hgo"))
+  , ("System.Directory", $(embedFile "lib/System/Directory.hgo"))
   , ("System.Random", $(embedFile "lib/System/Random.hgo"))
   , ("Control.Concurrent", $(embedFile "lib/Control/Concurrent.hgo"))
   , ("Control.Concurrent.Channel", $(embedFile "lib/Control/Concurrent/Channel.hgo"))
@@ -66,10 +69,13 @@ libraryModules = M.fromList
   , ("Control.Exception", $(embedFile "lib/Control/Exception.hgo"))
   , ("Control.Parallel", $(embedFile "lib/Control/Parallel.hgo"))
   , ("Data.Vector", $(embedFile "lib/Data/Vector.hgo"))
+  , ("Data.ByteString", $(embedFile "lib/Data/ByteString.hgo"))
+  , ("Data.ByteString.Binary", $(embedFile "lib/Data/ByteString/Binary.hgo"))
   , ("Data.Iter", $(embedFile "lib/Data/Iter.hgo"))
   , ("Data.Ratio", $(embedFile "lib/Data/Ratio.hgo"))
   , ("Numeric", $(embedFile "lib/Numeric.hgo"))
   , ("Debug.Trace", $(embedFile "lib/Debug/Trace.hgo"))
+  , ("Debug.Profile", $(embedFile "lib/Debug/Profile.hgo"))
   , ("Data.Time", $(embedFile "lib/Data/Time.hgo"))
   , ("Text.Regex", $(embedFile "lib/Text/Regex.hgo"))
   , ("Text.Parser", $(embedFile "lib/Text/Parser.hgo"))
@@ -97,6 +103,8 @@ libraryModules = M.fromList
   , ("Data.STRef", $(embedFile "lib/Data/STRef.hgo"))
   , ("Data.Vector.Mutable", $(embedFile "lib/Data/Vector/Mutable.hgo"))
   , ("Data.HashTable", $(embedFile "lib/Data/HashTable.hgo"))
+  , ("Data.Memo", $(embedFile "lib/Data/Memo.hgo"))
+  , ("Data.Symbol", $(embedFile "lib/Data/Symbol.hgo"))
   , ("Data.Bits", $(embedFile "lib/Data/Bits.hgo"))
   , ("Data.Word", $(embedFile "lib/Data/Word.hgo"))
   , ("Data.Int", $(embedFile "lib/Data/Int.hgo"))
@@ -133,8 +141,13 @@ runtime = Runtime
       , $(embedFile "runtime/lib_bits.go")
       , $(embedFile "runtime/lib_exception.go")
       , $(embedFile "runtime/lib_files.go")
+      , $(embedFile "runtime/lib_directory.go")
+      , $(embedFile "runtime/lib_bytes.go")
+      , $(embedFile "runtime/lib_binary.go")
       , $(embedFile "runtime/lib_numeric.go")
-      , $(embedFile "runtime/lib_debug.go") ]
+      , $(embedFile "runtime/lib_debug.go")
+      , $(embedFile "runtime/lib_symbol.go")
+      , $(embedFile "runtime/lib_memo.go") ]
   }
   where
     part src = RuntimePart (afterMarker src) (definedIn src) (importsOf src)
@@ -143,12 +156,12 @@ runtime = Runtime
     importsOf src =
       [ unwords (words l) | l <- takeWhile (/= ")") (drop 1 (dropWhile (/= "import (") (lines src))) ]
 
--- | The functions and types a part of the runtime defines.
+-- | The functions, types and variables a part of the runtime defines.
 definedIn :: String -> [String]
 definedIn src =
   [ takeWhile (\c -> isAlphaNum c || c == '_') rest
   | l <- lines src
-  , Just rest <- [fmap ("rt_" ++) (stripPrefix "func rt_" l <|> stripPrefix "type rt_" l)] ]
+  , Just rest <- [fmap ("rt_" ++) (stripPrefix "func rt_" l <|> stripPrefix "type rt_" l <|> stripPrefix "var rt_" l)] ]
 
 -- | Eq, Ord, Show, Bounded and Read for every size of tuple, written out as
 -- Prelude source.
@@ -226,14 +239,16 @@ type Virtual = M.Map Name (FilePath, String)
 -- comes first: directories, the first that has a module giving it, then the
 -- standard library, then the packages, which must not both have it. The
 -- packages are asked for the first time a module is in none of the others,
--- so a program that uses none does not call go, and then kept.
-data SearchPath = SearchPath {spDirs :: [FilePath], spPackages :: IO (Either String [Package])}
+-- so a program that uses none does not call go, and then kept. With the
+-- directory of the go.mod that requires them, if there is one, in whose Go
+-- module the program is built.
+data SearchPath = SearchPath {spDirs :: [FilePath], spPackages :: IO (Either String [Package]), spRoot :: Maybe FilePath}
 
 -- | A Go module that a go.mod requires, directly or not, as a package of
--- Hago modules: its path and version as go names them, and its directory,
+-- Hago modules: its path, its path and version as go names them, and its directory,
 -- in Go's module cache or where a replace directive points. Module A.B is
 -- A/B.hgo at its root.
-data Package = Package {pkgName :: String, pkgDir :: FilePath}
+data Package = Package {pkgPath :: String, pkgName :: String, pkgDir :: FilePath}
 
 -- | The search path of a program in a directory: the directories given
 -- (hago's -i), then those of HAGO_PATH, separated as PATH's are, and the
@@ -244,12 +259,14 @@ searchPath given from = do
   env <- lookupEnv "HAGO_PATH"
   root <- makeAbsolute from >>= goModRoot
   packages <- once (maybe (pure (Right [])) packagesAt root)
-  pure (SearchPath (given ++ filter (not . null) (maybe [] splitSearchPath env)) packages)
+  pure (SearchPath (given ++ filter (not . null) (maybe [] splitSearchPath env)) packages root)
 
 -- | The search path of a package's own modules, at the root of its Go
 -- module: that directory, and the packages its go.mod requires.
 packageSearchPath :: FilePath -> IO SearchPath
-packageSearchPath dir = SearchPath [dir] <$> once (packagesAt dir)
+packageSearchPath dir = do
+  packages <- once (packagesAt dir)
+  pure (SearchPath [dir] packages (Just dir))
 
 noPackages :: IO (Either String [Package])
 noPackages = pure (Right [])
@@ -260,14 +277,6 @@ once :: IO a -> IO (IO a)
 once act = do
   kept <- newIORef Nothing
   pure (readIORef kept >>= maybe (act >>= \a -> writeIORef kept (Just a) >> pure a) pure)
-
--- | The directory of the nearest go.mod at or above a directory.
-goModRoot :: FilePath -> IO (Maybe FilePath)
-goModRoot dir = do
-  here <- doesFileExist (dir </> "go.mod")
-  if here
-    then pure (Just dir)
-    else if takeDirectory dir == dir then pure Nothing else goModRoot (takeDirectory dir)
 
 -- | Every module the go.mod in a directory requires, directly or not, but
 -- the directory's own: what go list -m all lists, downloaded first if the
@@ -289,7 +298,7 @@ packagesAt root = do
       Right mods -> do
         -- the program's own module, which go lists first, is not a package
         others <- filterM (\(_, _, main, dir) -> if main == "true" then (/= own) <$> canonicalizePath dir else pure True) [m | m@(_, _, _, dir) <- mods, not (null dir)]
-        pure (Right [Package (unwords (filter (not . null) [path, version])) dir | (path, version, _, dir) <- others])
+        pure (Right [Package path (unwords (filter (not . null) [path, version])) dir | (path, version, _, dir) <- others])
   where
     -- -mod=readonly: go.mod is left as it is, and a vendor directory, which
     -- has Go's files and not Hago's, is not looked at
@@ -393,6 +402,8 @@ checkUnitsExports
   -> IO (Either String ([(Name, Checked)], Renamed, M.Map Name ([Name], SType)))
 checkUnitsExports (preludePath, prelude) virtual name roots file = do
   loaded <- loadAll virtual name roots file
+  -- the prompt, whose modules are virtual, leaves the module's files alone
+  when (M.null virtual) (either (const (pure ())) (keepPackages roots file) loaded)
   stamp <- compilerStamp
   cache <- cacheDirectory
   let preludeUnit = Unit preludePath "Prelude" (prelude ++ tupleInstances) Nothing
@@ -400,6 +411,21 @@ checkUnitsExports (preludePath, prelude) virtual name roots file = do
     Left e -> pure (Left e)
     Right mods -> compileUnits stamp cache (preludeUnit : [Unit path (modName m) src (Just m) | (path, src, m) <- mods])
   pure ((\ifaces -> (map (fmap ifChecked) ifaces, mconcat (map (ifRenamed . snd) ifaces), M.unions (map (ifSynonyms . snd) ifaces))) <$> result)
+
+-- | Lists what a program's modules use in the hago_packages.go of its Go
+-- module, so that go mod tidy keeps it in go.mod (see "Hago.GoModule"), and
+-- says so if that changed the file.
+keepPackages :: SearchPath -> FilePath -> [(FilePath, String, Module)] -> IO ()
+keepPackages roots file mods = case spRoot roots of
+  Nothing -> pure ()
+  Just root -> do
+    -- go is asked about the packages only if one was used, as when loading
+    packages <- if all ownOrLibrary mods then pure [] else either (const []) id <$> spPackages roots
+    let used = [(pkgPath k, pkgDir k) | k <- packages, or [pkgDir k </> moduleFile (modName m) == path | (path, _, m) <- mods]]
+    keepInGoMod root used (mapMaybe symbolPackage (concat [foreignSymbols m | (path, _, m) <- mods, not (isLibraryFile path)])) >>= mapM_ reportError
+  where
+    ownOrLibrary (path, _, m) = path == file || isLibraryFile path || path `elem` [dir </> moduleFile (modName m) | dir <- spDirs roots]
+    foreignSymbols m = concat [case d of { DForeign _ sym _ _ -> [sym]; DData dd -> maybe [] pure (ddForeign dd); _ -> [] } | d <- modDecls m]
 
 -- | Type checks a file and the modules it imports, without generating Go.
 -- The file is a program, one of its modules (whose imports are looked for
@@ -414,7 +440,7 @@ checkFile dirs file = do
     Left e -> pure (Left e)
     Right m -> case modName m of
       -- the Prelude has no header
-      "Main" | takeFileName file == "Prelude.hgo" -> fmap (const ()) <$> checkUnits (file, src) M.empty "Prelude" (SearchPath [takeDirectory file] noPackages) file
+      "Main" | takeFileName file == "Prelude.hgo" -> fmap (const ()) <$> checkUnits (file, src) M.empty "Prelude" (SearchPath [takeDirectory file] noPackages Nothing) file
       "Main" -> do
         checked <- checkProgram dirs M.empty file
         either (const (pure ())) warnDebug checked
@@ -438,7 +464,7 @@ checkFile dirs file = do
 -- hago, dependencies first: each module's name, file, source, and what it
 -- gives. For hago doc.
 libraryInterfaces :: IO (Either String [(Name, FilePath, String, Iface)])
-libraryInterfaces = interfacesOf (SearchPath [] noPackages) (M.keys libraryModules)
+libraryInterfaces = interfacesOf (SearchPath [] noPackages Nothing) (M.keys libraryModules)
 
 -- | The modules named, found on the search path, with every module they
 -- import and the Prelude, compiled, dependencies first: each one's name,
@@ -652,10 +678,19 @@ loadAll virtual first roots firstFile
                     at ++ "cannot tell which module " ++ name ++ " to use, since two packages go.mod requires have it:\n"
                       ++ concat ["  " ++ pkgName k ++ ", in " ++ pkgDir k </> moduleFile name ++ "\n" | k <- [pkg, pkg']]
                       ++ "A package's modules need names of their own, as Go's packages have their paths: require only one of the two, or ask their authors to rename theirs."
-                  [] -> pure . Left . notFound $ case packages of
-                    [] -> ")"
-                    [k] -> ", and in the package go.mod requires, " ++ pkgName k ++ ")"
-                    _ -> ", and in the " ++ show (length packages) ++ " packages go.mod requires)"
+                  [] -> do
+                    removed <- maybe (pure []) (`removedByTidy` map pkgPath packages) (spRoot roots)
+                    pure . Left . notFound $ (case packages of
+                      [] -> ")"
+                      [k] -> ", and in the package go.mod requires, " ++ pkgName k ++ ")"
+                      _ -> ", and in the " ++ show (length packages) ++ " packages go.mod requires)")
+                      ++ case spRoot roots of
+                        Nothing -> ""
+                        Just _
+                          | null removed -> "\n\nHint: if it is a package's, go get the package, which go.mod does not require \
+                              \(go mod tidy removes one that no program compiled with hago has used yet)."
+                          | otherwise -> "\n\nHint: go.mod no longer requires " ++ intercalate " and " removed
+                              ++ ", which go mod tidy removes, since it has no Go package. Put it back with:\n  go get " ++ unwords removed
             case found of
               Left e -> pure (Left e)
               Right (path', src) ->

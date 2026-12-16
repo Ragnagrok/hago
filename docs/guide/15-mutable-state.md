@@ -55,7 +55,7 @@ main = do
   the same reason. `readMaybe` is for an index that comes from outside. There is no `new` with
   elements still undefined: `replicate` and `generate` give each one its value.
 - **The keys of a hash table are the types Go compares by value:** `Int`, `Char`, `String`,
-  `Bool`, `()`, and tuples of keys, the instances of the class `Key`, which only
+  `Bool`, `()`, `Symbol`, and tuples of keys, the instances of the class `Key`, which only
   `Data.HashTable` can give, and the types that wrap a key: a module may write `instance Key
   UserId` for its `newtype UserId = UserId Int`, or `instance Key a => Key (Wrap a)` for its `data
   Wrap a = Wrap a`, since a newtype, and a `data` of one constructor with one field that is not
@@ -66,6 +66,24 @@ main = do
   equal to itself. Other keys go in a `Data.Map`. Generated generic functions take their types
   as `any`, and a Go map needs `comparable`, so the table keeps its map as an `any`: its
   operations are only called from code specialised to a key type, which `Key k` ensures.
+- **Symbols.** `Data.Symbol`'s `intern` gives the one `Symbol` of a string, a pointer (Go's
+  `unique`), so `==` and the hash of a key take the same time however long the string is. The
+  order (`compare`, `sort`, a `Data.Map`'s) is the strings', since the pointers' would change
+  from run to run, so it compares characters; a hash table is where symbols pay. And they pay
+  for names used many times: Go hashes strings fast, and a lookup by a symbol takes 22 ns where
+  one by its string takes 27 to 30, while `intern` takes 35 to 45
+  ([`examples/symbols.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/symbols.hgo)).
+- **Results remembered while they are in use.** `memoWeak f` (`Data.Memo`) gives `f`
+  remembering each result for as long as something holds it, and no longer: asked again, it gives
+  the same one, and once nothing holds it the garbage collector frees it, and it is computed
+  again if it is asked for. It is for big things that parts of a program ask for by name and
+  should share (a parsed file, an image). It gives a `Shared a`, read with `getShared`, and what
+  keeps a result is its `Shared`: Go's weak pointers point at an allocation, and many Hago
+  values have none of their own (an `Int`, a small record, a `Maybe` are copied, an empty list is
+  `nil`, and adding a field to a type can change how it is kept), so a table that watched the
+  value itself would forget some results at once, or never, without saying so. It is not the
+  table that makes a recursive function fast, whose results nothing holds
+  ([`examples/memo-weak.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/memo-weak.hgo)).
 - **Threads.** An `IORef` is an atomic pointer to its value, and `modifyIORef'` and
   `atomicModifyIORef'` try again when another thread wrote in between, so no change is lost. A
   vector or table made in IO, in a program that has threads, has a lock that each operation

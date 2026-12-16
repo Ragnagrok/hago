@@ -29,6 +29,22 @@ func rt_sha512Hex(s string) string {
 	return rt_hex.EncodeToString(h[:])
 }
 
+// The hash of some bytes, in bytes.
+func rt_sha1Bytes(b []byte) []byte {
+	h := rt_sha1.Sum(b)
+	return h[:]
+}
+
+func rt_sha256Bytes(b []byte) []byte {
+	h := rt_sha256.Sum256(b)
+	return h[:]
+}
+
+func rt_sha512Bytes(b []byte) []byte {
+	h := rt_sha512.Sum512(b)
+	return h[:]
+}
+
 func rt_base64Encode(s string) string { return rt_base64.StdEncoding.EncodeToString([]byte(s)) }
 
 func rt_base64Decode(s string) (string, error) {
@@ -42,3 +58,14 @@ func rt_hexDecode(s string) (string, error) {
 	b, err := rt_hex.DecodeString(s)
 	return string(b), err
 }
+
+func rt_base64EncodeBytes(b []byte) string { return rt_base64.StdEncoding.EncodeToString(b) }
+
+func rt_base64DecodeBytes(s string) ([]byte, error) {
+	b, err := rt_base64.StdEncoding.DecodeString(s)
+	return b[:len(b):len(b)], err
+}
+
+func rt_hexEncodeBytes(b []byte) string { return rt_hex.EncodeToString(b) }
+
+func rt_hexDecodeBytes(s string) ([]byte, error) { return rt_hex.DecodeString(s) }

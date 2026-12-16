@@ -1,0 +1,46 @@
+Right ()
+Just (AlreadyExists,True)
+Right ()
+Just (NotFound,True)
+Right ()
+Right ["a","src","top"]
+Just (OtherError,True)
+Just (NotFound,True)
+Right ["a/b/c/deep.txt","a/b/notes.txt","a/up","src/B.hgo","src/Main.hgo","top"]
+Right ["a/up","src/B.hgo","src/Main.hgo","top"]
+[True,True,False]
+[True,False,False]
+[False,True,True]
+Right 12
+Right ()
+Right True
+Right ()
+Right ()
+Just (IsADirectory,True)
+Just (IsADirectory,True)
+Just (NotFound,True)
+Right "top"
+Right ()
+Just (IsADirectory,True)
+Right ()
+Right ()
+Right ()
+Just (NotFound,True)
+Just (IsADirectory,True)
+Just (AlreadyExists,True)
+Just (OtherError,True)
+Right ()
+Right ()
+Right ["lib/B.hgo","lib/Main.hgo","lib/again"]
+(True,True,True)
+Right True
+Just (NotFound,True)
+Just (NotFound,True)
+(Right "a,b\n",".csv",True)
+False
+Just (OtherError,False)
+Right ["lib"]
+back
+False
+Right "no"
+Just (NotFound,True)

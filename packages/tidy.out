@@ -1,0 +1,16 @@
+hago: wrote hago_packages.go, so that go mod tidy keeps hago.test/shapes/glue in go.mod; commit it
+12.0
+6.283185307179586
+12.0
+6.283185307179586
+hago: go mod tidy removes hago.test/pure from go.mod, since it has no Go package: go get it again after that (with a Go file in it, as a doc.go, it would stay)
+7
+Own.hgo:3:1: cannot find module Pure (looked for ./Pure.hgo, and in the package go.mod requires, hago.test/shapes v0.0.0)
+  |
+3 | import Pure
+  | ^^^^^^
+
+Hint: go.mod no longer requires hago.test/pure, which go mod tidy removes, since it has no
+Go package. Put it back with:
+  go get hago.test/pure
+7

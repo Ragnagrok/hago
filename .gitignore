@@ -5,5 +5,7 @@ dist-newstyle/
 !bench/parsec/*.go
 !search-path/glue/*.go
 !packages/shapes/glue/*.go
+!packages/app/hago_packages.go
+!packages/diff/v2.0.0/doc.go
 .hago-run-*/
 fuzz/out/

@@ -26,6 +26,8 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Crypto.Hash](Crypto.Hash.md) | Hashes of a String's bytes, in hexadecimal: SHA-1 (only for checking data against what other programs give; it is broken for security), SHA-256 and SHA-512. |
 | [Data.Array](Data.Array.md) | Immutable arrays indexed by any Ix, as Haskell's Data.Array, over a vector. |
 | [Data.Bits](Data.Bits.md) | Operations on the bits of integers, as Haskell's Data.Bits: Int here, and the integers of Data.Word and Data.Int. |
+| [Data.ByteString](Data.ByteString.md) | Bytes: the files that are not text, and what goes over a network, through a compressor or into a hash. |
+| [Data.ByteString.Binary](Data.ByteString.Binary.md) | Integers as the bytes of a file's header or a network's message has them: the lowest byte first (le, little endian) or the highest (be, big endian, the order of most network protocols). |
 | [Data.Char](Data.Char.md) | Characters: what kind each is, and changing case. |
 | [Data.Complex](Data.Complex.md) | Complex numbers, as Haskell's Data.Complex: x :+ y is x + iy, of any RealFloat (Double or Float). |
 | [Data.Encoding](Data.Encoding.md) | Writing any bytes with a few safe characters, and back: base64 (RFC 4648, with padding) and hexadecimal. |
@@ -43,6 +45,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Data.Map](Data.Map.md) | Finite maps from keys to values, kept as a balanced binary search tree, as in Haskell's containers: a tree whose subtrees' sizes never differ by more than a factor of three (Adams, "Efficient sets: a balancing act", 1993). |
 | [Data.Map.Strict](Data.Map.Strict.md) | Data.Map, under the name of containers' strict maps: Hago's values are computed when they are put in a map anyway. |
 | [Data.Maybe](Data.Maybe.md) | Functions on Maybe, as Haskell's Data.Maybe. |
+| [Data.Memo](Data.Memo.md) | A function that remembers its results only while they are in use, on Go's weak pointers: asked again for a key whose result something still holds, it gives that same result; when nothing holds it any more, the garbage collector frees it, and it is computed again if it is asked for again. |
 | [Data.Monoid](Data.Monoid.md) | Monoids beyond the Prelude's Sum, Product, Any and All, which this module also exports: the first and the last value that is there, the smallest and the largest. |
 | [Data.Ord](Data.Ord.md) | Orderings: comparing by a part of a value, and an order turned around. |
 | [Data.Ratio](Data.Ratio.md) | Fractions, exact: 1 % 3 + 1 % 6 is 1 % 2, never 0.49999. |
@@ -51,15 +54,19 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Data.Set](Data.Set.md) | Finite sets, kept as a balanced binary search tree: a Data.Map whose values are (), which costs nothing in Go. |
 | [Data.String](Data.String.md) | Functions on String, which is Go's string: taking the first character off slices it without copying, so a String can be read from the front as a list would, without making one. |
 | [Data.String.Builder](Data.String.Builder.md) | Building a long String from many pieces. |
+| [Data.Symbol](Data.Symbol.md) | Symbols: strings compared by pointer. |
 | [Data.Time](Data.Time.md) | Points in time, Go's time.Time: the current time, the seconds between two, and dates written and read. |
 | [Data.Vector](Data.Vector.md) | Vectors: sequences of a fixed length, each element reached in constant time. |
 | [Data.Vector.Mutable](Data.Vector.Mutable.md) | Mutable vectors: a fixed number of elements, each read and written in constant time. |
 | [Data.Word](Data.Word.md) | Unsigned integers of fixed sizes, as Haskell's Data.Word: Go's uint8, uint16, uint32, uint64 and uint. |
+| [Debug.Profile](Debug.Profile.md) | Profiles: where a program spends its time, as Go's pprof reads it. |
 | [Debug.Trace](Debug.Trace.md) | Messages from pure code, to see what a program does while it runs: each is written on standard error when the value it is attached to is computed. |
 | [Network.HTTP](Network.HTTP.md) | Asking web servers for pages, with Go's net/http: get and post, with the whole answer read. |
 | [Numeric](Numeric.md) | Numbers as text in other bases and with a given number of decimals, and text read back as numbers: Haskell's Numeric. |
+| [System.Directory](System.Directory.md) | Files and directories: listing, making, moving, copying and removing them, as Haskell's directory package does, over Go's os. |
 | [System.Environment](System.Environment.md) | The command line and the environment. |
 | [System.Exit](System.Exit.md) | Ending the program with a status: 0 for success, anything else for a failure, which the shell sees in $?. |
+| [System.FilePath](System.FilePath.md) | The names of files as Haskell's filepath takes them apart and puts them together: "src" </> "Main" <.> "hgo" is "src/Main.hgo". |
 | [System.IO](System.IO.md) | Handles: the standard ones, and files opened to be read a line at a time or written in pieces. |
 | [System.Process](System.Process.md) | Running other programs. |
 | [System.Random](System.Random.md) | Pseudo-random numbers. |

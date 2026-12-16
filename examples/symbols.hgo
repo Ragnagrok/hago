@@ -1,0 +1,50 @@
+-- Symbols: the names of a program, compared and hashed by pointer.
+import Control.Monad.ST
+import Data.HashTable (Key)
+import qualified Data.HashTable as HashTable
+import Data.List (sort)
+import qualified Data.Map as Map
+import Data.Symbol
+
+data Expr
+  = Var Symbol
+  | Lam Symbol Expr
+  | App Expr Expr
+  deriving (Eq, Ord, Show, Read)
+
+-- the variables no lambda around them binds
+free :: Expr -> [Symbol]
+free (Var x) = [x]
+free (Lam x e) = filter (/= x) (free e)
+free (App f a) = free f ++ free a
+
+-- how many times each is there, in the order of their names
+counts :: (Ord k, Key k) => [k] -> [(k, Int)]
+counts xs = Map.toList (Map.fromList found)
+  where
+    found = runST $ do
+      t <- HashTable.new
+      mapM_ (\x -> HashTable.insertWith (+) t x 1) xs
+      HashTable.toList t
+
+-- a module's name and one in it: a tuple of keys is a key
+newtype Global = Global (Symbol, Symbol)
+  deriving (Eq, Ord, Show)
+
+instance Key Global
+
+main :: IO ()
+main = do
+  let x = intern "x"
+      -- made from other strings, and the same symbol
+      x' = intern (unpack "xyz" |> take 1 |> pack)
+  print (x == x', x == intern "y", unintern x')
+  let e = Lam x (App (Var x) (App (Var (intern "f")) (Var (intern "y"))))
+  print e
+  print (free e)
+  print (read (show e) == Just e)
+  -- in the order of the strings, the same in every run
+  print (sort (map intern (words "the cat and the dog and the bird")))
+  print (map (compare (intern "b") . intern) ["a", "b", "c"])
+  print (counts (map intern (words "the cat and the dog and the bird")))
+  print (counts [Global (intern m, intern n) | (m, n) <- [("Data.Map", "lookup"), ("Data.Set", "member"), ("Data.Map", "lookup")]])

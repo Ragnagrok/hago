@@ -4,19 +4,21 @@ module Main (main) where
 
 import Hago.Diff (apiOf, packageModules, report, verdict)
 import Hago.Doc (documentLibrary)
-import Hago.Driver (SearchPath, checkFile, compileFile, goModRoot, interfacesOf, libraryInterfaces, packageSearchPath, quoteSource, reportError, searchPath)
+import Hago.Driver (SearchPath (..), checkFile, compileFile, interfacesOf, libraryInterfaces, packageSearchPath, quoteSource, reportError, searchPath)
 import Hago.Format (format)
+import Hago.GoModule (goModRoot, goPackageIn, importsOutside, modulePathOf, needsGoMod)
 import Hago.Repl (repl)
-import Control.Exception (finally)
+import Control.Exception (finally, try)
 import Control.Monad (filterM, when)
-import Data.Char (isAlphaNum, isSpace)
-import Data.List (dropWhileEnd, isPrefixOf, nub)
+import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace, toLower)
+import Data.List (dropWhileEnd, isPrefixOf)
 import Data.Maybe (fromMaybe, listToMaybe)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile)
 import System.Environment (getArgs)
 import System.Exit
 import System.FilePath (takeBaseName, takeDirectory, takeExtension, (<.>), (</>))
 import System.IO
+import System.IO.Error (ioeGetErrorString)
 import System.Process (CreateProcess (..), getCurrentPid, proc, rawSystem, readCreateProcessWithExitCode, readProcessWithExitCode, waitForProcess, withCreateProcess)
 
 usage :: String
@@ -95,7 +97,7 @@ dispatch args = case args of
   ["doc", "-o", dir] -> doc dir
   "fmt" : "--check" : files@(_ : _) -> fmt True files
   "fmt" : files@(_ : _) -> fmt False files
-  "repl" : rest | (dirs, file) <- includes rest, length file <= 1 -> withPath dirs (fromMaybe "." (listToMaybe file)) $ \path -> repl path (listToMaybe file)
+  "repl" : rest | (dirs, file) <- includes rest, length file <= 1 -> repl (searchPath dirs) (listToMaybe file)
   ["diff", old] -> diff old Nothing
   ["diff", old, new] -> diff old (Just new)
   _ -> hPutStr stderr usage >> exitFailure
@@ -120,52 +122,39 @@ leadingIncludes = \case
 -- | Compiles and runs a program. With a go.mod above it, the Go is built in
 -- that module, in a directory of its own at the module's root, so that what
 -- the go.mod requires and replaces holds; without one, in a temporary
--- directory, which only Go's standard library can be built in.
+-- directory, which only Go's standard library can be built in. A
+-- default.pgo next to the program (see Debug.Profile) is the profile Go
+-- optimises for, as one next to a Go program's main package is.
 run :: SearchPath -> FilePath -> [String] -> IO ()
 run path file progArgs = do
   pid <- getCurrentPid
-  modRoot <- makeAbsolute (takeDirectory file) >>= goModRoot
+  let modRoot = spRoot path
   dir <- case modRoot of
     Just root -> pure (root </> (".hago-run-" ++ show pid))
     Nothing -> (</> ("hago-run-" ++ show pid)) <$> getTemporaryDirectory
+  profile <- makeAbsolute (takeDirectory file </> "default.pgo")
+  profiled <- doesFileExist profile
   let exe = dir </> takeBaseName file
+      flags = ["-ldflags=-s -w"] ++ ["-pgo=" ++ profile | profiled]
   createDirectoryIfMissing True dir
   code <- (do
       out <- build path file (exe <.> "go")
       go <- readFile out
-      case (modRoot, thirdParty go) of
+      case (modRoot, importsOutside go) of
         (Nothing, pkgs@(_ : _)) -> do
-          hPutStr stderr $ unlines $
-            [ file ++ " imports Go packages outside Go's standard library, so it needs a go.mod"
-            , "next to it or above it, which says which versions to use:" ]
-              ++ map ("  " ++) pkgs
-              ++ [ "make one with, in " ++ takeDirectory file ++ ":"
-                 , "  go mod init NAME"
-                 , "  go get " ++ unwords pkgs ]
+          hPutStrLn stderr (needsGoMod file (takeDirectory file) pkgs)
           pure (ExitFailure 1)
         _ -> do
           -- from the module's root, so that its go.mod is the one Go reads;
           -- without the symbol table and the debugger's information, which
           -- a program that is run and thrown away does not need (a failure
           -- still says where it was): a third smaller, and linked sooner
-          built <- withCreateProcess (proc "go" ["build", "-ldflags=-s -w", "-o", exe, out]) {cwd = modRoot} (\_ _ _ h -> waitForProcess h)
+          built <- withCreateProcess (proc "go" (["build"] ++ flags ++ ["-o", exe, out])) {cwd = modRoot} (\_ _ _ h -> waitForProcess h)
           case built of
             ExitSuccess -> rawSystem exe progArgs
             failure -> pure failure)
     `finally` removeDirectoryRecursive dir
   exitWith code
-
--- | The packages a Go file imports from outside Go's standard library, whose
--- paths start with a domain (github.com/...): a standard one's first part has
--- no dot.
-thirdParty :: String -> [String]
-thirdParty go = nub [p | l <- importLines, Just p <- [quoted l], '.' `elem` takeWhile (/= '/') p]
-  where
-    importLines = takeWhile (/= ")") (drop 1 (dropWhile (/= "import (") (map trimSpace (lines go))))
-    trimSpace = reverse . dropWhile (== ' ') . reverse . dropWhile (`elem` " \t")
-    quoted l = case dropWhile (/= '"') l of
-      '"' : more | (p, "\"") <- break (== '"') more -> Just p
-      _ -> Nothing
 
 -- | Compares the API of a package in two versions, each a directory or a
 -- git tag (any revision git knows) of the repository of the Go module the
@@ -181,7 +170,11 @@ diff old new = do
       cleanup = doesDirectoryExist work >>= \e -> when e (removeDirectoryRecursive work)
   (do
       oldApi <- versionDir root work old >>= apiAt old
-      newApi <- maybe (maybe noModule pure root) (versionDir root work) new >>= apiAt (fromMaybe "the working tree" new)
+      newDir <- maybe (maybe noModule pure root) (versionDir root work) new
+      newApi <- apiAt (fromMaybe "the working tree" new) newDir
+      goPackage <- goPackageIn newDir
+      ownGoMod <- doesFileExist (newDir </> "go.mod")
+      newModule <- if ownGoMod then modulePathOf <$> readFile (newDir </> "go.mod") else pure Nothing
       modulePath <- maybe (pure Nothing) (fmap modulePathOf . readFile . (</> "go.mod")) root
       let (changes, bump) = report oldApi newApi
           tagOf v = do
@@ -189,11 +182,25 @@ diff old new = do
             pure (if isDir then Nothing else Just v)
       oldTag <- tagOf old
       newTag <- maybe (pure Nothing) tagOf new
-      putStr (unlines (changes ++ [[] | not (null changes)] ++ verdict bump oldTag newTag modulePath)))
+      putStr (unlines (changes ++ [[] | not (null changes)] ++ verdict bump oldTag newTag modulePath ++ maybe (withoutGoFile newModule) (const []) goPackage)))
     `finally` cleanup
   where
     noModule = failWith "hago diff: there is no go.mod here or above, so no package to compare; run it in the package's directory, or give two directories"
     failWith msg = reportError msg >> exitFailure
+    withoutGoFile newModule =
+      [ ""
+      , "The package has no Go file, and go mod tidy removes a module without one from the"
+      , "go.mod of the programs that use it. Add a doc.go at its root, which can be only:"
+      , "  package " ++ goName newModule ]
+    -- the last part of the module path that is not a major version, as a Go
+    -- package is named
+    goName newModule = case [n | p <- reverse (pathParts (fromMaybe "" newModule)), let n = map toLower (filter isAlphaNum p), not (majorVersion n)] of
+      n@(c : _) : _ | isAlpha c -> n
+      _ -> "doc"
+    majorVersion n = take 1 n == "v" && length n > 1 && all isDigit (drop 1 n)
+    pathParts p = case break (== '/') p of
+      (a, _ : more) -> a : pathParts more
+      (a, []) -> [a]
     -- a directory, or the package's files at a git revision, taken out of
     -- the repository with git archive
     versionDir root work v = do
@@ -224,9 +231,6 @@ diff old new = do
       case result of
         Left err -> quoteSource err >>= \e -> failWith ("hago diff: " ++ label ++ " does not compile:\n" ++ e)
         Right units -> pure (apiOf modules units)
-    modulePathOf src = case [ws | l <- lines src, ws@("module" : _) <- [words l]] of
-      (_ : p : _) : _ -> Just (filter (/= '"') p)
-      _ -> Nothing
     trim = dropWhileEnd isSpace
 
 -- | Writes the reference of the Prelude and the library into a directory,
@@ -265,7 +269,15 @@ build path file out = do
   case result of
     Left err -> reportError err >> exitFailure
     Right go -> do
-      writeFile out go
+      written <- try (writeFile out go)
+      case written of
+        Right () -> pure ()
+        Left e -> do
+          let dir = takeDirectory out
+          there <- doesDirectoryExist dir
+          isDir <- doesDirectoryExist out
+          reportError ("cannot write " ++ out ++ ": " ++ (if isDir then "it is a directory" else if there then ioeGetErrorString e else "there is no directory " ++ dir))
+          exitFailure
       gofmt <- findExecutable "gofmt"
       case gofmt of
         Just _ -> do

@@ -1,6 +1,6 @@
 # Status
 
-What Hago has, what is next, and what it leaves out on purpose, as of 2026-12-12. This page is
+What Hago has, what is next, and what it leaves out on purpose, as of 2026-12-16. This page is
 updated in the same commit as the work it describes; [progress.md](../progress.md) is the log of
 how each piece was done.
 
@@ -73,6 +73,12 @@ added since, what fits a strict language compiled by specialisation.
   ([Lists, iterators and vectors](guide/11-lists-iterators-and-vectors.md)).
 - Mutable references, vectors and hash tables, in IO and in ST, with a pure `runST`
   ([Mutable state](guide/15-mutable-state.md)).
+- Files and directories (`System.Directory`, `System.FilePath`), and bytes (`Data.ByteString`,
+  over Go's `[]byte`), for files, handles, hashes and HTTP bodies that are not text
+  ([The standard library](guide/09-the-standard-library.md)).
+- From Go's runtime: symbols compared by pointer (`Data.Symbol`), functions that remember their
+  results only while they are in use (`Data.Memo`), and profiles of the processor's time, which
+  `hago run` also builds for ([Profiles](guide/16-performance.md#profiles)).
 - A standard library of about sixty modules: mtl's monads, containers' maps, sets and
   sequences, parser combinators, a pretty printer, regular expressions, time, hashes, HTTP,
   QuickCheck, random numbers and more ([The standard library](guide/09-the-standard-library.md),
@@ -86,22 +92,6 @@ added since, what fits a strict language compiled by specialisation.
   ([Performance](guide/16-performance.md)).
 
 ## What is next
-
-Open:
-
-- **Lists made lazily and kept.** Moving 5,000 particles 2,000 times with `map` takes 0.40 s,
-  and 0.13 s in GHC. The records cost nothing; what is left is the 2,000 `map`s the program
-  leaves nested and the cells themselves: Go's allocator and its stack against GHC's bump
-  allocation.
-- **Packages.** `go mod tidy` removes a package of Hago modules from `go.mod`, since it does
-  not see the Go that hago generates (`go get` it again afterwards); and the REPL builds what it
-  evaluates outside the program's Go module, so it cannot run code that calls a Go package from
-  outside Go's standard library.
-- **Library.** `System.Directory` (with `System.FilePath`), over `os` and `io/fs`, and
-  `Data.ByteString` over `[]byte`, which binary files, compression and networking need.
-- **From Go's runtime and tools.** `weak` and `unique`, for memo tables that do not keep old
-  results alive and for symbols compared by pointer; `testing/synctest`, so that the concurrent
-  examples of `check.sh` do not wait real time; a `default.pgo` from a profiling run.
 
 Ideas, not decided ([the comparison](compare.md) says what each would take):
 
@@ -117,7 +107,8 @@ Ideas, not decided ([the comparison](compare.md) says what each would take):
 - **Library:** a persistent `Data.HashMap` (a HAMT over `maphash`), a priority queue,
   `Data.Json` over `encoding/json/jsontext`, CSV, an HTTP server with Go 1.22's routes,
   `log/slog`, `uuid`, HMAC and Ed25519, `strings`' iterators as `Iter String`; and a
-  `hago test`.
+  `hago test`, which could run each test in a bubble of `testing/synctest`, where
+  `threadDelay` takes no time.
 
 ## Limits of what there is
 

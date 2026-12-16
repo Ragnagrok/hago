@@ -1,7 +1,9 @@
 -- Asking web servers for pages, with Go's net/http: get and post, with the
 -- whole answer read. An error is a failure to reach the server; an answer
 -- with any status, 404 included, is a Response.
-module Network.HTTP (Response (..), get, post) where
+module Network.HTTP (Response (..), bodyBytes, get, post, postBytes) where
+
+import Data.ByteString (ByteString, encodeUtf8)
 
 data Response = Response {status :: Int, body :: String}
   deriving (Eq, Show)
@@ -9,6 +11,7 @@ data Response = Response {status :: Int, body :: String}
 foreign import go type "rt_HttpResponse" GoResponse
 foreign import go "rt_httpGet" goGet :: String -> IO (Either String GoResponse)
 foreign import go "rt_httpPost" goPost :: String -> String -> String -> IO (Either String GoResponse)
+foreign import go "rt_httpPostBytes" goPostBytes :: String -> String -> ByteString -> IO (Either String GoResponse)
 foreign import go ".Status" goStatus :: GoResponse -> Int
 foreign import go ".Body" goBody :: GoResponse -> String
 
@@ -18,6 +21,15 @@ response r = Response {status = goStatus r, body = goBody r}
 get :: String -> IO (Either String Response)
 get url = fmap (fmap response) (goGet url)
 
+-- The body in bytes, as the server sent it: an image, a compressed file. It
+-- is not a copy.
+bodyBytes :: Response -> ByteString
+bodyBytes r = encodeUtf8 r.body
+
 -- post url contentType body
 post :: String -> String -> String -> IO (Either String Response)
 post url contentType content = fmap (fmap response) (goPost url contentType content)
+
+-- post, with a body in bytes.
+postBytes :: String -> String -> ByteString -> IO (Either String Response)
+postBytes url contentType content = fmap (fmap response) (goPostBytes url contentType content)

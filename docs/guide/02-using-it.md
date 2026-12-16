@@ -28,6 +28,9 @@ well typed ones that end, which must compile, be Go that Go accepts and run, and
 both ways and in GHC. Each also gives three mutants, with one expression replaced by a literal
 of another type: what GHC rejects as ill typed, `hago check` must reject too.
 
+`hago run` gives `go build` the `default.pgo` next to the program, if there is one: a profile of
+the program, which Go optimises for (see [Performance](16-performance.md#profiles)).
+
 `hago check FILE` type checks a file and the modules it imports, and stops there: no Go is
 generated or built. It prints the first error as the compiler does and exits with 1, or exits
 with 0 and prints nothing. With the cache full it takes about 0.05 s, so an editor can run it on
@@ -153,9 +156,12 @@ and Read, which the library's types have (`Map`, `Set`, `Seq`, `Vector`, `Ration
 so before running anything. The action is never run again: the next lines see the value, not
 the action. A type the action leaves open (`xs <- pure []`) has to be given.
 
-The REPL builds what it evaluates outside the program's Go module, so it cannot yet run code
-that calls a Go package from outside Go's standard library, a
-[package](08-modules-and-packages.md#packages)'s Go code included.
+The REPL builds what it evaluates in the Go module of the file loaded, or of the current
+directory before one is, as `hago run` does, so it can run code that calls the module's own Go
+packages and those its `go.mod` requires, a [package](08-modules-and-packages.md#packages)'s Go
+code included. It writes nothing there: the Go it generates is in the system's temporary
+directory, and `go build -overlay` shows it to Go as a file of the module. `:load` and
+`:reload` read the `go.mod` again, so a package you `go get` in another terminal is found.
 
 ## The examples
 

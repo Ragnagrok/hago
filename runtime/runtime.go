@@ -44,10 +44,39 @@ var _ = rt_fmt.Sprint
 // empty, and never written again, which every such cell shares instead of
 // having one of its own. A rt_thunk[List[T]] is laid out alike for every T
 // (the closure, a pointer, the state), so one serves all.
-var rt_nilTailThunk = rt_thunk[List[struct{}]]{state: 2}
+var rt_nilTailThunk = rt_tail{state: 2}
 
 func rt_nilTail[T any]() *rt_thunk[List[T]] {
 	return (*rt_thunk[List[T]])(rt_unsafe.Pointer(&rt_nilTailThunk))
+}
+
+// The tail f makes of another list, which is computed first: f(on.force())
+// suspended, as each cell of map f xs has. on is kept where the list will be,
+// so the closure holds only what else f uses, and none is allocated when that
+// is nothing; and lists that wait for one another are computed in a loop
+// (rt_computeTail). As with rt_nilTail, the lists' types do not change how a
+// thunk is laid out, nor how f is called: each is a pointer.
+func rt_tailFrom[A, B any](on *rt_thunk[List[A]], f func(List[A]) List[B]) rt_thunk[List[B]] {
+	return rt_thunk[List[B]]{
+		f:     *(*func() List[B])(rt_unsafe.Pointer(&f)),
+		v:     *(*List[B])(rt_unsafe.Pointer(&on)),
+		state: 3,
+	}
+}
+
+func rt_lazyFrom[A, B any](on *rt_thunk[List[A]], f func(List[A]) List[B]) *rt_thunk[List[B]] {
+	t := rt_tailFrom(on, f)
+	return &t
+}
+
+// A list suspended, whatever its type; and, of one that rt_tailFrom made
+// and is not computed yet, where it keeps the one it waits for, and its f.
+type rt_tail = rt_thunk[List[struct{}]]
+
+func (t *rt_thunk[T]) source() **rt_tail { return (**rt_tail)(rt_unsafe.Pointer(&t.v)) }
+
+func (t *rt_thunk[T]) step() func(List[struct{}]) List[struct{}] {
+	return *(*func(List[struct{}]) List[struct{}])(rt_unsafe.Pointer(&t.f))
 }
 
 // Thunks are in thunk_sequential.go or thunk_concurrent.go: the compiler
@@ -605,8 +634,6 @@ func rt_isEOF() bool {
 	_, err := rt_stdin.Peek(1)
 	return err != nil
 }
-
-func rt_putErr(s string) { rt_fmt.Fprint(rt_os.Stderr, s) }
 
 func rt_getArgs() List[string] { return rt_stringList(rt_os.Args[1:]) }
 

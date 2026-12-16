@@ -93,18 +93,21 @@ export -f example
 each example $examples || true
 
 # the concurrent examples again under Go's race detector, which fails a
-# program that touches memory from two goroutines without synchronising
+# program that touches memory from two goroutines without synchronising. It
+# waits before the program exits, for the goroutines still running to show
+# their races: 0.4 s, more than the 0.3 s of the actions that lose a race in
+# the examples, and not its usual second
 raced() {
   f=$1
   name=$(basename "$f" .hgo)
-  if actual=$(cd "$out/$name" && go run -race main.go 2>&1) && [ "$actual" == "$(cat "examples/$name.out")" ]; then
+  if actual=$(cd "$out/$name" && GORACE=atexit_sleep_ms=400 go run -race main.go 2>&1) && [ "$actual" == "$(cat "examples/$name.out")" ]; then
     echo "ok   $f under the race detector"
   else
     echo "FAIL $f under the race detector printed:"; echo "$actual"
   fi
 }
 export -f raced
-each raced examples/concurrent-*.hgo examples/parallel.hgo examples/http-server.hgo || true
+each raced examples/concurrent-*.hgo examples/parallel.hgo examples/http-server.hgo examples/memo-weak.hgo || true
 
 # programs that compile, and then fail as their "-- expects:" line says,
 # and say where in them, at the line of an "-- at:" one if they have it
@@ -239,16 +242,77 @@ else
   echo "ok   search-path/Main.hgo without -i cannot find its modules"
 fi
 
+# hago build says when it cannot write the Go
+if output=$("$hago" build examples/loops.hgo -o "$out/nowhere/main.go" 2>&1) || [ "$output" != "cannot write $out/nowhere/main.go: there is no directory $out/nowhere" ]; then
+  echo "FAIL hago build -o in a directory that is not there gave:"; echo "$output"; failures=1
+else
+  echo "ok   hago build says when it cannot write the Go"
+fi
+
+# hago run gives go build the default.pgo next to the program, of which one
+# that is not a profile is an error
+mkdir "$out/pgo" && cp examples/loops.hgo "$out/pgo/Main.hgo" && echo "not a profile" >"$out/pgo/default.pgo"
+if output=$("$hago" run "$out/pgo/Main.hgo" 2>&1) || ! grep -qF "$out/pgo/default.pgo" <<<"$output"; then
+  echo "FAIL hago run with a default.pgo that is not a profile gave:"; echo "$output"; failures=1
+else
+  echo "ok   hago run builds with the default.pgo next to the program"
+fi
+
 # packages: the program's go.mod requires one, which a replace directive
 # points at a directory, as go get would at a version in Go's module cache
 # (and GOPROXY=off keeps go off the network); the package's modules and its
-# Go code are found there. Two packages with the same module are an error
-# that names both
+# Go code are found there
 if actual=$(GOPROXY=off "$hago" run packages/app/Main.hgo 2>&1) && [ "$actual" == "$(cat packages/app/Main.out)" ]; then
   echo "ok   packages/app/Main.hgo, with the package its go.mod requires"
 else
   echo "FAIL packages/app/Main.hgo printed:"; echo "$actual"; failures=1
 fi
+# what hago_packages.go lists, hago run writes, and go mod tidy keeps; a
+# package without a Go file (pure) it removes, which hago says then and after
+pkgs="$out/packages"
+mkdir -p "$pkgs/pure" "$pkgs/app/internal/own" && cp -R packages/app packages/shapes "$pkgs" && rm "$pkgs/app/hago_packages.go"
+printf 'module hago.test/pure\n\ngo 1.25.0\n' >"$pkgs/pure/go.mod"
+printf 'module Pure where\n\nthree :: Int\nthree = 3\n' >"$pkgs/pure/Pure.hgo"
+printf 'package own\n\nfunc Four() int { return 4 }\n' >"$pkgs/app/internal/own/own.go"
+cat >"$pkgs/app/Own.hgo" <<'END'
+module Main where
+
+import Pure
+import Shapes.Point
+
+foreign import go "hago.test/app/internal/own.Four" four :: IO Int
+
+main :: IO ()
+main = four >>= \n -> print (n + three)
+END
+tidied() {
+  (
+    export GOPROXY=off
+    cd "$pkgs/app"
+    "$hago" run Main.hgo 2>&1 && cmp hago_packages.go "$OLDPWD/packages/app/hago_packages.go" \
+      && go mod tidy && cmp go.mod "$OLDPWD/packages/app/go.mod" && "$hago" run Main.hgo 2>&1 \
+      && go mod edit -require hago.test/pure@v0.0.0 -replace hago.test/pure=../pure && "$hago" run Own.hgo 2>&1 \
+      && go mod tidy && ! "$hago" run Own.hgo 2>&1 && go get hago.test/pure 2>/dev/null && "$hago" run Own.hgo 2>&1
+  )
+}
+if actual=$(tidied) && [ "$actual" == "$(cat packages/tidy.out)" ]; then
+  echo "ok   go mod tidy keeps what hago_packages.go lists, and hago says what it cannot keep"
+else
+  echo "FAIL packages/ with go mod tidy gave:"; diff <(echo "$actual") packages/tidy.out || true; failures=1
+fi
+
+# the prompt builds in the Go module of the file loaded, wherever it is run,
+# without writing in it (here it cannot)
+chmod a-w "$pkgs/app"
+before=$(ls -A "$pkgs/app")
+if actual=$(sed -n 's/^hago> //p' packages/repl.txt | (cd "$pkgs" && GOPROXY=off "$hago" repl app/Own.hgo 2>&1)) && [ "$actual" == "$(cat packages/repl.txt)" ] && [ "$(ls -A "$pkgs/app")" == "$before" ]; then
+  echo "ok   hago repl runs the Go code of a package and of the program's module"
+else
+  echo "FAIL packages/repl.txt gave:"; diff <(echo "$actual") packages/repl.txt || true; failures=1
+fi
+chmod u+w "$pkgs/app"
+
+# two packages with the same module are an error that names both
 mkdir "$out/conflict" && cp -R packages/app packages/shapes "$out/conflict" && cp -R packages/shapes "$out/conflict/other"
 printf 'module hago.test/other\n\ngo 1.25.0\n' >"$out/conflict/other/go.mod"
 printf '\nrequire hago.test/other v0.0.0\n\nreplace hago.test/other => ../other\n' >>"$out/conflict/app/go.mod"
@@ -272,7 +336,7 @@ for v in v1.0.0 v1.1.0 v2.0.0; do
 done
 minor=$(cd "$repo/stack" && GOPROXY=off "$hago" diff v1.0.0 v1.1.0 2>&1) || true
 major=$(cd "$repo/stack/Data" && GOPROXY=off "$hago" diff v1.1.0 2>&1) || true
-patch=$(GOPROXY=off "$hago" diff packages/diff/v1.1.0 packages/diff/v1.1.0 2>&1) || true
+patch=$(GOPROXY=off "$hago" diff packages/diff/v2.0.0 packages/diff/v2.0.0 2>&1) || true
 if [ "$minor" == "$(cat packages/diff/minor.out)" ] && [ "$major" == "$(cat packages/diff/major.out)" ] && [ "$patch" == "Nothing in the API changed: a patch." ]; then
   echo "ok   hago diff between two tags, a tag and the working tree, and two directories"
 else

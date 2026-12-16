@@ -77,7 +77,11 @@ calls. Hago handles this in three ways, following PureScript and Scala's Cats:
   `forever` is built on it.
 
 **Recursion that is not a tail call uses Go's stack,** which ends at 1 GB: ten million calls
-deep is fine for a small function, a hundred million is not, and `try` does not catch it. So do
+deep is fine for a small function, a hundred million is not, and `try` does not catch it. (Lists
+made from one another and not read yet, as `map`s that a loop leaves nested, are no such
+recursion: they are computed in a loop, as
+[`examples/nested-lists.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/nested-lists.hgo)
+shows.) So do
 continuations, and `mapM` in `Maybe` or `Either` over millions of elements. And **a monad you
 write as a function, like `newtype State s a = State (s -> (a, s))`, uses a Go stack frame per
 `>>=`,** because Go has no tail calls. Write long loops in it with `tailRecM`, or build it on

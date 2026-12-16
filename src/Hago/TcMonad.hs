@@ -56,6 +56,7 @@ data St = St
   , stSolved :: IM.IntMap Dict
   , stLoc :: Maybe Loc                     -- ^ the innermost expression or pattern being checked
   , stLifted :: [(TopBind, [Name])]        -- ^ local functions moved to the top, with their own type variables
+  , stTaken :: S.Set Name                  -- ^ the names at the top of the module, those moved there among them
   , stModule :: Name                       -- ^ the module being checked, which names what it moves to the top
   , stSpellings :: ([Name], [Name])        -- ^ how each value, and each type or class, in scope at the top can be written, to suggest
   , stHoles :: [Hole]                      -- ^ the holes of the definition being checked, last first
@@ -89,7 +90,7 @@ isHiddenVar = isPrefixOf "ex'"
 -- | The state checking starts from.
 initialSt :: Bool -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> St
 initialSt marks m spelt fields = St
-  { stNext = 0, stSub = IM.empty, stWanted = [], stSolved = IM.empty, stLoc = Nothing, stLifted = []
+  { stNext = 0, stSub = IM.empty, stWanted = [], stSolved = IM.empty, stLoc = Nothing, stLifted = [], stTaken = S.empty
   , stModule = m, stSpellings = spelt, stHoles = [], stArg = Nothing, stArgOf = IM.empty, stLiterals = IS.empty, stHidden = Nothing, stBigLiterals = [], stIn = []
   , stReports = [], stDebug = [], stFields = fields, stMarks = marks }
 
@@ -532,7 +533,7 @@ solveGen env gen0 = do
             throw ("no instance for Enum " ++ f ++ ": a range of floating-point numbers is not exact; map over a range of Int instead, as in map (\\i -> fromIntegral i / 10) [0 .. 10]")
           _ | c == "Data.HashTable.Key" ->
                 throw ("no instance for " ++ showPred p ++ ": the keys of a hash table are the types Go compares \
-                       \by value (Int, Char, String, Bool, () and tuples of them), and the types of one field \
+                       \by value (Int, Char, String, Bool, (), Symbol and tuples of them), and the types of one field \
                        \that wrap one and give their own instance Key; use a Data.Map for other keys")
           _ -> do
             literal <- gets (IS.member h . stLiterals)

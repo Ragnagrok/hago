@@ -11,9 +11,9 @@ says how each thing works.
 What is next is listed in [docs/status.md](docs/status.md). What only matters to whoever works
 on it:
 
-- **Lists of records against GHC:** 0.40 s against GHC's 0.13 s. The entry "Lists of records
-  against GHC" says what pprof showed, what was changed and what was tried and not kept.
-- **Packages:** `go mod tidy` and the REPL, as the entry "Packages as Go modules" says.
+- **Lists of records against GHC:** 0.17 s against GHC's 0.19 s, or 0.18 s against 0.13 s when
+  each step is forced. The entry "Lists left nested are computed in a loop" says what was
+  changed, what was tried and not kept, and that what is left is Go's allocator.
 
 ## Done
 
@@ -1462,6 +1462,29 @@ Then, the language: what building real programs found missing, and what was talk
       of a package as the tags of a git repository. Left open: `go mod tidy` removes a package
       of Hago modules from `go.mod`, since it does not see the Go that hago generates, and the
       REPL cannot yet run code that calls a package's Go code.
+- [x] **Packages with `go mod tidy` and at the prompt** (2026-12-16), the two things the entry
+      above left open. `go mod tidy` keeps the modules of the Go packages that the module's Go
+      files import, so `hago build`, `run` and `check` list in `hago_packages.go`, next to the
+      `go.mod`, the Go packages outside the standard library that the program's `foreign
+      import`s name, in its modules and its packages' (`Hago.GoModule`): blank imports under a
+      build tag nobody sets, as the `tools.go` convention does. A package none of those is in
+      is kept by one Go package of it, its root's first. hago writes the file only when
+      something is missing from it, and says so; what other programs of the module use stays.
+      The tidy then also adds what `go get` does not, the requirements of a package's Go code.
+      Not chosen: a `tool` line in `go.mod`, which needs a Go package just the same and shows
+      it in `go tool`; editing `go.mod` back, which is the user's. A package without a Go file
+      cannot be kept by anything (an import of it makes the tidy fail), so it needs one, a
+      `doc.go`: `hago diff` says so to its author, and hago to who uses it, the first time and
+      when the tidy has removed it. The prompt builds in the Go module of the file loaded (or
+      the current directory's) with `go build -overlay`, which shows Go the file as if it were
+      in the module, so nothing is written there even if the REPL is killed, and the module's
+      `internal/` packages are found, which Go refuses to a file outside it; then it runs the
+      program in the REPL's own directory. `:load` finds the `go.mod` again. Fixed on the way:
+      a program that declared a Go function without arguments, a constant or a generic function
+      of a Go package it used nothing else of, and did not use it, was Go that Go refused
+      ("imported and not used"). Checked with Go 1.27 and 1.25; `check.sh` runs the tidy, a
+      package without a Go file, and a session (`packages/repl.txt`) in a module it cannot
+      write in, without the network.
 - [x] **Lists of records against GHC** (found 2026-12-10 with the lenses; 2026-12-12):
       moving 5,000 particles 2,000 times with `map` and record updates took 0.50 s, and
       0.13 s in GHC with `-O2`. What pprof showed: the records cost nothing (a `Particle` is
@@ -1494,6 +1517,118 @@ Then, the language: what building real programs found missing, and what was talk
       failure is 5% faster here, but nothing else finds the thunks a caught failure left
       half computed. What is left is the nesting and the cells themselves: Go's allocator
       and its stack against GHC's bump allocation.
+- [x] **Files, paths and bytes in the library** (2026-12-16): `System.FilePath`,
+      `System.Directory` and `Data.ByteString`.
+      - **`System.FilePath` does what Haskell's does,** not Go's `path/filepath`, where they
+        differ (`"a" </> "/b"`, `..` in `normalise`, the name in `"a/b/"`), so that a path
+        taken apart is the same when put together; its comment lists them. Written in Hago,
+        with the POSIX rules on every system. Compared with the filepath package on 29,450
+        lines of results: they differ only in `makeRelative` between two absolute paths whose
+        `/`s at the start are not as many (`makeRelative "//" "/a"` is `"a"` here).
+      - **`System.Directory`** is `runtime/lib_directory.go` over `os`, each error an
+        `Either IOError`. `removeFile` and `renameFile` refuse a directory, as Haskell's do,
+        where Go's `os.Remove` and `os.Rename` take both; `copyFile` writes beside the target
+        and renames. `listFilesRecursive` and `listFilesInside` are the extra package's, and
+        `withSystemTempFile` and its kin the temporary package's.
+      - **`Data.ByteString`** is a `[]byte` (`runtime/lib_bytes.go`), with bytestring's
+        functions and a `Maybe` for the partial ones; compared with bytestring 0.12 on 443
+        lines of results, `show`'s included, with no difference. A part is a slice whose
+        capacity ends with it, so an `append` in Go cannot write on another's bytes, and a
+        `String` and its bytes are the same memory, since neither is ever changed.
+        `Data.ByteString.Binary` has the integers, under the names of the binary package.
+        `Crypto.Hash`, `Data.Encoding` and `Network.HTTP` got functions on bytes beside the
+        ones on `String`, which stay as they were.
+      - **A `Handle` is the runtime's `*rt_fileHandle` itself,** the standard ones included,
+        so that `Data.ByteString` can read and write one without `System.IO` showing how it
+        is made. Writing to `stdin` and reading from `stdout` or `stderr` now fail, where
+        they wrote to standard output and read standard input.
+      - **A part of the runtime is taken when its type is in the program,** in a definition or
+        a constructor, and no longer when a module that declares it is imported: hashing a
+        `String` does not bring in files and bytes.
+      (`examples/file-paths.hgo`, `directories.hgo`, `bytes.hgo`, `http-server.hgo`.) Left
+      out: permissions, the XDG directories and `findExecutable`; `os.Root`; Windows' paths
+      with `\`; `Data.ByteString.Char8` (text is a `String`); floating-point numbers as bytes.
+- [x] **`weak`, `unique`, `synctest` and a `default.pgo`** (2026-12-16), from Go's runtime and
+      tools:
+      - **`Data.Memo`**: `memoWeak f` is `f` remembering each result while something holds it.
+        There are no weak pointers to any value, as `System.Mem.Weak` has: an `Int`, a record
+        kept by value, a `Maybe` or an empty list has no pointer of its own, and whether a type
+        has one is the compiler's choice, which a new field changes, so such a table would
+        forget at once, or never, in silence. The result comes in a `Shared`, an allocation made
+        for it, which is what the weak pointer points at, so the type says what to hold. Dead
+        entries are dropped when the table has doubled, without `runtime.AddCleanup`, whose
+        goroutine a program on one goroutine would have to lock against: ten million different
+        keys, nothing held, stay at 45 MB (14 MB with `HAGO_HEAP_MIN=0`).
+      - **`Data.Symbol`**: strings interned by `unique`, 8 bytes, with `==` and the hash of a
+        `Data.HashTable` by pointer, and `Ord` by the strings, so that it is the same in every
+        run. Of strings only: a handle of any `Key` would need `comparable`, which generated
+        generic code does not have. What it saves is modest, since Go hashes strings fast: a
+        lookup takes 22 ns and by the string 27 to 30; `intern` 35 to 45.
+      - **`Debug.Profile`**: `withCPUProfile`, in Hago over `runtime/pprof`, and `hago run`
+        gives `go build` the `default.pgo` next to the program (`go build` finds by itself the
+        one next to the Go of `hago build`). `-d=pgodebug=1` shows Go finding the calls through
+        the line directives and in generic functions. What did not match were the names with a
+        number from one count for the whole program (`insertWithT__Int__f118`, the local
+        functions moved to the top), which any edit changed, taking out `withCPUProfile` too:
+        they are numbered by function now. Over two rounds, `fib` and `nfib` take 35% and 24%
+        less, a million `Data.Map` inserts 10 to 20%, a `Data.Set` 4 to 9%; JSON, the sieve on a
+        map and the hash table the same; and the particles too, which took 5 to 8% more until
+        their nested lists were computed in a loop (the entry below).
+      - **`testing/synctest`: tried and not kept.** The nine concurrent examples wait 0.2 s of
+        real time in all, nearly all of it in `concurrent-async`. In a bubble (a `main_test.go` that
+        calls `main`, with `go test -race`), that part of `check.sh` went from 2.3 s to 2.5 s
+        (`JOBS=6`, ten runs), since `go test` links more; `concurrent-async` fails, because a
+        bubble must not end with a thread still waiting (`Concurrently`'s `empty` waits for
+        ever), and `http-server` never ends, since a bubble has no network. The waiting was the
+        race detector's, which sleeps 1 s before each program exits, for the goroutines still
+        running to show their races; with 0.4 s (`GORACE=atexit_sleep_ms=400`), longer than the
+        0.3 s of the actions that lose a `race` there, the part takes 1.1 s and still finds a
+        race at 0.3 s, which 0.2 s does not.
+- [x] **`hago build -o` in a directory that is not there** (2026-12-16) says so, where it ended
+      with a Haskell exception.
+- [x] **Lists left nested are computed in a loop** (2026-12-16), what the entry "Lists of
+      records against GHC" left open. Measured again: 0.42 s, GHC 0.13 s, and GHC
+      without forcing each step, which is the program Hago runs, 0.19 s. The collector is
+      not it: 27 cycles of a millisecond, and with `GOGC=off` the user time goes from 0.46 to
+      0.40 s; floors of the heap from 4 to 128 MB are no faster than the 32 there is. Each
+      idea was tried first by editing the generated Go (minimum of eleven runs, interleaved;
+      0.41 s before):
+
+      | Change | Time |
+      | --- | --- |
+      | a thunk without its `defer` | 0.39 s |
+      | the same, with a count of the failures caught in its state, so that one left half computed is seen and computed again | 0.39 s |
+      | no closure: the thunk holds the tail it waits for where its value will be, and a static function | 0.30 s |
+      | the same, and the nest computed in a loop instead of a recursion | 0.15 s |
+
+      The last one is kept. `rt_tailFrom` (runtime.go) makes a list's thunk from the thunk it
+      waits for and a function of its list, and `rt_computeTail` goes down the ones that wait
+      and back up, computing each; going down it makes each hold the one above it, so it
+      needs no stack of its own and one `defer` for the whole nest, which puts them back if a
+      failure passes. In a program with threads it does the same holding the locks the
+      recursion would hold (0.54 s → 0.28 s). Code generation uses it for a suspended call
+      whose first argument that is not total is the tail of another list (`tailFrom`), which
+      is `map`, `filter`, `append`, `take`, the comprehensions and most recursive producers.
+      What is computed, and when, is as before (`examples/nested-lists.hgo`, and
+      `examples/concurrent-nested-lists.hgo` under the race detector).
+
+      With record updates and through lenses: 0.42 s → 0.17 s; forcing each step, 0.23 s →
+      0.18 s. One `map` kept, five million cells: 0.51 s and 520 MB → 0.43 s and 424 MB; a
+      lazy sieve of 3,000 primes, 0.23 s → 0.08 s; twenty million cells streamed through
+      `iterate`, `map`, `filter` and `take`, 3.2 s → 2.1 s, in 36 MB both. Twelve million
+      nested `map`s overflowed Go's stack and now print. The rest of `bench/` is the same
+      within the noise (the sieve on a `Data.Map` measured 2 to 4% more by the minimum, with
+      no thunk computed in its profile: it is where Go places the code, since a function
+      added and not used moves the program of before from 2.44 to 2.58 s, and this one from
+      2.48 to 2.37 s).
+      `take` now chooses between its last cell and another before making the cell, so that its
+      tail is such a call (a hundred nested: 0.53 s → 0.39 s). Not kept: an explicit stack in
+      the loop (the same time, and a slice to keep or to let go); a path of its own for a
+      thunk whose source is computed already (no gain that could be told from the noise);
+      looking for the first list forced inside an argument too (`sieve (filter p xs)`, no
+      gain); and, not tried, cells allocated in blocks, since one cell kept would keep its
+      block's others, and through their tails the whole list. What is left against GHC, 0.18 s
+      and 0.13 s when each step is forced, is ten million 64-byte cells from Go's allocator.
 
 Rough edges found on the way, and fixed afterwards:
 

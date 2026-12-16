@@ -1,0 +1,9 @@
+242785
+True
+Left "runtime error: integer divide by zero"
+True
+Left "cpu profiling already in use"
+[True,False]
+Left "open no such directory/a.pgo: no such file or directory"
+profiled
+True

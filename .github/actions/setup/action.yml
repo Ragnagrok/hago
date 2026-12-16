@@ -1,0 +1,58 @@
+# hago on the PATH of another repository's workflow, and in HAGO:
+#
+#   - uses: Ragnagrok/hago/.github/actions/setup@main
+#
+# It is built from the version of hago the action is taken from, and kept in
+# the cache of the repository that uses it, so GHC is only installed when the
+# compiler has changed. Go comes with it.
+name: Set up hago
+description: Builds Hago's compiler, or takes it from the cache, and sets up Go
+inputs:
+  go-version:
+    description: The version of Go, as actions/setup-go takes it
+    default: 'stable'
+outputs:
+  changed:
+    description: >-
+      Whether no run of this repository has passed with this compiler yet, which
+      is when a scheduled run has something to check
+    value: ${{ steps.cache.outputs.cache-hit != 'true' }}
+runs:
+  using: composite
+  steps:
+    # what the compiler is made from; the standard library is inside it
+    - id: source
+      shell: bash
+      run: |
+        root=$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)
+        cd "$root"
+        {
+          echo "root=$root"
+          echo "hash=$(find app src prelude lib runtime hago.cabal cabal.project -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
+        } >>"$GITHUB_OUTPUT"
+    # saved when the job ends, and only if it passes
+    - id: cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.local/share/hago-ci
+        key: hago-${{ runner.os }}-${{ runner.arch }}-${{ steps.source.outputs.hash }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: haskell-actions/setup@v2
+      with:
+        ghc-version: '9.12.2'
+        cabal-version: 'latest'
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: ${{ steps.source.outputs.root }}
+      run: |
+        cabal build -v1 exe:hago
+        mkdir -p ~/.local/share/hago-ci
+        cp "$(cabal list-bin -v0 exe:hago)" ~/.local/share/hago-ci/hago
+    - uses: actions/setup-go@v5
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache: false
+    - shell: bash
+      run: |
+        echo "$HOME/.local/share/hago-ci" >>"$GITHUB_PATH"
+        echo "HAGO=$HOME/.local/share/hago-ci/hago" >>"$GITHUB_ENV"

@@ -77,6 +77,10 @@ zonk s t = case t of
   TApp f x -> tApp (zonk s f) (zonk s x)
   _ -> t
 
+-- | The first of the names that is not taken, of an endless list.
+firstFree :: S.Set Name -> [Name] -> Name
+firstFree taken = foldr (\n rest -> if S.member n taken then rest else n) (error "firstFree: no name left")
+
 -- | Replaces rigid type variables.
 substTV :: M.Map Name Type -> Type -> Type
 substTV s = \case

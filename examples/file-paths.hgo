@@ -1,0 +1,28 @@
+-- The names of files taken apart and put together, as Haskell's filepath
+-- does it.
+import System.FilePath
+
+main :: IO ()
+main = do
+  -- joining
+  print ("src" </> "Data" </> "List" <.> "hgo", "src/" </> "Main", "src" </> "/etc", "" </> "a")
+  print ("archive" <.> "tar" <.> "gz", "notes" <.> ".txt", "notes" <.> "")
+  -- the directory and the name
+  print (map takeDirectory ["/home/ada/notes.txt", "/home/ada/", "/home", "/", "notes.txt", ""])
+  print (map takeFileName ["/home/ada/notes.txt", "/home/ada/", "notes.txt"])
+  print (splitFileName "/etc/hosts", splitFileName "hosts", takeBaseName "/home/ada/notes.txt")
+  print (replaceFileName "a/b.txt" "c", replaceBaseName "a/b.txt" "c", replaceDirectory "a/b.txt" "c")
+  -- extensions
+  print (map splitExtension ["notes.txt", "a.tar.gz", "src.d/notes", ".bashrc", "end."])
+  print (splitExtensions "a.d/b.tar.gz", takeExtensions "b.tar.gz", dropExtensions "a.d/b.tar.gz")
+  print ("Main.hgo" -<.> "go", replaceExtension "Main" "go", replaceExtensions "b.tar.gz" "zip")
+  print ([e `isExtensionOf` "b.tar.gz" | e <- ["gz", ".gz", "tar.gz", "ar.gz"]], map hasExtension ["a.b/c", "a/b.c"])
+  print (stripExtension "gz" "b.tar.gz", stripExtension "zip" "b.tar.gz")
+  -- the parts
+  print (splitPath "/usr//lib/go", splitDirectories "/usr//lib/go", joinPath ["/", "usr", "lib"])
+  print (mconcat (splitPath "a//b/c/") == "a//b/c/", splitSearchPath "/bin:/usr/bin::lib")
+  -- the same path written in other ways
+  print (map normalise ["./src//Main.hgo", "src/./lib/", "src/../lib", "//a/.", ".", "./", ""])
+  print (equalFilePath "src/" "./src", equalFilePath "a/../b" "b")
+  print (makeRelative "/usr" "/usr/lib/go", makeRelative "/home" "/usr/lib", makeRelative "a" "a/b", makeRelative "a/" "a")
+  print (isAbsolute "/a", isRelative "a", dropTrailingPathSeparator "a//", dropTrailingPathSeparator "/", addTrailingPathSeparator "a")

@@ -1299,7 +1299,13 @@ localBinds env0 ds = do
         zts' <- mapM zonkT tys
         modName' <- gets stModule
         let inModule n = if modName' == "Prelude" then n else modName' ++ "." ++ n
-        lifted <- mapM (\n -> ((inModule n ++ "'") ++) . drop 1 <$> uniq "") ns
+        -- numbered among those of its name, so that most changes elsewhere
+        -- leave it as it was, for a profile (see Hago.Inline's specialiseOn)
+        lifted <- forM ns $ \n -> do
+          taken <- gets stTaken
+          let name = firstFree taken [inModule n ++ "'" ++ show i | i <- [1 :: Int ..]]
+          modify (\st -> st {stTaken = S.insert name taken})
+          pure name
         -- inside, the group calls itself with its own type variables and the
         -- variables as they are, now parameters
         let selfCall n t = case lookup n (zip ns (zip lifted zts')) of
@@ -1741,7 +1747,7 @@ tcModule interactive modName' before ds = do
     when (c == keyClass && modName' /= "Data.HashTable" && not (any isWrapper (take 1 sts))) $
       throw "only Data.HashTable gives instances of Key, and a module only for a type that wraps a key \
             \(a newtype, or a data type of one constructor with one field that is not Lazy): \
-            \the keys are the types Go compares by value (Int, Char, String, Bool, () and tuples of them), \
+            \the keys are the types Go compares by value (Int, Char, String, Bool, (), Symbol and tuples of them), \
             \and Go would compare others by identity; use one of those as the key, a type that wraps one, or a Data.Map"
     unless (length sts == length (clsVars ci)) (throw (classArity c ci (length sts)))
     let vars = M.fromList [(v, TVar v) | st <- sts, v <- stypeVars st]
@@ -1814,6 +1820,7 @@ tcModule interactive modName' before ds = do
   case [n | (n, k) <- M.toList (M.fromListWith (+) [(n, 1 :: Int) | n <- names ++ map fst methodSchemes]), k > 1] of
     (n : _) -> throw ("in " ++ n ++ ": defined more than once")
     [] -> pure ()
+  modify (\st -> st {stTaken = S.fromList names})
   lonelySignatures sigs names
   sigSchemes <- forM (M.toList sigs) $ \(n, (l, ctx, st)) -> withLoc l $ withCtx n $ do
     -- a variable only in the context is fixed by a dependency, as s in

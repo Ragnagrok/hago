@@ -369,8 +369,11 @@ specialiseOn tb ts j a = do
           -- a local function inside may call its own parameters by the
           -- same names (_arg0): made new, they are not taken for this one's
           inner <- freshen inner0
-          n <- gets sNext
-          let name = tbName tb ++ "__f" ++ show n
+          globals <- gets sGlobals
+          -- numbered among the copies of this function, not all of the
+          -- program's: a change elsewhere leaves the name as it was, and a
+          -- profile taken before it (default.pgo) still finds the function
+          let name = firstFree globals [tbName tb ++ "__f" ++ show n | n <- [made + 1 ..]]
               p = fst (ps !! j)
               as = aliasesOf p inner
               -- its calls to itself, which pass the parameter as it is, call
@@ -383,7 +386,7 @@ specialiseOn tb ts j a = do
                 e -> e) inner
               -- the parameter, and the names patterns gave it, become the function
               body1 = substVars (M.fromList [(x, a) | x <- S.toList as]) (dropScrutinee p selfCalls)
-          modify (\s -> s {sNext = n + 1, sSpecs = M.insert key name (sSpecs s)})
+          modify (\s -> s {sSpecs = M.insert key name (sSpecs s)})
           body <- simp 0 (CLam [q | (i, q) <- zip [0 :: Int ..] ps, i /= j] r body1)
           let tb' = TopBind name [] [] t' (tbArity tb - 1) body False (tbLoc tb)
           modify (\s -> s {sNew = tb' : sNew s, sGlobals = S.insert name (sGlobals s)})

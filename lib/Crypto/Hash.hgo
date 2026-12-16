@@ -1,8 +1,16 @@
 -- Hashes of a String's bytes, in hexadecimal: SHA-1 (only for checking data
 -- against what other programs give; it is broken for security), SHA-256
--- and SHA-512.
-module Crypto.Hash (sha1, sha256, sha512) where
+-- and SHA-512. Those that end in Bytes take a ByteString, and give the hash
+-- in bytes, as a protocol wants it; Data.Encoding's hexEncodeBytes writes
+-- it as the others do.
+module Crypto.Hash (sha1, sha256, sha512, sha1Bytes, sha256Bytes, sha512Bytes) where
+
+import Data.ByteString (ByteString)
 
 foreign import go "rt_sha1Hex" sha1 :: String -> String
 foreign import go "rt_sha256Hex" sha256 :: String -> String
 foreign import go "rt_sha512Hex" sha512 :: String -> String
+
+foreign import go "rt_sha1Bytes" sha1Bytes :: ByteString -> ByteString
+foreign import go "rt_sha256Bytes" sha256Bytes :: ByteString -> ByteString
+foreign import go "rt_sha512Bytes" sha512Bytes :: ByteString -> ByteString

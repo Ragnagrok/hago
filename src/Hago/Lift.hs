@@ -141,9 +141,13 @@ binds tb bs0 scope0 = foldM one (bs0, scope0) groups
         then pure (bs, scope)
         else do
           lifted <- forM members $ \(CBind n _ _ _) -> do
-            k <- gets sNext
-            modify (\s -> s {sNext = k + 1})
-            pure (n, tbName tb ++ "'" ++ takeWhile (`notElem` "#%") n ++ "'" ++ show k)
+            taken <- gets sGlobals
+            -- numbered among those of its name in this definition, so that a
+            -- change elsewhere leaves it as it was (see Hago.Inline's specialiseOn)
+            let base = tbName tb ++ "'" ++ takeWhile (`notElem` "#%") n ++ "'"
+                name = firstFree taken [base ++ show k | k <- [1 :: Int ..]]
+            modify (\s -> s {sGlobals = S.insert name taken})
+            pure (n, name)
           let liftedOf = M.fromList lifted
               targs = map TVar (tbParams tb)
               passed = [CVar x (Inst [] []) t | (x, t) <- typed]
@@ -155,7 +159,7 @@ binds tb bs0 scope0 = foldM one (bs0, scope0) groups
             CLam ps r b -> do
               let tb' = TopBind (liftedOf M.! n) (tbParams tb) [] (foldr (TFun . snd) t typed) (length typed + ar) (CLam (typed ++ ps) r b) False (tbLoc tb)
               b' <- expr tb' (tbBody tb')
-              modify (\s -> s {sNew = tb' {tbBody = b'} : sNew s, sGlobals = S.insert (tbName tb') (sGlobals s)})
+              modify (\s -> s {sNew = tb' {tbBody = b'} : sNew s})
             _ -> error "lift: not a function"
           pure ([CBind n t ar (call x) | CBind n t ar x <- bs, n `notElem` g], map call scope)
     -- every occurrence of a function of the group is the head of a call

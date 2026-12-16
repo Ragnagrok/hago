@@ -4,7 +4,7 @@ What each of four has: Haskell 98, Haskell 2010, Hago and Go. Why Haskell 2010 c
 changed, what each thing means in a strict language compiled to Go, which parts of Go can help
 Hago, and what to take from Elm and PureScript, Hago's closest relatives.
 
-Hago as of 2026-12-12; Go 1.27.4; GHC 9.12, the one Hago is tested against. The Hago columns
+Hago as of 2026-12-16; Go 1.27.4; GHC 9.12, the one Hago is tested against. The Hago columns
 were checked by compiling test programs. What Hago has, what is next and what it leaves out on
 purpose is on the [status](status.md) page.
 
@@ -259,7 +259,7 @@ Hago has nearly everything that stayed in 2010 (`Control.Monad`, `Data.List`, `D
 `System.Exit`, `System.IO`), and `Data.Array`, `Data.Ix`, `Data.Complex` and `Numeric`. There
 is no `System.IO.Error`, because IO errors are `IOError` values, and the `Foreign.*` modules
 make no sense. And it has what 2010 removed, made again over Go: `Data.Time` (over `time`) and
-`System.Random` (SplitMix, which splits). `System.Directory` is missing.
+`System.Random` (SplitMix, which splits), and `System.Directory` (over `os`).
 
 A fact often remembered wrong: contexts on `data` (`data Eq a => Set a`) *are still* in 2010,
 and `Data.Complex` uses them. Removing them was a later proposal ("NoDatatypeContexts") that
@@ -296,7 +296,7 @@ incentives to spend time on standardisation".
 | LambdaCase, MultiWayIf, TupleSections, EmptyCase | Asked for, never completed | TupleSections and EmptyCase in 2021, LambdaCase in 2024 | **yes** | With `BlockArguments` and `import M qualified as N`. A multiway `if` must cover every case, as any guards must. |
 | NamedFieldPuns, RecordWildCards | Record reforms never closed | Puns in 2021 | **partly**: puns, not `{..}` | `{..}` clashes with fields that are not functions; puns are enough. |
 | BinaryLiterals, NumericUnderscores, HexFloatLiterals | — | 2021 | **partly** | Binary and `_`, with H98's `0x` and `0o`; not hexadecimal floats. |
-| OverloadedStrings | — | Rejected in 2021 | **n/a** | `String` is efficient text already. It would matter again with a `ByteString` or a `Builder`. |
+| OverloadedStrings | — | Rejected in 2021 | **n/a** | `String` is efficient text already. It would also save an `encodeUtf8` before each literal of a `ByteString`. |
 | NondecreasingIndentation, QualifiedOperators | On the list of July 2009; removed without a public reason | NDI only in the Haskell98 edition | — | Not worth it. |
 | **Libraries (changes to `base`, never to a Report)** | | | | |
 | Applicative ⇒ Monad, MonadFail, Semigroup ⇒ Monoid, Foldable and Traversable in the Prelude | Proposals #146–#154, of the Core Libraries Committee | In `base` from 2015 to 2018 | **yes**: from the start | Without the inheritance of `return`, `mappend` and `fail` in `Monad`. |
@@ -359,7 +359,7 @@ worth bringing from what Hago leaves out on purpose.
 | `Data.Array`, `Data.Ix` | **yes**: with `deriving Ix` | A list's elements are computed as it is made, so a table that reads itself is written differently than in Haskell (`genArray`). |
 | `Data.Complex` | **yes** | With Haskell's formulas. |
 | `Numeric` (`showHex`, `showFFloat`, `readHex`) | **yes**: the same as GHC, digit for digit | |
-| `Directory`, `CPUTime` (removed in 2010) | **no** | `System.Directory` yes, over `os` and `io/fs`. |
+| `Directory`, `CPUTime` (removed in 2010) | **partly**: `System.Directory`, over `os` | The errors are values. No `CPUTime`. |
 
 What Hago leaves out on purpose and is not worth bringing: `String = [Char]`, fields as
 functions, the Prelude's partial functions (`head`, `fromJust`), `Enum Double`, `Num` with `Eq`
@@ -391,13 +391,13 @@ release notes and from `$GOROOT/api`; the newest was tested with a program on 1.
 | --- | --- | --- |
 | The Green Tea collector | An experiment in 1.25, the default in 1.26 | It marks small objects by page; 10–40% less GC cost. Hago's thunks, list cells and closures are that case. Hago also runs with `GOGC=200` by default and builds a `Data.Map` in place when nothing else sees it: a million inserts and deletes went from allocating 1.4 GB to 22 MB. |
 | Allocation specialised by size | 1.27 (default) | Allocations under 80 bytes up to 30% cheaper. The same weak spot. |
-| `weak.Pointer` | 1.24 | References that do not keep the object alive. For Hago: a memo table (`memo :: (Key a) => (a -> b) -> a -> b`) that does not keep old results from being freed; caches for hash-consing expressions or shared `Data.Map` nodes; a `System.Mem.Weak` like GHC's. |
+| `weak.Pointer` | 1.24 | **Done** as `Data.Memo`: `memoWeak`, a function that remembers its results while something holds them. A `System.Mem.Weak` like GHC's has nothing to point at: many Hago values have no identity of their own. |
 | `runtime.AddCleanup` | 1.24 | Replaces `SetFinalizer`: several per object, without resurrecting the object, without trouble with cycles. To close a `Handle` or a connection when the value is no longer reachable (as `ForeignPtr` does), as a safety net: `bracket` is still the right way. |
-| `unique.Make` | 1.23 | Global interning: two equal values give the same handle, compared by pointer. For a `Symbol` type (identifiers in an interpreter or a compiler written in Hago), long `String` keys compared in O(1), and hash-consing of `Key` values. |
+| `unique.Make` | 1.23 | **Done** as `Data.Symbol`: strings with one copy each, compared and hashed by pointer, for the identifiers of an interpreter or a compiler written in Hago. |
 | `maphash.Comparable`; `maphash.Hasher[T]` | 1.24; 1.27 | A hash of any comparable value, and a standard `Hash`/`Equal` contract. The ground for a `Hashable` class and a persistent `Data.HashMap` (a HAMT) with keys other than `Key`'s. |
 | Swiss-table maps | 1.24 | `Data.HashTable` is a Go map: faster without touching anything. |
 | `sync.OnceValue` | 1.21 | A concurrent thunk ready made, which repeats the panic on every call. Hago has its own (a lock and an atomic load); it is useful for comparison. |
-| PGO with `default.pgo` | Stable in 1.21 | 2–14% faster. `hago build` could leave a `default.pgo` next to the `main.go` from a profiling run. |
+| PGO with `default.pgo` | Stable in 1.21 | **Done**: `withCPUProfile` (`Debug.Profile`) writes one, and `hago run` builds with the one next to the program. Up to 35% less time, or none, by the program. |
 | `GOGC`, `GOMEMLIMIT` | 1.19 | The equivalent of GHC's `+RTS` options. A batch program can run with `GOGC=off` and a memory limit. |
 | A profile of blocked goroutines | Stable in 1.27 | Finds goroutines waiting on an MVar or a channel nothing else can reach, as GHC's `BlockedIndefinitelyOnMVar`, but as a profile. |
 | `GOMAXPROCS` from the container | 1.25 | `parMap` uses the processors the container really gives. |
@@ -410,7 +410,7 @@ release notes and from `$GOROOT/api`; the newest was tested with a program on 1.
 | --- | --- | --- |
 | `context` with causes | 1.20–1.21 | Cooperative cancellation. Hago cannot have `killThread`, but a `race` or a `withAsync` could tell the loser through a context, and the library's operations (`threadDelay`, channels, HTTP) stop there. |
 | `sync.WaitGroup.Go` | 1.25 | Structured fork and join for `mapConcurrently`. |
-| `testing/synctest` | Stable in 1.25; `Sleep` in 1.27 | Deterministic tests with a virtual clock. The concurrent examples of `check.sh` (which wait real milliseconds with `threadDelay`) could run without waiting and without depending on the machine's load. |
+| `testing/synctest` | Stable in 1.25; `Sleep` in 1.27 | Deterministic tests with a virtual clock. Not for `check.sh`, whose examples wait 0.2 s in all. For a program's own tests, a `hago test` could run each in a bubble, where `threadDelay` and `after` take no time; a bubble takes no network or files, and a thread left waiting for ever fails the test. |
 | `panic`/`recover`; `errors.AsType` | 1.21 (`panic(nil)` defined); 1.26 | **Done**: `Control.Exception` is built on them, Go's way: `bracket` and `finally` with `defer`, and `try` with `recover`, without types of exceptions. |
 | STM | **none** | It would have to be written in the runtime. MVars and channels cover nearly everything. |
 
@@ -439,17 +439,17 @@ those.
 | Sequences | `Data.Sequence`, `vector` | slices, `slices` (they mutate) | **yes**: `Data.Sequence`, `Data.Vector` | — |
 | Priority queues | `pqueue`, `heaps` | `container/heap` (mutable, without generics) | **no** | A persistent heap in Hago, or a mutable one in ST over slices. |
 | Text | `Data.Text` | `string`, `strings`, `unicode`; the iterators `Lines` and `SplitSeq` (1.24) | **yes**: `String` and `Data.String` | `strings`' iterators as `Iter String`. |
-| Bytes | `Data.ByteString` | `[]byte`, `bytes` | **no** | An immutable `ByteString` over `[]byte`: binary files, compression and networking need it. |
+| Bytes | `Data.ByteString` | `[]byte`, `bytes` | **yes**: `Data.ByteString`, over `[]byte` | — |
 | Builders | `Text.Builder` | `strings.Builder` | **yes**: `Data.String.Builder` | — |
 | Formatting | `Text.Printf`, `Numeric` | `fmt`, `strconv` | **yes**: `Numeric` | A typed `printf` would need variadic classes; `showFFloat` and the rest are enough. |
 | Regular expressions | `regex-tdfa` | `regexp` (RE2) | **yes**: `Text.Regex` | The same semantics (no backreferences). |
 | JSON | `aeson` | `encoding/json`; `json/v2` and `jsontext` stable in 1.27 | **an example**: a parser in `examples/` | A `Data.Json` in the library over `jsontext` (streaming, fast), with `deriving` of `ToJSON` and `FromJSON` later. |
-| CSV, XML, binary | `cassava`, `xml-conduit`, `binary` | `encoding/csv`, `xml`, `binary` | **no** | CSV is the most asked for and the easiest. |
-| Compression and archives | `zlib`, `zip-archive`, `tar` | `compress/*`, `archive/*` | **no** | Needs `ByteString` first. |
+| CSV, XML, binary | `cassava`, `xml-conduit`, `binary` | `encoding/csv`, `xml`, `binary` | **partly**: integers as bytes, in `Data.ByteString.Binary` | CSV is the most asked for and the easiest. |
+| Compression and archives | `zlib`, `zip-archive`, `tar` | `compress/*`, `archive/*` | **no** | Over `ByteString`. |
 | Numbers | `Integer`, `Rational`, `Data.Complex`, `Data.Bits` | `math/big` (`Int.Divide` in 1.27), `complex128`, `math/bits` | **yes**: with `Data.Complex` | `big.Int.Divide` gives `divMod` and `quotRem` in one call. |
 | Randomness | `random`, `splitmix` | `math/rand/v2` (PCG, ChaCha8), `crypto/rand` | **yes**: SplitMix of its own, which splits | Keep its own: PCG does not split. |
 | Time | `time` | `time` | **yes**: `Data.Time` | — |
-| Files and directories | `directory`, `filepath` | `os`, `io/fs`, `os.Root` (1.24), `path/filepath` | **partly**: `readFile`, `writeFile`, `openFile`, `withFile` | `System.Directory` and `System.FilePath`; `os.Root` for safe access under a directory. |
+| Files and directories | `directory`, `filepath` | `os`, `io/fs`, `os.Root` (1.24), `path/filepath` | **yes**: `System.IO`, `System.Directory`, `System.FilePath` | `os.Root` for safe access under a directory. |
 | Processes | `process` | `os/exec` | **yes**: `readProcess` | — |
 | HTTP | `http-client`, `warp`, `servant` | `net/http` (routes with a method and wildcards, 1.22) | **client**: `Network.HTTP`; a server only in an example | A server module with 1.22's routes. |
 | Logging | `katip`, `co-log` | `log/slog` | **no** | A direct wrapper. |

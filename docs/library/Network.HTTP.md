@@ -18,7 +18,20 @@ get :: String -> IO (Either String Response)
 ```
 
 ```haskell
+bodyBytes :: Response -> ByteString
+```
+
+The body in bytes, as the server sent it: an image, a compressed file. It
+is not a copy.
+
+```haskell
 post :: String -> String -> String -> IO (Either String Response)
 ```
 
 post url contentType body
+
+```haskell
+postBytes :: String -> String -> ByteString -> IO (Either String Response)
+```
+
+post, with a body in bytes.

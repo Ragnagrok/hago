@@ -24,6 +24,7 @@ import qualified Data.Map as M
 import Data.Maybe (fromMaybe, isJust)
 import Hago.Core (ClassInfo (..), ConInfo (..), DataInfo (..), InstInfo (..), Pred (..), Scheme (..), Type (..))
 import Hago.Driver (SearchPath (..), Virtual, checkProgram, checkProgramExports, generateProgram, noLines, quoteIn, quoteSource)
+import Hago.GoModule (importsOutside, needsGoMod)
 import Hago.Parser (parseModule)
 import Hago.Rename (Renamed (..), Table (..))
 import Hago.Syntax
@@ -53,6 +54,7 @@ data Session = Session
   , sChunks :: [Chunk]   -- ^ oldest first
   , sDir :: FilePath     -- ^ where the programs are written
   , sPath :: SearchPath  -- ^ where else modules are looked for (hago's -i, HAGO_PATH, the packages of go.mod)
+  , sPathFrom :: FilePath -> IO SearchPath   -- ^ the search path of a program in a directory
   }
 
 -- | Where a session's modules are looked for after the current directory:
@@ -60,15 +62,19 @@ data Session = Session
 sessionDirs :: Session -> SearchPath
 sessionDirs s = (sPath s) {spDirs = maybe [] (pure . takeDirectory) (sLoaded s) ++ spDirs (sPath s)}
 
-repl :: SearchPath -> Maybe FilePath -> IO ()
-repl path file = do
+-- | The prompt, given how to find the search path of a program in a
+-- directory: the packages are those of the go.mod above the file loaded, or
+-- above the current directory before one is.
+repl :: (FilePath -> IO SearchPath) -> Maybe FilePath -> IO ()
+repl pathFrom file = do
   hSetBuffering stdout LineBuffering
   tty <- hIsTerminalDevice stdin
   tmp <- getTemporaryDirectory
   pid <- getCurrentPid
   let dir = tmp </> ("hago-repl-" ++ show pid)
+  path <- pathFrom "."
   createDirectoryIfMissing True dir
-  let s0 = Session [] Nothing Nothing [] [] dir path
+  let s0 = Session [] Nothing Nothing [] [] dir path pathFrom
       start = maybe (pure s0) (load s0) file
   (if tty then interactive start else transcript start) `finally` removeDirectoryRecursive dir
 
@@ -220,7 +226,8 @@ help = unlines
 -- may need the same names.
 load :: Session -> FilePath -> IO Session
 load s f = do
-  let s' = s {sLoaded = Just f, sTarget = Just f, sFrozen = [], sChunks = []}
+  path <- sPathFrom s (takeDirectory f)
+  let s' = s {sLoaded = Just f, sTarget = Just f, sFrozen = [], sChunks = [], sPath = path}
   r <- checkSession s' []
   case r of
     Left err -> do
@@ -518,18 +525,40 @@ evaluateExpr s input = do
           checked <- checkProgram (sessionDirs s) virtual "<main>"
           case checked >>= generateProgram True noLines "<main>" of
             Left err -> putStrLn =<< reportExpr err
-            Right go -> do
-              let path = sDir s </> "main.go"
-              writeFile path go
-              hFlush stdout
-              void (runGo path)
+            Right go -> void (runGo s go)
 
--- | Runs the program with what it prints going straight out, and what Go
--- says about a failure cut to its first line: a stack overflow comes with a
--- trace of millions of frames.
-runGo :: FilePath -> IO ExitCode
-runGo path = do
-  (_, _, Just err, ph) <- createProcess (proc "go" ["run", path]) {std_err = CreatePipe}
+-- | Builds a program and runs it in the current directory. With a go.mod, it
+-- is built in its Go module, so that what it requires and replaces holds and
+-- the module's own Go packages are found, as hago run does; but the file
+-- stays in the session's temporary directory, and an overlay shows it to go
+-- as if it were in the module, where nothing is written, whatever becomes of
+-- the session.
+runGo :: Session -> String -> IO ExitCode
+runGo s go = case (spRoot (sPath s), importsOutside go) of
+  (Nothing, pkgs@(_ : _)) -> ExitFailure 1 <$ putStrLn (needsGoMod "<interactive>" (maybe "." takeDirectory (sLoaded s)) pkgs)
+  (root, _) -> do
+    let file = sDir s </> "main.go"
+        overlay = sDir s </> "overlay.json"
+        exe = sDir s </> "main"
+        -- relative, as go may know the module's root by another name than
+        -- hago, through a symbolic link
+        shown = ".hago-repl" </> "main.go"
+    writeFile file go
+    writeFile overlay ("{\"Replace\": {" ++ jsonString shown ++ ": " ++ jsonString file ++ "}}")
+    hFlush stdout
+    built <- runQuietly (proc "go" (["build", "-ldflags=-s -w", "-o", exe] ++ maybe [file] (const ["-overlay", overlay, shown]) root)) {cwd = root}
+    case built of
+      ExitSuccess -> runQuietly (proc exe [])
+      failure -> pure failure
+  where
+    jsonString str = "\"" ++ concatMap (\c -> if c `elem` "\"\\" then ['\\', c] else [c]) str ++ "\""
+
+-- | Runs a command with what it prints going straight out, and what Go says
+-- about a failure cut to its first line: a stack overflow comes with a trace
+-- of millions of frames.
+runQuietly :: CreateProcess -> IO ExitCode
+runQuietly command = do
+  (_, _, Just err, ph) <- createProcess command {std_err = CreatePipe}
   said <- hGetContents err
   let kept = case [rest | l <- lines said, Just rest <- [stripPrefix "fatal error: " l]] of
         reason : _ -> ["error: " ++ reason]
@@ -814,10 +843,7 @@ bindAction s input patText p blanked = do
           case checked >>= generateProgram True noLines "<main>" of
             Left err -> s <$ (putStrLn =<< report s 0 0 "" err)
             Right go -> do
-              let path = sDir s </> "main.go"
-              writeFile path go
-              hFlush stdout
-              code <- runGo path
+              code <- runGo s go
               texts <- mapM readKept files
               case (code, sequence texts) of
                 (ExitSuccess, Just ts) -> case [v | (v, "") <- zip vars ts] of

@@ -1,0 +1,64 @@
+-- Integers as the bytes of a file's header or a network's message has them:
+-- the lowest byte first (le, little endian) or the highest (be, big endian,
+-- the order of most network protocols).
+--
+-- The names are those of Haskell's binary package. A get gives the number
+-- at the front and the rest, or Nothing if there are not enough bytes, so
+-- it is also a function for StateT, and several are read one after another
+-- with a do:
+--
+--   size :: StateT ByteString Maybe (Word32, Word32)
+--   size = do
+--     width <- StateT getWord32be
+--     height <- StateT getWord32be
+--     pure (width, height)
+--
+-- A put gives the bytes, to be joined with Data.ByteString's concat.
+--
+-- A number with a sign is one without with the same bits: fromIntegral
+-- turns a Word32 into an Int32, and back. A single byte is Data.ByteString's
+-- uncons and singleton.
+module Data.ByteString.Binary
+  ( getWord16le, getWord32le, getWord64le, getWord16be, getWord32be, getWord64be
+  , putWord16le, putWord32le, putWord64le, putWord16be, putWord32be, putWord64be
+  ) where
+
+import Data.ByteString (ByteString)
+import qualified Data.ByteString as Bytes
+import Data.Word
+
+foreign import go "rt_getWord16le" goWord16le :: ByteString -> Either String Word16
+foreign import go "rt_getWord32le" goWord32le :: ByteString -> Either String Word32
+foreign import go "rt_getWord64le" goWord64le :: ByteString -> Either String Word64
+foreign import go "rt_getWord16be" goWord16be :: ByteString -> Either String Word16
+foreign import go "rt_getWord32be" goWord32be :: ByteString -> Either String Word32
+foreign import go "rt_getWord64be" goWord64be :: ByteString -> Either String Word64
+
+-- The number, if there was one, and what is after its n bytes.
+andRest :: Int -> ByteString -> Either String a -> Maybe (a, ByteString)
+andRest n b x = either (const Nothing) (\w -> Just (w, Bytes.drop n b)) x
+
+getWord16le :: ByteString -> Maybe (Word16, ByteString)
+getWord16le b = andRest 2 b (goWord16le b)
+
+getWord32le :: ByteString -> Maybe (Word32, ByteString)
+getWord32le b = andRest 4 b (goWord32le b)
+
+getWord64le :: ByteString -> Maybe (Word64, ByteString)
+getWord64le b = andRest 8 b (goWord64le b)
+
+getWord16be :: ByteString -> Maybe (Word16, ByteString)
+getWord16be b = andRest 2 b (goWord16be b)
+
+getWord32be :: ByteString -> Maybe (Word32, ByteString)
+getWord32be b = andRest 4 b (goWord32be b)
+
+getWord64be :: ByteString -> Maybe (Word64, ByteString)
+getWord64be b = andRest 8 b (goWord64be b)
+
+foreign import go "rt_putWord16le" putWord16le :: Word16 -> ByteString
+foreign import go "rt_putWord32le" putWord32le :: Word32 -> ByteString
+foreign import go "rt_putWord64le" putWord64le :: Word64 -> ByteString
+foreign import go "rt_putWord16be" putWord16be :: Word16 -> ByteString
+foreign import go "rt_putWord32be" putWord32be :: Word32 -> ByteString
+foreign import go "rt_putWord64be" putWord64be :: Word64 -> ByteString

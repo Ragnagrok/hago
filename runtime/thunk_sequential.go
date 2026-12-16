@@ -3,6 +3,8 @@
 // Thunks for a program that runs on one goroutine. See runtime.go.
 package main
 
+import rt_unsafe "unsafe"
+
 // --- runtime ---
 
 // This program runs on one goroutine: see rt_newLock in lib_mutable.go.
@@ -16,7 +18,7 @@ const rt_concurrent = false
 type rt_thunk[T any] struct {
 	f     func() T
 	v     T
-	state uint8 // 0 not computed, 1 computing, 2 computed
+	state uint8 // 0 not computed, 1 computing, 2 computed, 3 not computed, from another (rt_tailFrom)
 }
 
 // Whether a list's tail is computed already and empty (primNilNow).
@@ -32,8 +34,12 @@ func (t *rt_thunk[T]) force() T {
 }
 
 func (t *rt_thunk[T]) compute() T {
-	if t.state == 1 {
+	switch t.state {
+	case 1:
 		panic("a value is defined in terms of itself")
+	case 3:
+		rt_computeTail((*rt_tail)(rt_unsafe.Pointer(t)))
+		return t.v
 	}
 	t.state = 1
 	// a failure that try catches leaves the thunk as it was, to be computed
@@ -55,3 +61,46 @@ func rt_lazy[T any](f func() T) *rt_thunk[T] { return &rt_thunk[T]{f: f} }
 
 // A suspension of a value already computed.
 func rt_ready[T any](v T) *rt_thunk[T] { return &rt_thunk[T]{v: v, state: 2} }
+
+// Computes a list suspended until another is computed (rt_tailFrom), which
+// may be suspended until a third is, and so on: the maps a program leaves
+// nested. They are a loop, not a recursion as deep as the nest: down to the
+// first that is computed or waits for nothing, and back up, computing each
+// from the one below. On the way down each is made to hold, where it held the
+// one it waits for, the one that waits for it, so the loop needs no stack of
+// its own.
+func rt_computeTail(t *rt_tail) {
+	var above *rt_tail // the one that waits for t
+	// a failure leaves them all as they were, as unwind does
+	defer func() {
+		if t.state != 1 {
+			return
+		}
+		t.state = 3
+		for above != nil {
+			next := *above.source()
+			*above.source() = t
+			above.state = 3
+			t, above = above, next
+		}
+	}()
+	t.state = 1
+	s := *t.source()
+	for s.state == 3 {
+		*t.source() = above
+		t, above = s, t
+		t.state = 1
+		s = *t.source()
+	}
+	v := s.force()
+	for {
+		v = t.step()(v)
+		t.v, t.f, t.state = v, nil, 2
+		if above == nil {
+			return
+		}
+		s = t
+		t, above = above, *above.source()
+		*t.source() = s
+	}
+}

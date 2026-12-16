@@ -28,6 +28,8 @@ every name each one exports, with its type and what it does:
 | `Data.Bits` | `.&.`, `.\|.`, `xor`, `complement`, `shiftL`, `shiftR`, `testBit`, `setBit`, `clearBit`, `popCount`, `bit`, `rotate`, `countLeadingZeros`, for `Int`, `Integer` and the integers below |
 | `Data.Word`, `Data.Int` | `Word8` to `Word64` and `Word`, `Int8` to `Int64`: Go's integers of those sizes, which wrap around; `Num`, `Integral`, `Enum`, `Bounded`, `Bits` |
 | `Data.Vector` | `Vector a`, a Go slice Hago never changes: `fromList`, `!?`, `generate`, `map`, `imap`, `filter`, `foldl`, `slice` (without copying), `sort`, `sortOn`, `zipWith`, `Foldable`; import it qualified |
+| `Data.ByteString` | `ByteString`, a Go `[]byte` Hago never changes, with the functions of Haskell's strict one on `Word8`: `pack`, `unpack`, `take`, `drop`, `uncons`, `span`, `split` and `breakSubstring` (which share the bytes, without copying), `concat`, `!?`, `encodeUtf8` and `decodeUtf8` (a `Maybe`) for `String`s; files with `readFile` and `writeFile`, and handles with `hGet`, `hGetSome`, `hGetLine`, `hPut`; import it qualified |
+| `Data.ByteString.Binary` | integers of 16, 32 and 64 bits as bytes, little and big endian: `getWord32le` gives the number at the front and the rest, with `Maybe`, and `putWord32be` the bytes |
 | `Data.Iter` | `Iter a`, Go's `iter.Seq`: `from`, `range`, `iterate`, `lines`, `words`, `map`, `filter`, `takeWhile`, `take`, `zipWith`, `foldl`, `sum`, `find`, `mapM_`, `singleton`; a `Monad` and a `Monoid`; import it qualified |
 | `Data.Ix`, `Data.Array` | `Ix` (`range`, `index`, `inRange`, `rangeSize`) for `Int`, `Integer`, `Char`, tuples, and derived; `Array i e` over a vector, whose elements are computed when first read: `genArray` (for a table defined in terms of itself), `array`, `listArray`, `accumArray`, `!`, `!?`, `bounds`, `elems`, `assocs`, `//`, `accum`, `ixmap` |
 | `Data.Complex` | `Complex a` (`x :+ y`): `Num`, `Fractional`, `Floating`, `realPart`, `magnitude`, `phase`, `polar`, `mkPolar`, `cis`, `conjugate` |
@@ -37,15 +39,18 @@ every name each one exports, with its type and what it does:
 | `Text.Pretty` | Wadler's pretty printer: `text`, `line`, `nest`, `group`, `<+>`, `vsep`, `sep`, `punctuate`, `parens`; `render` puts on one line each group that fits in the width |
 | `Text.Regex` | Go's `regexp` (RE2, linear time): `compile`, `matches`, `find`, `findAll`, `groups`, `replaceAll` (with `$1`), `replaceAllWith`, `split`; import it qualified |
 | `Data.Time` | Go's `time.Time`: `getCurrentTime`, `diffSeconds`, `addSeconds`, `format` and `parse` with Go's layouts, `year`, `month`, `day`... |
-| `Crypto.Hash`, `Data.Encoding` | `sha1`, `sha256`, `sha512` in hexadecimal; `base64Encode`, `base64Decode`, `hexEncode`, `hexDecode` |
+| `Crypto.Hash`, `Data.Encoding` | `sha1`, `sha256`, `sha512` in hexadecimal; `base64Encode`, `base64Decode`, `hexEncode`, `hexDecode`; all of a `String`, and with `Bytes` at the end of the name (`sha256Bytes`), of a `ByteString` |
 | `System.Process` | `readProcess`: runs a program with arguments and input, and gives its output |
-| `Network.HTTP` | `get` and `post` with Go's `net/http`, giving a `Response` with its `status` and `body` |
+| `Network.HTTP` | `get` and `post` with Go's `net/http`, giving a `Response` with its `status` and `body`; `postBytes` and `bodyBytes` for a body in bytes |
 | `System.Environment` | `getArgs`, `getProgName`, `lookupEnv` (with `Maybe`) |
 | `System.IO` | `stdin`, `stdout`, `stderr`, and files through a `Handle`: `withFile` (which always closes the file, and gives the error of opening, reading or writing it as a value), `openFile`, `hGetLine`, `hGetContents`, `hPutStrLn`, `hIsEOF`, `hClose`... |
+| `System.FilePath` | the names of files taken apart and put together, as Haskell's filepath: `</>`, `<.>`, `-<.>`, `takeFileName`, `takeDirectory`, `takeBaseName`, `takeExtension`, `splitExtension`, `splitPath`, `splitDirectories`, `normalise`, `makeRelative`, `isAbsolute`... The module says where Go's `path/filepath` does otherwise |
+| `System.Directory` | files and directories, with the names of Haskell's directory: `listDirectory`, `listFilesRecursive`, `createDirectoryIfMissing`, `doesFileExist`, `doesDirectoryExist`, `removeFile`, `removeDirectoryRecursive`, `renameFile`, `copyFile`, `getFileSize`, `getModificationTime`, `getCurrentDirectory`, `getHomeDirectory`, `canonicalizePath`... and `withSystemTempFile` and `withSystemTempDirectory`, which remove what they make |
 | `System.Exit` | `exitWith`, `exitSuccess`, `exitFailure`, actions of any type, which run the cleanups first |
 | `Numeric` | `showHex`, `showOct`, `showBin`, `showIntAtBase`, `showSigned`, `showFFloat`, `showEFloat`, `showGFloat` (what GHC gives, digit for digit), and `readHex`, `readOct`, `readDec`, `readSigned`, `readFloat`, which give a `Maybe` where Haskell gives a list |
 | `Control.Exception` | `try`, `evaluate`, `bracket`, `bracket_`, `finally`, `onException`: see [Failures and cleanup](13-failures-and-cleanup.md) |
 | `Debug.Trace` | `trace`, `traceShow`, `traceId`, `traceShowId`, `traceM`, `traceShowM`: a message on standard error when a value is computed, in the order of the code (Hago is strict, and the message comes before what its value computes); and `todo`, which type checks as anything and, reached, fails with `TODO:` and its place, as Elm's `Debug.todo`. `hago build`, `run` and `check` warn of each one left in the program |
+| `Debug.Profile` | `withCPUProfile`: an action, and a profile of where its time went, for `go tool pprof` and for `go build`: see [Performance](16-performance.md#profiles) |
 | `Test.QuickCheck` | properties tested on random values, as Haskell's QuickCheck: `quickCheck`, `quickCheckWith` (`replay` repeats a run), `Arbitrary` (`arbitrary`, `shrink`) for numbers, `Char`, `String`, lists, `Maybe`, `Either`, tuples; `Gen` (`choose`, `elements`, `oneof`, `frequency`, `listOf`, `sized`, `suchThat`), `forAll`, `==>`, `===`, `counterexample`. A failing argument is shrunk to a smaller one that still fails, and a property that fails with an error does not hold. `runTests` checks a list of named properties and ends with status 1 if one does not: a test suite is a program ([`examples/properties.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/properties.hgo)) |
 | `System.Random` | `StdGen` (SplitMix64), `mkStdGen`, `randomR`, `random`, `randomRs`, `randoms`, `split`; in IO `newStdGen`, `randomRIO`, seeded by the clock or by `HAGO_RANDOM_SEED` |
 | `Control.Concurrent` | `forkIO`, `threadDelay`, `yield`, `getNumCapabilities`; `MVar` with `takeMVar`, `putMVar`, `readMVar`, the `try` versions, `modifyMVar_`, `modifyMVar`, `withMVar` |
@@ -56,6 +61,8 @@ every name each one exports, with its type and what it does:
 | `Control.Monad.ST`, `Data.STRef` | `ST s`, `runST` (pure), `STRef` with `newSTRef`, `readSTRef`, `writeSTRef`, `modifySTRef'`; `PrimMonad`, the class of IO, `ST s` and the transformers over them |
 | `Data.Vector.Mutable` | `MVector s a` (`IOVector a`, `STVector s a`), a Go slice changed in place: `replicate`, `generate`, `read`, `readMaybe`, `write`, `modify`, `swap`, `set`, `length`, `freeze` and `thaw` (copying to and from a `Vector`); import it qualified |
 | `Data.HashTable` | `HashTable s k v` (`IOHashTable k v`), a Go map: `new`, `fromList`, `insert`, `insertWith`, `alter`, `lookup` (with `Maybe`), `member`, `delete`, `size`, `toList`; keys are the types Go compares by value (`Key`), and types of one field over them; import it qualified |
+| `Data.Symbol` | `Symbol`, a string compared and hashed by pointer (Go's `unique`): `intern`, `unintern`; its order is the string's; a key of `Data.HashTable` |
+| `Data.Memo` | `memoWeak`, a function that remembers its results only while something holds them, on Go's weak pointers: see [Mutable state](15-mutable-state.md) |
 
 The Prelude reads and writes files and standard input: `getContents` and `interact` (which
 read the whole input first), and `readFile`, `writeFile` and `appendFile`, which return an
@@ -72,6 +79,23 @@ case config of
   Left e -> error e.message
   Right s -> parse s
 ```
+
+`System.Directory` gives its errors the same way, and so does `Data.ByteString` for a file that is
+not text. A `String` is bytes in UTF-8 that nobody checks when they are read, so
+`decodeUtf8` is for telling whether they are:
+
+```haskell
+bytes <- Bytes.readFile (dir </> "logo.png")
+case bytes of
+  Left e -> error e.message
+  Right b | Bytes.isPrefixOf signature b -> putStrLn (hexEncodeBytes (sha256Bytes b))
+  Right _ -> putStrLn "not a PNG"
+```
+
+[`examples/bytes.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/bytes.hgo) reads and
+writes a binary format, and
+[`examples/directories.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/directories.hgo)
+goes through what `System.Directory` has.
 
 Each class (`MonadState`, `MonadReader`, `MonadWriter`, `MonadError`) passes through the other
 transformers, as in mtl, so a function can ask for `(MonadReader Config m, MonadState Int m,

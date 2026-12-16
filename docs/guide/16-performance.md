@@ -76,15 +76,24 @@ input.json`.
 - **A list folded where it is made** (the pipeline of squares, the comprehension of triples,
   `mapM_` over a range) is a Go loop and allocates nothing (see
   [Lists, iterators and vectors](11-lists-iterators-and-vectors.md)). A list kept in a variable and
-  folded later is made: every cell allocates its thunk with it, and the closure that computes
-  the rest; the fold is a loop over its cells. A cell known to be the last shares one thunk
-  with every other for its empty tail, and `[x] ++ ys` is one cell whose tail is `ys`. The
-  closure holds the rest of the source list alone, and calls a top-level function on it,
-  where the list is made by one: a copy of `map` for a lambda (see below), or the loop of a
-  comprehension or a `traverse` that uses no local variable, made a Go function of its own.
-  Moving 5,000 particles 2,000 times with `map` took 0.50 s and takes 0.40 s, and through
-  lenses 0.56 s and 0.40 s (`bench/lens-particles*.hgo`; GHC takes 0.13 s, forcing each
-  step's list, which Hago's `run` leaves as 2,000 `map`s nested).
+  folded later is made: every cell allocates its thunk with it, and a closure that computes
+  the rest, if that needs more than the rest of the source; the fold is a loop over its cells.
+  A cell known to be the last shares one thunk with every other for its empty tail, and
+  `[x] ++ ys` is one cell whose tail is `ys`. A thunk that computes its list from another, as
+  the tail of `map f xs` does from the tail of `xs`, keeps that other list where its own will
+  be, and the function to call on it: there is no closure when the function is a top-level
+  one, as a copy of `map` for a lambda is (see below), or the loop of a comprehension or a
+  `traverse` that uses no local variable.
+- **Lists left nested are computed in a loop.** A program that makes a list from the last one
+  over and over, without reading it, leaves as many `map`s nested as steps, and the first
+  element asked for needs all of them. Since each thunk says which one it waits for, the
+  runtime goes down to the first that is computed and back up, in a loop, and not in a
+  recursion as deep as the nest: twelve million nested `map`s, which overflowed Go's stack, are
+  fine. Moving 5,000 particles 2,000 times with `map`, 2,000 `map`s nested, takes 0.17 s, and
+  took 0.42 s (`bench/lens-particles-hand.hgo`, and the same through lenses); GHC takes 0.19 s
+  for the same program, and 0.13 s when it reads each step's list before the next, as
+  `bench/ghc/` does (Hago, so: 0.18 s). In a program with threads, where every thunk has a
+  lock, it takes 0.28 s, and took 0.54 s.
 - **Parser combinators** need care. `Text.Parser`'s reply to each step is one constructor small
   enough to be kept by value (the value as a `Maybe`, the input left, what was expected there),
   so a step allocates nothing; whether it consumed input is whether what it left is what it was
@@ -119,13 +128,51 @@ input.json`.
   ([`examples/specialise.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/specialise.hgo)).
   `map`, `filter` and the other list functions that fusion makes loops of get copies too, each
   recorded with the call it stands for: where the list is folded, code generation reads the copy
-  as that call and makes its loop; anywhere else the copy is called, and the closure of each
-  cell it makes holds the rest of the list alone, without the function. The folds themselves are
+  as that call and makes its loop; anywhere else the copy is called, and each cell it makes
+  holds the rest of the list alone, without the function. The folds themselves are
   left as they are.
 - **Mutable structures** are faster than the trees of `Data.Map` for what they are for, and a
   loop over a mutable vector is Go's loop. In a program with threads, a vector made in IO takes
   a lock on each access, unless no other thread can reach it, which the sieve's cannot (0.03 s
   alone, 0.04 s in a program with threads).
+
+## Profiles
+
+`withCPUProfile` (`Debug.Profile`) runs an action and writes where its time went:
+
+```haskell
+import Debug.Profile
+
+main = withCPUProfile "default.pgo" $ do
+  ...
+```
+
+`go tool pprof -top default.pgo` then lists the functions that took the time, the Prelude's and
+the library's by their names, and `-list` shows the lines in the `.hgo` files.
+
+Go can also optimise for a profile (profile-guided optimisation): it copies in the calls that
+took most of the time, even of functions too big to be copied otherwise. `hago run` builds with
+the `default.pgo` next to the program, if there is one, and `go build` with the one next to the
+Go that `hago build` wrote. So: in the program's directory, run it once on its usual work with
+`withCPUProfile "default.pgo"`, take that out, and keep the file with the source. A run of a
+fifth of a second is twenty samples, too few: profile a longer one, or join several with
+`go tool pprof -proto`. The functions keep their names when an unrelated part of the program
+changes, so a profile need not be taken again after each edit, only when the time goes
+somewhere else.
+
+Measure it, since it is not always a gain (the same programs with and without a profile of ten
+runs, 2026-12-16):
+
+| Program | With the profile |
+|---|---|
+| `fib 32` sixteen times with `map` | 35% less time |
+| `nfib 40` | 24% less |
+| a million `Data.Map` inserts, half a million deletes, lookups | 10 to 20% less |
+| the same with a `Data.Set`; frequencies with a `Data.Map` | 4 to 10% less |
+| JSON; the primes with a `Data.Map`; frequencies in a hash table; 5,000 particles moved 2,000 times | the same |
+
+The first build with a new profile compiles Go's standard library again for it, 2 s here on
+twenty processors; the next ones take what they did.
 
 ## Compiling, and the size of programs
 

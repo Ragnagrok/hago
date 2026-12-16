@@ -1,0 +1,17 @@
+("src/Data/List.hgo","src/Main","/etc","a")
+("archive.tar.gz","notes.txt","notes")
+["/home/ada","/home/ada","/","/",".","."]
+["notes.txt","","notes.txt"]
+(("/etc/","hosts"),("./","hosts"),"notes")
+("a/c","a/c.txt","c/b.txt")
+[("notes",".txt"),("a.tar",".gz"),("src.d/notes",""),("",".bashrc"),("end",".")]
+(("a.d/b",".tar.gz"),".tar.gz","a.d/b")
+("Main.go","Main.go","b.zip")
+([True,True,True,False],[False,True])
+(Just "b.tar",Nothing)
+(["/","usr//","lib/","go"],["/","usr","lib","go"],"/usr/lib")
+(True,["/bin","/usr/bin",".","lib"])
+["src/Main.hgo","src/lib/","src/../lib","/a/",".","./","."]
+(True,False)
+("lib/go","/usr/lib","b",".")
+(True,True,"a","/","a/")

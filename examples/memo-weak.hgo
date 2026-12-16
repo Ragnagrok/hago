@@ -1,0 +1,59 @@
+-- A function that remembers its results only while something holds them.
+import Control.Concurrent.Async
+import Control.Exception
+import Control.Monad
+import Data.IORef
+import qualified Data.Map as Map
+import Data.Memo
+
+-- what nothing holds is freed at the next collection, so these programs
+-- ask for one, to show when that is
+foreign import go "runtime.GC" performGC :: IO ()
+
+-- a big thing, asked for by name
+data Document = Document { title :: String, wordCounts :: Map.Map String Int }
+
+-- what takes time, and says that it is done
+parse :: String -> IO Document
+parse name = do
+  putStrLn ("parsing " ++ name)
+  when (name == "") (error "a document needs a name")
+  pure (Document name (Map.fromListWith (+) [(w, 1) | w <- words "the cat and the dog and the bird"]))
+
+-- how often a word is in a document, which nothing holds afterwards
+count :: (String -> IO (Shared Document)) -> String -> String -> IO ()
+count load name w = do
+  doc <- load name
+  print (Map.lookup w (getShared doc).wordCounts)
+
+main :: IO ()
+main = do
+  load <- memoWeak parse
+  -- held until the end of this block, so it is parsed once
+  cats <- load "cats"
+  performGC
+  count load "cats" "the"
+  performGC
+  count load "cats" "cat"
+  -- nothing holds this one between the two, so it is parsed again
+  count load "dogs" "dog"
+  performGC
+  count load "dogs" "bird"
+  putStrLn ("done with " ++ (getShared cats).title)
+  -- a failure leaves nothing behind
+  replicateM_ 2 (try (load "") >>= either putStrLn (\_ -> putStrLn "parsed"))
+  -- an Int has no identity, but its Shared does: each of these is held, so
+  -- each is computed once
+  calls <- newIORef 0
+  square <- memoWeak (\i -> modifyIORef' calls (+ 1) >> pure (i * i))
+  held <- mapM square [1 .. 1000]
+  performGC
+  again <- mapM square [1 .. 1000]
+  readIORef calls >>= print
+  print (sum (map getShared held) + sum (map getShared again))
+  -- and these are not: the table forgets them as it goes
+  half <- memoWeak (\i -> pure (i `div` 2))
+  foldM (\total i -> fmap (\s -> total + getShared s) (half i)) 0 [1 .. 200000] >>= print
+  -- threads can share the table
+  factorial <- memoWeak (\n -> pure (product [1 .. n]))
+  mapConcurrently (\i -> factorial (i `mod` 4 + 10)) [1 .. 100] >>= print . sum . map getShared

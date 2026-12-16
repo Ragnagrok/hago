@@ -21,9 +21,7 @@ module System.IO
   , hIsEOF, isEOF, hFlush, BufferMode (..), hSetBuffering
   ) where
 
-foreign import go type "*rt_fileHandle" FileHandle
-
-data Handle = Stdin | Stdout | Stderr | File FileHandle
+foreign import go type "*rt_fileHandle" Handle
 
 data IOMode = ReadMode | WriteMode | AppendMode
   deriving (Eq, Ord, Show, Read, Enum, Bounded)
@@ -33,37 +31,25 @@ data IOMode = ReadMode | WriteMode | AppendMode
 data BufferMode = NoBuffering | LineBuffering | BlockBuffering (Maybe Int)
   deriving (Eq, Show)
 
-stdin, stdout, stderr :: Handle
-stdin = Stdin
-stdout = Stdout
-stderr = Stderr
+-- The standard handles, which are never closed: hClose does nothing to them.
+foreign import go "rt_stdinHandle" stdin :: Handle
+foreign import go "rt_stdoutHandle" stdout :: Handle
+foreign import go "rt_stderrHandle" stderr :: Handle
 
-foreign import go "rt_putErr" putErr :: String -> IO ()
+-- Whether standard input has nothing more to read.
 foreign import go "rt_isEOF" isEOF :: IO Bool
-foreign import go "rt_openFile" goOpenFile :: String -> Int -> IO (Either IOError FileHandle)
-foreign import go "rt_withFile" goWithFile :: String -> Int -> (FileHandle -> IO r) -> IO (Either IOError r)
-foreign import go "rt_fileGetLine" fileGetLine :: FileHandle -> IO String
-foreign import go "rt_fileGetChar" fileGetChar :: FileHandle -> IO Int
-foreign import go "rt_fileGetContents" fileGetContents :: FileHandle -> IO String
-foreign import go "rt_fileIsEOF" fileIsEOF :: FileHandle -> IO Bool
-foreign import go "rt_filePutStr" filePutStr :: FileHandle -> String -> IO ()
-foreign import go "rt_fileFlush" fileFlush :: FileHandle -> IO ()
-foreign import go "rt_fileClose" fileClose :: FileHandle -> IO ()
-foreign import go "rt_filePath" filePath :: FileHandle -> String
-foreign import go "rt_sameFile" sameFile :: FileHandle -> FileHandle -> Bool
+
+foreign import go "rt_openFile" goOpenFile :: String -> Int -> IO (Either IOError Handle)
+foreign import go "rt_withFile" goWithFile :: String -> Int -> (Handle -> IO r) -> IO (Either IOError r)
+foreign import go "rt_fileGetChar" goGetChar :: Handle -> IO Int
+foreign import go "rt_fileShow" showHandle :: Handle -> String
+foreign import go "rt_sameFile" sameFile :: Handle -> Handle -> Bool
 
 instance Eq Handle where
-  Stdin == Stdin = True
-  Stdout == Stdout = True
-  Stderr == Stderr = True
-  File a == File b = sameFile a b
-  _ == _ = False
+  a == b = sameFile a b
 
 instance Show Handle where
-  show Stdin = "<stdin>"
-  show Stdout = "<stdout>"
-  show Stderr = "<stderr>"
-  show (File f) = "<file " ++ filePath f ++ ">"
+  show h = showHandle h
 
 modeNumber :: IOMode -> Int
 modeNumber ReadMode = 0
@@ -73,20 +59,15 @@ modeNumber AppendMode = 2
 -- WriteMode empties the file, or makes it; AppendMode writes after what it
 -- has, or makes it.
 openFile :: FilePath -> IOMode -> IO (Either IOError Handle)
-openFile path mode = fmap (fmap File) (goOpenFile path (modeNumber mode))
+openFile path mode = goOpenFile path (modeNumber mode)
 
 withFile :: FilePath -> IOMode -> (Handle -> IO r) -> IO (Either IOError r)
-withFile path mode body = goWithFile path (modeNumber mode) (\f -> body (File f))
+withFile path mode body = goWithFile path (modeNumber mode) body
 
 -- What is written to a file is buffered until hFlush or hClose.
-hClose :: Handle -> IO ()
-hClose (File f) = fileClose f
-hClose _ = pure ()
+foreign import go "rt_fileClose" hClose :: Handle -> IO ()
 
-hPutStr :: Handle -> String -> IO ()
-hPutStr Stderr s = putErr s
-hPutStr (File f) s = filePutStr f s
-hPutStr _ s = putStr s
+foreign import go "rt_filePutStr" hPutStr :: Handle -> String -> IO ()
 
 hPutStrLn :: Handle -> String -> IO ()
 hPutStrLn h s = hPutStr h (s ++ "\n")
@@ -98,27 +79,19 @@ hPutChar :: Handle -> Char -> IO ()
 hPutChar h c = hPutStr h (pack [c])
 
 -- A line; "" at the end, which hIsEOF tells apart.
-hGetLine :: Handle -> IO String
-hGetLine (File f) = fileGetLine f
-hGetLine _ = getLine
+foreign import go "rt_fileGetLine" hGetLine :: Handle -> IO String
 
 -- The next character, or Nothing at the end.
 hGetChar :: Handle -> IO (Maybe Char)
-hGetChar (File f) = fmap (\c -> if c < 0 then Nothing else Just (chr c)) (fileGetChar f)
-hGetChar _ = getChar
+hGetChar h = fmap (\c -> if c < 0 then Nothing else Just (chr c)) (goGetChar h)
 
 -- What is left to read.
-hGetContents :: Handle -> IO String
-hGetContents (File f) = fileGetContents f
-hGetContents _ = getContents
+foreign import go "rt_fileGetContents" hGetContents :: Handle -> IO String
 
-hIsEOF :: Handle -> IO Bool
-hIsEOF (File f) = fileIsEOF f
-hIsEOF _ = isEOF
+foreign import go "rt_fileIsEOF" hIsEOF :: Handle -> IO Bool
 
-hFlush :: Handle -> IO ()
-hFlush (File f) = fileFlush f
-hFlush _ = pure ()
+-- Writes what is buffered; the standard handles have no buffer.
+foreign import go "rt_fileFlush" hFlush :: Handle -> IO ()
 
 hSetBuffering :: Handle -> BufferMode -> IO ()
 hSetBuffering _ _ = pure ()

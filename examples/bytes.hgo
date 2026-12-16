@@ -1,0 +1,110 @@
+-- Bytes: Data.ByteString over Go's []byte, with files and handles read and
+-- written in bytes, the integers of a file's header, hashes and encodings.
+import Control.Monad.State
+import qualified Crypto.Hash as Hash
+import Data.ByteString (ByteString, decodeUtf8, decodeUtf8Lenient, encodeUtf8)
+import qualified Data.ByteString as Bytes
+import Data.ByteString.Binary
+import Data.Encoding
+import Data.Int
+import qualified Data.Map as Map
+import Data.Word
+import System.Directory
+import System.FilePath
+import System.IO
+
+-- a Go function that takes or gives a []byte takes or gives a ByteString
+foreign import go "bytes.ToUpper" upper :: ByteString -> ByteString
+
+-- An image, uncompressed, as a file of a format of its own: a name of four
+-- bytes, the size, and a byte for each pixel.
+data Image = Image {width :: Int, height :: Int, pixels :: ByteString}
+  deriving (Eq, Show)
+
+writeImage :: Image -> ByteString
+writeImage i = Bytes.concat [magic, putWord16be (fromIntegral i.width), putWord16be (fromIntegral i.height), i.pixels]
+
+magic :: ByteString
+magic = encodeUtf8 "IMG1"
+
+-- What is read from the front of some bytes, one thing after another, until
+-- there are not enough.
+type Reader = StateT ByteString Maybe
+
+exactly :: Int -> Reader ByteString
+exactly n = StateT (\b -> if Bytes.length b < n then Nothing else Just (Bytes.splitAt n b))
+
+readImage :: ByteString -> Maybe Image
+readImage b = flip evalStateT b $ do
+  name <- exactly 4
+  if name == magic then pure () else lift Nothing
+  w <- StateT getWord16be
+  h <- StateT getWord16be
+  let size = fromIntegral w * fromIntegral h
+  ps <- exactly size
+  pure (Image {width = fromIntegral w, height = fromIntegral h, pixels = ps})
+
+main :: IO ()
+main = do
+  -- text and bytes
+  let cafe = encodeUtf8 "café"
+  print (cafe, Bytes.length cafe, Bytes.unpack cafe, read (show cafe) == Just cafe)
+  print (decodeUtf8 cafe, decodeUtf8 (Bytes.dropEnd 1 cafe), decodeUtf8Lenient (Bytes.dropEnd 1 cafe))
+  print (Bytes.pack [72, 0, 14, 72, 255, 49], read "\"\\255\\&1\\n\"" :: Maybe ByteString, read "\"\\256\"" :: Maybe ByteString)
+  -- no function fails
+  print (Bytes.head cafe, Bytes.last Bytes.empty, Bytes.maximum cafe, cafe Bytes.!? 9, Bytes.tail Bytes.empty)
+  -- parts, which share the bytes
+  let message = encodeUtf8 "HTTP/1.1 200 OK\r\nServer: hago\r\n\r\nbody"
+      (headers, rest) = Bytes.breakSubstring (encodeUtf8 "\r\n\r\n") message
+  print (Bytes.drop 4 rest, map (Bytes.filter (/= 13)) (Bytes.split 10 headers))
+  print (Bytes.span (/= 32) message |> fst, Bytes.stripPrefix (encodeUtf8 "HTTP/") headers |> fmap (Bytes.take 3))
+  print (upper (Bytes.take 6 (encodeUtf8 "shared bytes")))
+  print (Bytes.group (Bytes.pack [1, 1, 2, 3, 3]), Bytes.foldl' (\a x -> a + fromIntegral x) (0 :: Int) cafe)
+  -- the classes
+  print (compare cafe (encodeUtf8 "cafz"), encodeUtf8 "a" <> encodeUtf8 "b", mempty :: ByteString)
+  print (Map.toList (Map.fromListWith (+) [(Bytes.take 1 w, 1 :: Int) | w <- Bytes.split 32 (encodeUtf8 "to be or not to be")]))
+  -- integers
+  print (putWord32le 0xDEADBEEF, putWord32be 0xDEADBEEF, putWord64be 1, putWord16le 258)
+  print (getWord16le (Bytes.pack [1, 2, 3]), getWord16be (Bytes.pack [1, 2, 3]), getWord32le (Bytes.pack [1, 2, 3]))
+  print (fmap (\(n, _) -> fromIntegral n :: Int32) (getWord32be (Bytes.replicate 4 255)), fmap fst (getWord64le (putWord64le maxBound)))
+  let image = Image {width = 3, height = 2, pixels = Bytes.pack [0, 128, 255, 7, 8, 9]}
+  print (writeImage image, readImage (writeImage image) == Just image)
+  print (readImage (Bytes.dropEnd 1 (writeImage image)), readImage cafe)
+  -- hashes and encodings
+  putStrLn (hexEncodeBytes (Hash.sha256Bytes (encodeUtf8 "hago")))
+  print (hexEncodeBytes (Hash.sha1Bytes cafe) == Hash.sha1 "café", Bytes.length (Hash.sha512Bytes cafe))
+  print (base64EncodeBytes (Bytes.pack [255, 254, 0]), base64DecodeBytes "//4A", base64DecodeBytes "!", hexDecodeBytes "ff00")
+  -- files and handles
+  done <- withSystemTempDirectory "hago-bytes" $ \dir -> do
+    let file = dir </> "data.bin"
+        everything = Bytes.pack [0 .. 255]
+    Bytes.writeFile file everything >>= print
+    Bytes.appendFile file (Bytes.pack [10, 13, 10, 200]) >>= print
+    back <- Bytes.readFile file
+    print (fmap (\b -> (Bytes.length b, Bytes.take 256 b == everything, Bytes.takeEnd 4 b)) back)
+    -- a String has the bytes as they were, UTF-8 or not
+    text <- readFile file
+    print (fmap encodeUtf8 text == back)
+    parts <- withFile file ReadMode $ \h -> do
+      a <- Bytes.hGet h 5
+      b <- Bytes.hGetSome h 3
+      none <- Bytes.hGet h (-1)
+      line <- Bytes.hGetLine h
+      c <- hGetChar h
+      _ <- Bytes.hGet h 244
+      end <- Bytes.hGetLine h
+      cr <- Bytes.hGetLine h
+      more <- Bytes.hGet h 100
+      after <- Bytes.hGet h 100000
+      eof <- Bytes.hGetSome h 10
+      pure (a, b, none, line, c, (end, cr, more, after, eof))
+    print parts
+    copied <- withFile (dir </> "copy") WriteMode $ \out -> withFile file ReadMode $ \h ->
+      let loop = Bytes.hGetSome h 64 >>= \b -> if Bytes.null b then pure () else Bytes.hPut out b >> loop
+       in loop
+    same <- Bytes.readFile (dir </> "copy")
+    print (copied, same == back)
+    fmap (either (\e -> Just e.kind) (const Nothing)) (Bytes.readFile (dir </> "none")) >>= print
+  print done
+  Bytes.putStr (encodeUtf8 "to standard output\n")
+  Bytes.hPut stdout (Bytes.map (+ 1) (encodeUtf8 "ijqp") <> Bytes.singleton 10)

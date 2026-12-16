@@ -1,0 +1,93 @@
+-- Files and directories: everything happens in a temporary directory, which
+-- is removed at the end with what is in it.
+import Control.Exception
+import qualified Data.Time as Time
+import System.Directory
+import System.FilePath
+import System.IO
+
+foreign import go "os.Symlink" symlink :: String -> String -> IO (Either IOError ())
+
+-- The kind of the error, if there was one, and whether it names a path.
+failed :: Either IOError a -> Maybe (IOErrorKind, Bool)
+failed r = either (\e -> Just (e.kind, e.path /= "")) (const Nothing) r
+
+main :: IO ()
+main = do
+  r <- withSystemTempDirectory "hago-example" inside
+  case r of
+    Left e -> putStrLn e.message
+    Right dir -> do
+      putStrLn "back"
+      doesDirectoryExist dir >>= print
+  withSystemTempDirectory "hago-example" (\dir -> try (writeFile (dir </> "f") "x" >> error "no" >> pure dir)) >>= \q -> print (fmap (either id id) q)
+  withTempDirectory "/nowhere/at/all" "x" pure >>= print . failed
+
+inside :: FilePath -> IO FilePath
+inside dir = do
+  -- making directories
+  createDirectory (dir </> "src") >>= print
+  createDirectory (dir </> "src") >>= print . failed
+  createDirectoryIfMissing False (dir </> "src") >>= print
+  createDirectoryIfMissing False (dir </> "a/b/c") >>= print . failed
+  createDirectoryIfMissing True (dir </> "a/b/c") >>= print
+  -- files in them, and listing
+  mapM_ (\f -> writeFile (dir </> f) f) ["src/Main.hgo", "src/B.hgo", "a/b/notes.txt", "a/b/c/deep.txt", "top"]
+  _ <- symlink ".." (dir </> "a/up")
+  listDirectory dir >>= print
+  listDirectory (dir </> "top") >>= print . failed
+  listDirectory (dir </> "none") >>= print . failed
+  let shown = fmap (map (makeRelative dir))
+  listFilesRecursive dir >>= print . shown
+  listFilesInside (\d -> pure (takeFileName d /= "b")) dir >>= print . shown
+  -- what is there
+  print =<< mapM (\p -> doesPathExist (dir </> p)) ["top", "src", "none"]
+  print =<< mapM (\p -> doesFileExist (dir </> p)) ["top", "src", "none"]
+  print =<< mapM (\p -> doesDirectoryExist (dir </> p)) ["top", "src", "a/up"]
+  getFileSize (dir </> "src/Main.hgo") >>= print
+  let moment = Time.fromUnix 1795000000
+  setModificationTime (dir </> "top") moment >>= print
+  getModificationTime (dir </> "top") >>= print . fmap (== moment)
+  -- copying, moving and removing
+  copyFile (dir </> "top") (dir </> "copy") >>= print
+  copyFile (dir </> "copy") (dir </> "copy") >>= print
+  copyFile (dir </> "src") (dir </> "copy") >>= print . failed
+  copyFile (dir </> "top") (dir </> "src") >>= print . failed
+  copyFile (dir </> "none") (dir </> "copy") >>= print . failed
+  readFile (dir </> "copy") >>= print
+  renameFile (dir </> "copy") (dir </> "src/moved") >>= print
+  renameFile (dir </> "src") (dir </> "lib") >>= print . failed
+  renameDirectory (dir </> "src") (dir </> "lib") >>= print
+  renamePath (dir </> "lib/moved") (dir </> "lib/again") >>= print
+  removeFile (dir </> "top") >>= print
+  removeFile (dir </> "top") >>= print . failed
+  removeFile (dir </> "lib") >>= print . failed
+  removeDirectory (dir </> "lib") >>= print . failed
+  removeDirectory (dir </> "a/b/c/deep.txt") >>= print . failed
+  removeDirectoryRecursive (dir </> "a") >>= print
+  removePathForcibly (dir </> "a") >>= print
+  listFilesRecursive dir >>= print . shown
+  -- the current directory, and whole paths
+  real <- canonicalizePath dir
+  there <- withCurrentDirectory dir $ do
+    here <- canonicalizePath "."
+    again <- canonicalizePath "lib/../lib/B.hgo"
+    absolute <- makeAbsolute "./lib//B.hgo"
+    before <- getCurrentDirectory
+    print (here == real, again == fmap (</> "lib/B.hgo") real, absolute == fmap (</> "lib/B.hgo") before)
+    doesFileExist "lib/B.hgo"
+  print there
+  canonicalizePath (dir </> "none") >>= print . failed
+  withCurrentDirectory (dir </> "none") (pure ()) >>= print . failed
+  -- a temporary file: written, closed, and then read by its path
+  kept <- withTempFile dir "report-*.csv" $ \path h -> do
+    hPutStrLn h "a,b"
+    hClose h
+    text <- readFile path
+    print (text, takeExtension path, equalFilePath (takeDirectory path) dir)
+    pure path
+  either (\e -> putStrLn e.message) (\path -> doesFileExist path >>= print) kept
+  wrong <- withTempFile dir "x" (\_ h -> hGetLine h)
+  print (failed wrong)
+  listDirectory dir >>= print
+  pure dir

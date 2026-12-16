@@ -7,3 +7,7 @@ Instances:
   added    instance Eq a => Eq (Stack a)
 
 Only additions: a minor change, and v1.1.0 says so.
+
+The package has no Go file, and go mod tidy removes a module without one from the
+go.mod of the programs that use it. Add a doc.go at its root, which can be only:
+  package stack

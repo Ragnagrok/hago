@@ -3,6 +3,7 @@
 package main
 
 import (
+	rt_bytes "bytes"
 	rt_io "io"
 	rt_http "net/http"
 	rt_strings "strings"
@@ -29,4 +30,8 @@ func rt_httpGet(url string) (rt_HttpResponse, error) { return rt_httpResponse(rt
 
 func rt_httpPost(url, contentType, body string) (rt_HttpResponse, error) {
 	return rt_httpResponse(rt_http.Post(url, contentType, rt_strings.NewReader(body)))
+}
+
+func rt_httpPostBytes(url, contentType string, body []byte) (rt_HttpResponse, error) {
+	return rt_httpResponse(rt_http.Post(url, contentType, rt_bytes.NewReader(body)))
 }

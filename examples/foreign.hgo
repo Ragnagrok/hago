@@ -8,6 +8,11 @@ foreign import go "math.MaxInt32" maxInt32 :: Int
 -- Go calls the function it is given on this goroutine, one call at a time:
 -- sequential says so, and the program keeps the runtime for one goroutine
 foreign import go sequential "strings.Map" mapRunes :: (Char -> Char) -> String -> String
+-- declared and not used, a constant, an action without arguments and a generic
+-- function, each the only thing of its package: Go refuses an unused import
+foreign import go "math/bits.UintSize" uintSize :: Int
+foreign import go "os/signal.Reset" resetSignals :: IO ()
+foreign import go "slices.Max" maxOf :: [a] -> a
 
 describe :: String -> String
 describe s = case parseInt s of

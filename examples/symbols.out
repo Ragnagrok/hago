@@ -1,0 +1,8 @@
+(True,False,"x")
+Lam "x" (App (Var "x") (App (Var "f") (Var "y")))
+["f","y"]
+True
+["and","and","bird","cat","dog","the","the","the"]
+[GT,EQ,LT]
+[("and",2),("bird",1),("cat",1),("dog",1),("the",3)]
+[(Global ("Data.Map","lookup"),2),(Global ("Data.Set","member"),1)]

@@ -7,13 +7,13 @@ with the same functions. Import it qualified:
 import qualified Data.HashTable as HashTable.
 
 Keys are the types Go compares by value, the instances of Key: Int,
-Char, String, Bool, (), and tuples of keys. Other types are kept as
-pointers, which Go would compare by identity (two equal lists would be
-different keys), or have no equality that suits a table (Double's NaN is
-not equal to itself). Only this module gives instances of Key, except
-that a module may make a key of its own type that wraps a key, a newtype
-or a data type of one constructor with one field (not Lazy), which is
-erased and so compared as what it wraps:
+Char, String, Bool, (), Symbol (Data.Symbol), and tuples of keys. Other
+types are kept as pointers, which Go would compare by identity (two equal
+lists would be different keys), or have no equality that suits a table
+(Double's NaN is not equal to itself). Only this module gives instances
+of Key, except that a module may make a key of its own type that wraps a
+key, a newtype or a data type of one constructor with one field (not
+Lazy), which is erased and so compared as what it wraps:
 
   newtype UserId = UserId Int
   instance Key UserId

@@ -20,7 +20,7 @@ read or written.
 Its source is [`lib/System/IO.hgo`](../../lib/System/IO.hgo).
 
 ```haskell
-data Handle
+foreign import go type "*rt_fileHandle" Handle
 
 instance Eq Handle
 instance Show Handle
@@ -49,10 +49,20 @@ anything to flush there.
 
 ```haskell
 stdin :: Handle
+```
+
+The standard handles, which are never closed: hClose does nothing to them.
+
+```haskell
 stdout :: Handle
 stderr :: Handle
+```
+
+```haskell
 isEOF :: IO Bool
 ```
+
+Whether standard input has nothing more to read.
 
 ```haskell
 openFile :: String -> IOMode -> IO (Either IOError Handle)
@@ -98,6 +108,14 @@ What is left to read.
 
 ```haskell
 hIsEOF :: Handle -> IO Bool
+```
+
+```haskell
 hFlush :: Handle -> IO ()
+```
+
+Writes what is buffered; the standard handles have no buffer.
+
+```haskell
 hSetBuffering :: Handle -> BufferMode -> IO ()
 ```

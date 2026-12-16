@@ -98,7 +98,7 @@ editor.
 | `runtime/runtime.go` | lists and trampolined IO, copied into every program |
 | `runtime/thunk_sequential.go` | thunks for a program on one goroutine |
 | `runtime/concurrent.go` | thunks any goroutine can force, threads, MVars, channels, `select`, `parMap`, for a program that uses them |
-| `runtime/lib_*.go` | what hashes, encodings, processes, the HTTP client and the mutable structures need, copied only into a program that uses it, so that every program does not import `net/http` or `crypto` |
+| `runtime/lib_*.go` | what files, bytes, hashes, encodings, processes, the HTTP client and the mutable structures need, copied only into a program that uses it, so that every program does not import `net/http` or `crypto` |
 | `prelude/Prelude.hgo` | the prelude, written in Hago |
 | `lib/` | the standard library (`Control.Monad.State` and friends), written in Hago |
 | `docs/guide/` | the guide, one page per topic, which the site shows |

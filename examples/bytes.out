@@ -1,0 +1,28 @@
+("caf\195\169",5,[99,97,102,195,169],True)
+(Just "café",Nothing,"caf�")
+("H\NUL\SO\&H\255\&1",Just "\255\&1\n",Nothing)
+(Just 99,Nothing,Just 195,Nothing,Nothing)
+("body",["HTTP/1.1 200 OK","Server: hago"])
+("HTTP/1.1",Just "1.1")
+"SHARED"
+(["\SOH\SOH","\STX","\ETX\ETX"],662)
+(GT,"ab","")
+[("b",2),("n",1),("o",1),("t",2)]
+("\239\190\173\222","\222\173\190\239","\NUL\NUL\NUL\NUL\NUL\NUL\NUL\SOH","\STX\SOH")
+(Just (513,"\ETX"),Just (258,"\ETX"),Nothing)
+(Just (-1),Just 18446744073709551615)
+("IMG1\NUL\ETX\NUL\STX\NUL\128\255\a\b\t",True)
+(Nothing,Nothing)
+513392b9b02ffab72520a7c1fa866b6c811cc38711ab98fedd9ecccd1a5738f1
+(True,64)
+("//4A",Right "\255\254\NUL",Left "illegal base64 data at input byte 0",Right "\255\NUL")
+Right ()
+Right ()
+Right (260,True,"\n\r\n\200")
+True
+Right ("\NUL\SOH\STX\ETX\EOT","\ENQ\ACK\a","","\b\t",Just '\v',("","\r","\200","",""))
+(Right (Right ()),True)
+Just NotFound
+Right ()
+to standard output
+jkrq

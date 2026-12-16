@@ -1,0 +1,48 @@
+-- Lists made lazily from other lists, many deep. Each cell of map f xs waits
+-- for a cell of xs, so maps that a loop leaves nested wait for one another:
+-- they are computed in a loop, whatever their number, and as lazily as one.
+import Control.Exception
+
+step :: [Int] -> [Int]
+step = map (+ 1)
+
+-- n maps, none computed past its first cell
+nest :: Int -> [Int] -> [Int]
+nest n xs = if n == 0 then xs else nest (n - 1) (step xs)
+
+-- one more map each time, with a function that fails at a number of its own
+failingAt :: [Int] -> [Int] -> [Int]
+failingAt [] xs = xs
+failingAt (k : ks) xs = failingAt ks (map (\x -> if x == k then error ("at " ++ show k) else x + 1) xs)
+
+main :: IO ()
+main = do
+  print (nest 300000 [1, 2, 3, 4])
+
+  -- an infinite list, and elements after those asked for, which would fail
+  print (take 4 (nest 1000 [1 ..]))
+  print (take 2 (nest 1000 [1, 2, div 1 (0 :: Int)]))
+  print (take 3 (failingAt [9, 9, 9] [1 ..]))
+
+  -- the other producers, each from the one before
+  let odds = filter odd (nest 10 [1 ..])
+      pairs = zip (takeWhile (< 40) (nest 10 odds)) (drop 1 odds)
+      some = take 5 (pairs ++ [(0, 0)]) ++ [(x, y) | (x, y) <- pairs, x > y + 7]
+  print some
+
+  -- a failure in the middle leaves every list as it was: what was computed
+  -- stays, and the rest is computed again, and fails again, when it is
+  -- needed again
+  let ys = nest 100 (failingAt [100, 200, 6] (nest 2 [1, 2, 3]))
+  r1 <- try (evaluate (sum ys))
+  print r1
+  r2 <- try (evaluate (length ys))
+  print r2
+  print (take 1 ys)
+
+  -- a list that needs its own rest to know it
+  let zs = 1 : filter (> 5) (nest 3 zs)
+  r3 <- try (evaluate (sum zs))
+  print r3
+  r4 <- try (evaluate (sum zs))
+  print r4

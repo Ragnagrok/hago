@@ -1,8 +1,20 @@
 -- Writing any bytes with a few safe characters, and back: base64 (RFC 4648,
--- with padding) and hexadecimal.
-module Data.Encoding (base64Encode, base64Decode, hexEncode, hexDecode) where
+-- with padding) and hexadecimal. The bytes are a ByteString in the functions
+-- that end in Bytes, and a String's in the others, whose decoded String need
+-- not be UTF-8.
+module Data.Encoding
+  ( base64Encode, base64Decode, hexEncode, hexDecode
+  , base64EncodeBytes, base64DecodeBytes, hexEncodeBytes, hexDecodeBytes
+  ) where
+
+import Data.ByteString (ByteString)
 
 foreign import go "rt_base64Encode" base64Encode :: String -> String
 foreign import go "rt_base64Decode" base64Decode :: String -> Either String String
 foreign import go "rt_hexEncode" hexEncode :: String -> String
 foreign import go "rt_hexDecode" hexDecode :: String -> Either String String
+
+foreign import go "rt_base64EncodeBytes" base64EncodeBytes :: ByteString -> String
+foreign import go "rt_base64DecodeBytes" base64DecodeBytes :: String -> Either String ByteString
+foreign import go "rt_hexEncodeBytes" hexEncodeBytes :: ByteString -> String
+foreign import go "rt_hexDecodeBytes" hexDecodeBytes :: String -> Either String ByteString

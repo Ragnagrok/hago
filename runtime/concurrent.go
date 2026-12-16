@@ -15,6 +15,7 @@ import (
 	rt_atomic "sync/atomic"
 	rt_syscall "syscall"
 	rt_time "time"
+	rt_unsafe "unsafe"
 )
 
 // --- runtime ---
@@ -35,7 +36,7 @@ var _ = rt_syscall.Exec
 type rt_thunk[T any] struct {
 	f     func() T
 	v     T
-	state uint32 // 0 not computed, 2 computed; written under mu, read atomically
+	state uint32 // 0 not computed, 2 computed, 3 not computed, from another (rt_tailFrom); written under mu, read atomically
 	mu    rt_sync.Mutex
 }
 
@@ -52,6 +53,10 @@ func (t *rt_thunk[T]) force() T {
 }
 
 func (t *rt_thunk[T]) compute() T {
+	if rt_atomic.LoadUint32(&t.state) == 3 {
+		rt_computeTail((*rt_tail)(rt_unsafe.Pointer(t)))
+		return t.v
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.state == 2 {
@@ -61,6 +66,56 @@ func (t *rt_thunk[T]) compute() T {
 	t.f = nil
 	rt_atomic.StoreUint32(&t.state, 2)
 	return t.v
+}
+
+// Computes a list suspended until another is computed (rt_tailFrom), and the
+// ones that one waits for, in a loop: see thunk_sequential.go. Each is locked
+// from when the loop reaches it to when it is computed, as it would be in a
+// recursion; what it holds in the meantime is only read with its lock.
+func rt_computeTail(t *rt_tail) {
+	var above *rt_tail // the one that waits for t
+	t.mu.Lock()
+	if t.state == 2 {
+		t.mu.Unlock()
+		return
+	}
+	// a failure leaves them all as they were
+	defer func() {
+		for t != nil {
+			t.mu.Unlock()
+			if above == nil {
+				return
+			}
+			next := *above.source()
+			*above.source() = t
+			t, above = above, next
+		}
+	}()
+	s := *t.source()
+	for rt_atomic.LoadUint32(&s.state) == 3 {
+		s.mu.Lock()
+		if s.state == 2 {
+			s.mu.Unlock()
+			break
+		}
+		*t.source() = above
+		t, above = s, t
+		s = *t.source()
+	}
+	v := s.force()
+	for {
+		v = t.step()(v)
+		t.v, t.f = v, nil
+		rt_atomic.StoreUint32(&t.state, 2)
+		t.mu.Unlock()
+		s = t
+		t = above
+		if t == nil {
+			return
+		}
+		above = *t.source()
+		*t.source() = s
+	}
 }
 
 func rt_lazy[T any](f func() T) *rt_thunk[T] { return &rt_thunk[T]{f: f} }

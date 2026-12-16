@@ -1,0 +1,187 @@
+-- | The Go module a program is in: its go.mod, and hago_packages.go, the Go
+-- file that shows Go what the module's .hgo files use.
+--
+-- go mod tidy keeps in go.mod what the module's Go files import, and the Go
+-- that hago generates is not one of them. So hago lists what it would import
+-- in a Go file of blank imports, as Go's tools.go convention does for tools,
+-- under a build tag nobody sets: go mod tidy reads it, and nothing compiles
+-- it. What the tidy needs (the requirements of those packages, their
+-- checksums) Go then finds by itself.
+module Hago.GoModule (goModRoot, goPackageIn, modulePathOf, importsOutside, needsGoMod, keepInGoMod, removedByTidy) where
+
+import Control.Exception (IOException, try)
+import Control.Monad (filterM)
+import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, partition, sort, sortOn, stripPrefix)
+import Data.Maybe (listToMaybe, mapMaybe)
+import System.Directory (doesDirectoryExist, doesFileExist, listDirectory, makeRelativeToCurrentDirectory, renameFile)
+import System.FilePath (takeDirectory, (</>))
+import System.Process (getCurrentPid)
+
+-- | The directory of the nearest go.mod at or above a directory.
+goModRoot :: FilePath -> IO (Maybe FilePath)
+goModRoot dir = do
+  here <- doesFileExist (dir </> "go.mod")
+  if here
+    then pure (Just dir)
+    else if takeDirectory dir == dir then pure Nothing else goModRoot (takeDirectory dir)
+
+-- | The module path a go.mod declares.
+modulePathOf :: String -> Maybe String
+modulePathOf src = listToMaybe [unquoted p | l <- lines src, "module" : p : _ <- [words l]]
+
+-- | The paths of the modules a go.mod requires, directly or not.
+requiredBy :: String -> [String]
+requiredBy = outside . map (words . withoutComment) . lines
+  where
+    outside = \ls -> case ls of
+      ["require", "("] : more -> inside more
+      ("require" : p : _) : more -> unquoted p : outside more
+      _ : more -> outside more
+      [] -> []
+    inside ls = case ls of
+      [")"] : more -> outside more
+      (p : _) : more -> unquoted p : inside more
+      [] : more -> inside more
+      [] -> []
+    withoutComment l = case l of
+      '/' : '/' : _ -> ""
+      c : more -> c : withoutComment more
+      [] -> ""
+
+unquoted :: String -> String
+unquoted = filter (/= '"')
+
+-- | Whether a Go package is from outside Go's standard library, so that a
+-- go.mod has to say which version: its path starts with a domain
+-- (github.com/...), and a standard one's first part has no dot.
+thirdParty :: String -> Bool
+thirdParty p = '.' `elem` takeWhile (/= '/') p
+
+-- | The packages a Go file that hago generated imports from outside Go's
+-- standard library.
+importsOutside :: String -> [String]
+importsOutside go = nub [p | l <- importLines, Just p <- [quoted l], thirdParty p]
+  where
+    importLines = takeWhile (/= ")") (drop 1 (dropWhile (/= "import (") (map trimSpace (lines go))))
+    trimSpace = reverse . dropWhile (== ' ') . reverse . dropWhile (`elem` " \t")
+    quoted l = case dropWhile (/= '"') l of
+      '"' : more | (p, "\"") <- break (== '"') more -> Just p
+      _ -> Nothing
+
+-- | What to do about a program that imports Go packages from outside Go's
+-- standard library without a go.mod.
+needsGoMod :: String -> FilePath -> [String] -> String
+needsGoMod what dir pkgs = intercalate "\n" $
+  [ what ++ " imports Go packages outside Go's standard library, so it needs a go.mod"
+  , "next to it or above it, which says which versions to use:" ]
+    ++ map ("  " ++) pkgs
+    ++ [ "make one with, in " ++ dir ++ ":"
+       , "  go mod init NAME"
+       , "  go get " ++ unwords pkgs ]
+
+-- * hago_packages.go
+
+packagesFile :: FilePath
+packagesFile = "hago_packages.go"
+
+-- | What hago_packages.go lists: the Go packages it imports, and the modules
+-- that have no Go package to import, which it can only name.
+data Listed = Listed {lsImports :: [String], lsWithout :: [String]}
+
+readListed :: FilePath -> IO Listed
+readListed root = do
+  r <- try (readFile (root </> packagesFile) >>= \t -> length t `seq` pure t) :: IO (Either IOException String)
+  let ls = either (const []) (map (dropWhile (`elem` " \t")) . lines) r
+  pure (Listed [takeWhile (/= '"') p | l <- ls, Just p <- [stripPrefix "_ \"" l]]
+               [takeWhile (/= ' ') m | l <- ls, Just m <- [stripPrefix "// " l], withoutGo `isSuffixOf` m])
+
+withoutGo :: String
+withoutGo = " has no Go package, so go mod tidy removes it: go get it again"
+
+rendered :: Listed -> String
+rendered (Listed imports without) = unlines $
+  [ "// The Go packages that this module's .hgo files use, for go mod tidy, which"
+  , "// does not see the Go that hago generates. Nothing compiles this file. hago"
+  , "// adds what is missing from it; to stop using a package, delete its line."
+  , ""
+  , "//go:build hago_packages"
+  , ""
+  , "package main" ]
+    ++ (if null imports then [] else ["", "import ("] ++ ["\t_ \"" ++ p ++ "\"" | p <- sort imports] ++ [")"])
+    ++ (if null without then [] else "" : ["// " ++ m ++ withoutGo | m <- sort without])
+
+-- | Adds to the hago_packages.go at a module's root what a program uses and
+-- it does not have: the Go packages its modules import, and for each package
+-- of Hago modules it uses (its module path and directory) that none of those
+-- is in, one Go package of it, since go.mod keeps a module for its packages.
+-- What was listed for other programs of the module stays, unless go.mod no
+-- longer requires it or its module no longer has it. Gives what to say about
+-- it, if the file was written.
+keepInGoMod :: FilePath -> [(String, FilePath)] -> [String] -> IO (Maybe String)
+keepInGoMod root packages imported
+  | null packages && null used = pure Nothing
+  | otherwise = do
+      goMod <- readFile (root </> "go.mod")
+      old <- readListed root
+      let modules = nub (map fst packages ++ requiredBy goMod)
+          own = maybe [] pure (modulePathOf goMod)
+          moduleOf p = listToMaybe (sortOn (negate . length) [m | m <- own ++ modules, p == m || (m ++ "/") `isPrefixOf` p])
+          needed = [p | p <- used, maybe True (`notElem` own) (moduleOf p)]
+          stillThere p = case moduleOf p of
+            Nothing -> pure False
+            Just m -> maybe (pure True) (\dir -> hasGo (dir </> drop (length m + 1) p)) (lookup m packages)
+      kept <- filterM stillThere (filter (`notElem` needed) (lsImports old))
+      let covered = mapMaybe moduleOf (needed ++ kept)
+      found <- mapM (\(m, dir) -> (,) m <$> goPackageIn dir) [k | k@(m, _) <- packages, m `notElem` covered]
+      let (with, without) = partition ((/= Nothing) . snd) found
+          imports = needed ++ [if null sub then m else m ++ "/" ++ sub | (m, Just sub) <- with]
+          new = Listed (filter (`notElem` lsImports old) imports) (filter (`notElem` lsWithout old) (map fst without))
+          listed = Listed (nub (imports ++ kept))
+                     [m | m <- nub (map fst without ++ lsWithout old), m `notElem` covered, m `notElem` map fst with]
+      if null (lsImports new) && null (lsWithout new) then pure Nothing else do
+        written <- try (replace (rendered listed)) :: IO (Either IOException ())
+        shown <- makeRelativeToCurrentDirectory (root </> packagesFile)
+        -- a module that cannot be written is not one go mod tidy can change
+        pure (either (const Nothing) (const (Just (said shown new))) written)
+  where
+    used = nub (filter thirdParty imported)
+    -- whole or not at all, if two run at once
+    replace text = do
+      pid <- getCurrentPid
+      let tmp = root </> ("." ++ packagesFile ++ "-" ++ show pid)
+      writeFile tmp text
+      renameFile tmp (root </> packagesFile)
+    said file (Listed imports without) = intercalate "\n" $
+      [ "hago: wrote " ++ file ++ ", so that go mod tidy keeps " ++ intercalate " and " imports ++ " in go.mod; commit it" | not (null imports) ]
+        ++ [ "hago: go mod tidy removes " ++ m ++ " from go.mod, since it has no Go package: go get it again after that (with a Go file in it, as a doc.go, it would stay)" | m <- without ]
+
+-- | Whether a directory has a Go package.
+hasGo :: FilePath -> IO Bool
+hasGo dir = do
+  r <- try (listDirectory dir) :: IO (Either IOException [FilePath])
+  pure (any (\f -> ".go" `isSuffixOf` f && not ("_test.go" `isSuffixOf` f) && take 1 f `notElem` [".", "_"]) (either (const []) id r))
+
+-- | The directory of a Go package in a module, from its root, which comes
+-- first (it is ""), then the least deep. Those Go does not look in, or that
+-- another module cannot import, are left out.
+goPackageIn :: FilePath -> IO (Maybe FilePath)
+goPackageIn root = go [""]
+  where
+    go [] = pure Nothing
+    go level = do
+      here <- filterM (hasGo . (root </>)) level
+      case here of
+        d : _ -> pure (Just d)
+        [] -> concat <$> mapM below level >>= go
+    below d = do
+      names <- sort <$> listDirectory (root </> d)
+      filterM isPackageDir [if null d then n else d ++ "/" ++ n | n <- names, take 1 n `notElem` [".", "_"], n `notElem` ["internal", "vendor", "testdata"]]
+    isPackageDir d = do
+      isDir <- doesDirectoryExist (root </> d)
+      nested <- doesFileExist (root </> d </> "go.mod")
+      pure (isDir && not nested)
+
+-- | The modules hago_packages.go names as having no Go package that are not
+-- among the ones go.mod requires now: what go mod tidy removed.
+removedByTidy :: FilePath -> [String] -> IO [String]
+removedByTidy root required = filter (`notElem` required) . lsWithout <$> readListed root
