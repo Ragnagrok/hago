@@ -2,9 +2,12 @@
 -- starting one is cheap, and thousands can run at once.
 --
 -- Differences from Haskell's Control.Concurrent:
--- - forkIO gives no ThreadId: Go cannot stop a goroutine from outside, so
---   there is no killThread. A thread that should stop early has to be told,
---   through an MVar or a channel.
+-- - forkIO gives no ThreadId, and there is no killThread: Go cannot stop a
+--   goroutine from outside. A thread that should stop early is told, and
+--   stops where it waits: see race, withAsync and cancel, of
+--   Control.Concurrent.Async, and System.Timeout. Here, what waits is
+--   threadDelay, takeMVar, readMVar, a putMVar that finds the box full, and
+--   yield, which a long loop can call to be stopped there.
 -- - A failure in any thread (error, a division by zero) ends the program,
 --   as it does in the main one.
 -- - When the main thread finishes, the program ends, whatever the others
@@ -15,6 +18,8 @@ module Control.Concurrent
   , tryTakeMVar, tryPutMVar, tryReadMVar, modifyMVar_, modifyMVar, withMVar
   ) where
 
+-- The thread goes on by itself: what cancels the one that starts it does not
+-- cancel it, and nothing else does.
 foreign import go "rt_forkIO" forkIO :: IO () -> IO ()
 
 -- Waits at least this many microseconds.
@@ -53,22 +58,24 @@ foreign import go "rt_tryPutMVar" tryPutMVar :: MVar a -> a -> IO Bool
 
 -- Takes the value, puts back what the action makes of it. Other threads
 -- that use the box only this way wait for each other, so the change is
--- never lost.
+-- never lost. If the action fails or is cancelled, the value goes back as it
+-- was.
 modifyMVar_ :: MVar a -> (a -> IO a) -> IO ()
-modifyMVar_ m f = takeMVar m >>= f >>= putMVar m
+modifyMVar_ m f = holding m f >>= putMVar m
 
 -- The same, with a result besides the new value.
 modifyMVar :: MVar a -> (a -> IO (a, b)) -> IO b
 modifyMVar m f = do
-  x <- takeMVar m
-  (x', r) <- f x
+  (x', r) <- holding m f
   putMVar m x'
   pure r
 
 -- Uses the value while no other thread can take it.
 withMVar :: MVar a -> (a -> IO b) -> IO b
-withMVar m f = do
-  x <- takeMVar m
+withMVar m f = holding m (\x -> do
   r <- f x
   putMVar m x
-  pure r
+  pure r)
+
+-- Takes the value for the action, and puts it back if the action fails.
+foreign import go "rt_holdingMVar" holding :: MVar a -> (a -> IO b) -> IO b

@@ -1,0 +1,28 @@
+-- The package's tests: hago test, run in packages/shapes, finds them by this
+-- file's name. They are modules of the package beside the others, but not
+-- part of its API, for hago diff; nothing a program imports reaches them.
+module ShapesTest (moved, sides, circle) where
+
+import Shapes
+import Test.QuickCheck
+
+instance Arbitrary Point where
+  arbitrary = Point <$> arbitrary <*> arbitrary
+  shrink (Point a b) = [Point a' b' | (a', b') <- shrink (a, b)]
+
+-- Equal but for the rounding.
+near :: Double -> Double -> Property
+near a b = counterexample (show a ++ " is not near " ++ show b) (abs (a - b) < 1.0e-9)
+
+-- Moving both points by the same amount keeps their distance.
+moved :: Point -> Point -> Double -> Property
+moved p q d = near (distance (move p) (move q)) (distance p q)
+  where
+    move r = Point (r.x + d) (r.y - d)
+
+-- A polygon of two points is a segment, there and back.
+sides :: Point -> Point -> Property
+sides p q = near (perimeter (Polygon [p, q])) (2 * distance p q)
+
+circle :: Property
+circle = near (perimeter (Circle (Point 0 0) 1)) (2 * pi)

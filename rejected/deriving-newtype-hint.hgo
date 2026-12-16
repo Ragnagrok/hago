@@ -1,0 +1,6 @@
+-- expects: Hint: Score wraps a type, and deriving newtype (Num) gives it the instance of that type.
+newtype Score = Score Int
+  deriving (Show, Num)
+
+main :: IO ()
+main = pure ()

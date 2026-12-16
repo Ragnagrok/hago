@@ -1,0 +1,12 @@
+-- Data.ColourTest and Data.PaintTest both have this instance, which one
+-- program cannot: they are tested in two.
+module Data.ColourTest where
+
+import Colour
+import Test.QuickCheck
+
+instance Arbitrary Colour where
+  arbitrary = elements [Red, Green]
+
+shown :: Colour -> Property
+shown c = read (show c) === Just c

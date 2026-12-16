@@ -1629,6 +1629,395 @@ Then, the language: what building real programs found missing, and what was talk
       gain); and, not tried, cells allocated in blocks, since one cell kept would keep its
       block's others, and through their tails the whole list. What is left against GHC, 0.18 s
       and 0.13 s when each step is forced, is ten million 64-byte cells from Go's allocator.
+- [x] **Files inside the program** (2026-12-16): `foreign import go embed "PATH" name :: T`,
+      Go's `//go:embed` (`Hago.Files`). `T` is `String`, `ByteString`, or a list of pairs of
+      path and contents for a directory or a pattern, which is `embed.FS` as a value: a
+      `Map.fromList` of it finds a file by name, and Hago needs no type of file systems. Which
+      files can be embedded is as in cmd/go's `resolveEmbed` (below the module's directory, no
+      symbolic links, hidden files with `all:`, not another Go module's), so that what a module
+      embeds comes with its package.
+      - **The contents are string literals in the generated Go,** after the rest of it, and not
+        a `//go:embed` with the files copied next to it, or shown there with `-overlay`:
+        `hago build` writes one file, which people move and build with `go build main.go`, and
+        a directory beside it would be lost, or left behind when a file is taken out. An
+        overlay works for `hago run` and the REPL, and not for what `hago build` writes.
+        Measured with bytes at random, the worst case (text is written as it is; one
+        run each, a small program, Go 1.27.4):
+
+        | | 1 KB | 1 MB | 20 MB |
+        | --- | --- | --- | --- |
+        | `go build`, literal | 0.09 s | 0.13 s | 1.46 s (0.82 s in pieces) |
+        | `go build`, `//go:embed` | 0.10 s | 0.10 s | 0.22 s (the same with `-overlay`) |
+        | the Go written | 3 KB | 2.9 MB | 57 MB |
+        | the binary, either way | 1.6 MB | 2.6 MB | 21.6 MB |
+        | memory of its own when it runs, either way | 0.9 MB | 0.9 MB | 0.9 MB |
+        | `hago build` | 0.11 s | 0.11 s | 0.24 s |
+        | `hago run` | 0.26 s | 0.29 s | 1.10 s |
+
+        A literal is written in pieces of 64 KB joined with `+`: whole, 100 MB took Go 19 s
+        and in pieces 4 s, with 1.1 GB of memory (whole, 200 MB took 49 s, and
+        `//go:embed` 1 s). `gofmt` runs before they are written, since it would take 0.7 s
+        over 20 MB. So it is for tens of megabytes.
+      - **A `ByteString` is the literal's memory,** which is read-only: a Go function that writes
+        on it stops the program, where the variable of a `//go:embed` `[]byte` would be changed
+        for every other use. A file two declarations embed is in the program once, and one that
+        no code uses is not.
+      - **The files are looked for outside the interface of the module,** which the cache keeps
+        by its source (`locateEmbeds`, after the modules are compiled), and read when the Go is
+        written: so one that changes, comes or goes is seen by the next `hago build`, `run` or
+        `check`. `hago diff` compares types, and does not look for them.
+      (`examples/embed-files.hgo`, `rejected/embed-*.hgo`, `repl/embed.txt`, and a package
+      with files in `check.sh`; by hand, one from Go's module cache through a `file://` proxy,
+      and after `go mod vendor`, which hago does not read.) Left out: several patterns in one
+      declaration (`++` joins the lists), patterns for one file, a `Map` as the type.
+- [x] **`deriving newtype` and `deriving via`** (2026-12-16), for any class: the program's own,
+      with superclasses, defaults and constrained methods, those over type constructors
+      (`newtype App a = App (StateT Int IO a) deriving newtype (Functor, Applicative, Monad,
+      MonadState Int)`), and those with several parameters. Several clauses on a type,
+      `deriving stock`, the standalone forms, and the pragmas. The parser makes a declaration
+      of each class (`DVia`), and the type checker the instance (`Hago.Via`): the context, by
+      taking the instance of the wrapped type to constraints on variables (from none on, until
+      nothing changes, since one can ask for another), and each method from the other type's,
+      following the method's type at both: it wraps and unwraps inside functions, tuples,
+      `Lazy`, any `Functor` and the types with visible constructors. No `coerce` and no roles,
+      so it is the same for a `data` of one field, and for `via` the two types only have to
+      wrap the same, at whatever depth. Where the types are erased the methods' two types end
+      up the same, and then `Hago.Newtype` takes the other method as it is (`rewrapName`
+      carries both until it is known): without that, a method over `[a]` would copy the list
+      with a `map` of the identity. The Go of an `App` over four transformers is, but for
+      names, that of the stack itself written as a synonym. A type that is not erased (it
+      contains itself, or goes to a data type without its arguments) gets the real wrapping
+      (`examples/deriving-newtype-kept.hgo`).
+
+      Refused, saying which method and why: a type the method puts inside a constructor it
+      leaves open (`traverse`'s `f (t b)`; with an `Applicative f` it could be an `fmap`, but
+      not for free, and plain `deriving` writes `Traversable`), or inside one with neither a
+      `Functor` nor constructors to see (`Set`). Plain `deriving (Num)` is an error that
+      suggests `deriving newtype`, where GHC takes it with the extension on. Not there:
+      `deriving anyclass`, which is an empty instance. (`examples/deriving-newtype.hgo`,
+      `examples/deriving-via.hgo`, `rejected/deriving-*.hgo`.)
+- [x] **A warning for orphan instances** (2026-12-16): one in a module that defines neither the
+      class nor any type in the instance's head, also inside another (`instance C (T Mine)` is
+      not one, as in GHC), from `hago build`, `run` and `check`, quoted as errors are. Never an
+      error: building a program already refuses two of the same, and code ported from Haskell
+      has them. Only for the program's modules (next to it, or in `-i` or `HAGO_PATH`), not the
+      library's nor a package's, which its user cannot change; nor for `Main`, which nobody
+      imports. It found one, in `examples/Data/Json.hgo` (`MonadFail Parser`), now a function.
+      `orphans/` has the test, and `check.sh` that a package's are not warned of.
+
+- [x] **Type arguments, and floating-point literals in hexadecimal** (2026-12-16), two ideas of
+      the comparison that were decided: GHC2021's `TypeApplications` and `HexFloatLiterals`.
+      - **`read @Int`.** The `@` is told from an as-pattern's as a bang pattern's `!` is from the
+        operator: a space before it and none after. `ETypeApp` goes as far as the type checker,
+        where a name is instantiated with the types given unified with its variables before its
+        arguments are checked (`instantiateAt`), so the core, specialisation and the Go know
+        nothing of it. A wrong kind, an argument too many and a name without a signature are
+        errors at the argument, and so is a constraint one does not satisfy, which shows the
+        signature that asks for it. An ambiguous type suggests it (`convert @_ @T`).
+      - **The order is GHC's:** a signature's variables from left to right, its context first.
+        A scheme had those of the type first, so the order of `Forall` changed, and `:type f` and
+        the signatures in errors show the constraints in that order (they went by the type, so
+        `traverse` showed `Applicative f` before `Traversable t`). Of the 478 names of the
+        Prelude and the library that GHC has too, checked against `ghci`'s explicit `forall`s,
+        all agree but ten whose type is another (over lists, and not any `Foldable`). Decided
+        here: `{ size :: s } r` is `s` and then `r`, as it is written; a constructor declared by
+        its signature takes the signature's order, and `hago doc` and `:info` show its type with
+        `where` when that is not the parameters'; and a synonym counts as what it stands for, so
+        a lens's `f` comes before its own variables, where GHC puts the variables of the
+        `forall` last. GHC's was not kept because nothing Hago shows has the synonym: the order
+        would be one that no signature says. `hago diff` compares the order too, so swapping two
+        constraints on different variables is a change now.
+      - **Local definitions** take them when they have a signature. Their variables are
+        unification variables until the definition is generalised, so the environment keeps what
+        each is in the scheme (`envLocalSigs`). The variables in scope keep their kinds, which a
+        type argument is checked against (`envSigKinds`).
+      - **`0x1.8p3`** is read exactly, and rounded once to the nearest `Double`, half to even;
+        an exponent no `Double` has is not computed with (`0x1p-99999999999` is 0, where GHC
+        fills the memory). It is a `TFloat` as a decimal one is, so a `Double` before anything
+        else: at `Rational` it is exact up to 53 bits. Carrying a fraction in the syntax to have
+        the rest was not worth it. The underscores GHC allows before an exponent are read in
+        decimals too (`1_e3`, which was `1` applied to a hole).
+      - **Found on the way, and fixed:** a decimal literal in a pattern was a `Double`'s only, and
+        is at any type with `Eq` and `Fractional` (`CPFrac`); one too big for its type
+        (`1e400`, or `1e39` at `Float`) made Go that Go refused, and is its infinity, as in GHC;
+        one at `Float` was rounded by Go from the `Double`'s shortest text, which could be the
+        next `Float`; and `read "0x10"` was `Nothing` at every number, and is 16, as in GHC, whose
+        `read` takes no hexadecimal fraction either. `Numeric` has `showHFloat`; GHC has no
+        `readHFloat`.
+      - **Left out:** type arguments in patterns, which bind type variables in GHC, and after a
+        value argument, which would need types with a `forall` inside.
+      - **Checked** against GHC 9.12 on programs with some 240 type arguments and on 40 lines
+        of literals, with the least and greatest numbers and the ties at `Double` and `Float`;
+        and `fuzz/` writes the type arguments of one call in seven, in the order of the
+        signature: 400 programs printed the same in GHC but one that GHC refuses, and 1,148
+        mutants were rejected by both (`examples/type-applications.hgo`,
+        `examples/hexadecimal-floats.hgo`, `rejected/type-argument-*.hgo`,
+        `repl/type-arguments.txt`).
+- [x] **`hago test`** (2026-12-16), like `go test` (`Hago.Test`, and
+      [Tests](docs/guide/02-using-it.md#tests)). A test is what a `*Test.hgo` file exports whose
+      type is a `Property` or a function that gives one: the type checker's types say it, so
+      there is no prefix and no list. A `Main` made as text runs them, and is never written in
+      the user's directory: Go sees the program through `-overlay`, as at the prompt.
+      - **One program for the files of a directory, and a process for each file.** Compiling and
+        linking cost the same for one file as for ten, nearly: ten test files of four properties
+        take 3.8 s, one 2.6 s (`hago run`, 2.4 s), and the ten, a program each, 21 s (minimum of
+        four, interleaved, on a busy machine; with it quieter, 1.8, 1.5 and 9.3 s). Isolation comes from elsewhere. The
+        files that do not compile are found by halves and said; if the program cannot be made
+        (two files with the same instance of `Arbitrary`, which is common, or Go that Go
+        refuses) or fails before its first test (a value at the top of a module), it is made in
+        two halves, and so on. A test that ends its process (`exitWith`, the stack, a thread, a
+        deadlock) is known because the program writes each test it starts and ends in a file
+        beside it, and the rest run in another process.
+      - **A test without arguments is a value at the top of a module,** computed when the program
+        starts, so one that failed took every other with it. `hago test` compiles the tests
+        themselves as functions (`tbShared`), computed when each is run.
+      - **`-seed` is the same for every test,** and not a seed for each made from one, so that a
+        test fails the same alone (`-run`) as among the others, and as `replay` in
+        `quickCheckWith`. `-run` is matched by Go's `regexp`, in the program.
+      - **In `Test.QuickCheck`:** a property with no random argument is tested once, and
+        `==>` that discards it gives up at once, as Haskell's does, which is seen when it runs
+        (`Outcome`), so `forAll` without arguments is still tested a hundred times; `once` is not
+        needed. `ioProperty`, for tests that run actions, without shrinking the arguments of a
+        property the action gives, as Haskell's. A `Result` has `numTests` and `output`, and
+        `Args` has `chatty`, Haskell's names.
+      - A value with a test's type that cannot be one (polymorphic, or without `Arbitrary` or
+        `Show` for what it takes) is a test that fails saying what to do, looked for in the
+        instances before any code is made.
+      - `hago diff` leaves a package's tests out of its API.
+      - **Left out:** a time limit (Go has ten minutes), running files side by side (they may
+        share a port or a file), a bubble of `testing/synctest`: it only starts from a
+        `*testing.T`, so the program would have to be one of `go test -c`.
+      - Found on the way: a top-level list of constants takes Go long to compile (one of 80
+        elements, 17 s; of 20, 0.5 s), its cells made in functions one inside another. The
+        program made here uses a function instead; the lists are left as they are.
+
+      `check.sh` runs `hago-test/`, whose files fail in each way above, compares what is said and
+      that nothing is left there, runs a failure again as it says, and runs
+      `packages/shapes/ShapesTest.hgo` (`examples/run-tests.hgo` has the library's part).
+
+- [x] **`Data.Json` and `Data.Csv`** (2026-12-16).
+      - **How a document is read** (`runtime/lib_json.go`): it is checked whole in one loop,
+        with a stack of its own, and each value is written down in one slice, its kind and
+        where its text is. A `Decoder` is a function of a place in that slice. So a number is
+        read from its text at the type asked for, a value nobody reads costs nothing more, an
+        error keeps only its place, from which the path is worked out when it is shown, and no
+        document overflows the stack: past 10,000 levels, `encoding/json`'s limit, it is an
+        error. It uses neither `encoding/json` nor `jsontext`, and `Decoder` is abstract, so
+        either can come in under it.
+      - **Why not a tree first,** as aeson's `Value`: records are read without making it, and
+        `Json`, the data type to match on, is made from the same slice as it is read. On the
+        3.7 MB of `bench/json-input.go` (the whole program, the minimum of fifteen interleaved
+        runs, with other work on the machine; Go 1.27):
+
+        | | `Data.Json` | `encoding/json` | `examples/json.hgo` | `jq` |
+        | --- | --- | --- | --- | --- |
+        | any document, its values counted | 20 ms | 44 ms | | |
+        | into records | 27 ms | 28 ms | | |
+        | any document, written indented | 31 ms | 69 ms | 204 ms | 89 ms |
+
+        An array of 300,000 arrays of ten `Int`s (17 MB) takes 0.28 s, and 0.22 s with
+        `encoding/json`. It was 0.40 s: `append` growing the slice of values was a third of it,
+        which is now grown by what is left of the text (four times at the most), and the list
+        of an array is made in one block, since it is made whole.
+      - **Writing** adds to one `[]byte`. A derived instance has, besides `toJson`, a method
+        that is not exported and writes the fields with what goes between them already joined:
+        the records above are read and written in 40 ms, and in 55 ms through the `Json`.
+      - **`deriving`** (Hago.Derive) calls functions of the module by their internal names, as
+        `Ix` does. The form is fixed: a sum is an object with a `"type"`, TypeScript's and
+        most APIs' tagged union, with the fields beside it; aeson's `tag` and `contents`, and
+        Rust's `{"Circle": {...}}`, were the others. A type is what it wraps by its shape and
+        not by `newtype`, as everywhere in Hago, but a field with a name makes it an object,
+        since `data Settings = Settings {theme :: String}` must read `{"theme": "dark"}`.
+        `data'` is `"data"`, for the keywords only, as no record could have such a field.
+        `Nothing` is written as `null`, so that an object always has the same fields.
+      - **`absent`**, a method of `FromJson` that is not exported, says what a missing field
+        is, so that `field` works for a `Maybe` and for a parameter that turns out to be one,
+        without another function and without looking at the type when deriving.
+      - **Checked** against `encoding/json` with Go's fuzzing (twelve million documents,
+        numbers and doubles: what is valid, what is read, written and indented). They differ
+        on purpose on text that is not UTF-8 and on half of a surrogate pair, which are errors
+        here and U+FFFD in Go, and on a byte order mark, which is skipped.
+        (`examples/json-values.hgo`, `json-errors.hgo`, `rejected/derive-json-*.hgo`.)
+      - **`examples/Data/Json.hgo` is `examples/Text/Json.hgo`,** since a module next to a
+        program comes before the library's, and no example could have imported the library's.
+        `examples/json.hgo` and `bench/` are the same otherwise.
+      - Left out: options for `deriving` (an instance by hand has any form); a `Map` whose keys
+        are not `String`s; `Rational`; a document larger than the memory; a warning for a field
+        that the type does not have.
+      - **`Data.Csv`** is over `encoding/csv` (`runtime/lib_csv.go`). Rows are lists of
+        `String`s of any length, and `named` makes each a `Map` by the header and refuses one
+        of another length: a class to read rows into records would be a second `FromJson` for
+        little. The separator is one of four and not a `Char`, for which a quote or a line
+        end would be an error in `encode` too. `withFile` gives the rows as an `Iter` that opens
+        the file each time it is gone through, so the header can be read first and the rest
+        after; two million rows (64 MB) take 0.33 s in 38 MB, and 0.19 s with Go alone. A row
+        with one empty field is written `""`, where `encoding/csv` writes an empty line, which
+        it does not read back. (`examples/csv.hgo`.)
+      - Found on the way: `hago doc` said "for every tuple up to fifteen elements" of any class
+        with an instance for a triple, which `Ix`, `Key` and `Arbitrary` do not have.
+- [x] **Cancellation** (2026-12-16), cooperative, as Go's `context`. `race` let the loser go on to
+      its end. Now `race`, `concurrently`, `mapConcurrently`, `withAsync`, `cancel` and
+      `System.Timeout` tell a thread to stop, and it does where it waits: `threadDelay`, MVars,
+      channels, `select`, `wait`, standard input, `readProcess`, `Network.HTTP`, `yield`
+      ([Cancellation](docs/guide/14-concurrency.md#cancellation)). The decisions:
+      - **`try` does not stop it,** as it does not stop `exitWith`. The other way, `forever (try
+        (takeMVar box))` would fail for ever at each wait, at full speed.
+      - **Nothing cancels a cleanup** (Go's `WithoutCancel`), where in GHC a masked cleanup can
+        still be interrupted while it waits. There is no `mask`: a thread is cancelled only where
+        it waits, so never between an acquisition and its `bracket`.
+      - **What waits stops though it had not to,** so that a loop that always finds something to
+        receive ends; but not `putMVar` in an empty box, or a value taken could not be put back.
+        `modifyMVar_` and its kin put it back when their action fails or is cancelled.
+      - **`race` waits for the loser,** as Haskell's does: no thread is left, and the cleanups are
+        done. A loser deep in a pure computation, or in a Go function that takes no context, holds
+        it up; `async`, whose thread nobody waits for, is how to leave one behind.
+      - **`async` and `forkIO` inherit nothing,** as in Haskell. Had `async`, one started in an
+        action that won its race would have been cancelled when the race ended.
+
+      How a thread finds its context: in the goroutine's pointer for the profiler's labels, the
+      only thing Go keeps for each goroutine and gives to the ones it starts. Reading it is 0.5 ns,
+      through `go:linkname` to two functions that Go promises not to change, for the packages that
+      do this already (go.dev/issue/67401); checked with Go 1.25, 1.26 and 1.27. Measured against
+      it: a table by the goroutine's number, which only a stack trace says, 5.5 µs a look and 75 µs
+      a thousand calls deep; a parameter of every action, 0 to 2% in loops of IO, within the noise,
+      but another type for `IO` in every program and in the Go of every package.
+
+      The contexts are a small tree of the runtime's (`rt_scope`), and Go's are made from it when
+      Go code asks (`Control.Concurrent.Context`, and `withContext` for one that Go gives, as a
+      request's). With Go's alone, a tree of a million `concurrently` took 2.7 times what it did;
+      it takes 1.3 now (0.17 s → 0.22 s). `race` takes 26% less than before and `mapConcurrently`
+      46%, which no longer make an MVar for each result. What a program pays: nothing without
+      these functions (the compiler says so to the runtime, `rt_cancels`); with them, some 100 ns
+      each time a thread that can be cancelled has to wait on a channel and 70 on an MVar, so two
+      threads of `concurrently` that do nothing but pass a value to each other take half as much
+      again; and `modifyMVar_` 10 ns more, to put the value back.
+
+      A goroutine that Go starts takes the pointer of who started it, and may outlive it, as a
+      pool's does: one is told from Hago's threads by what is at the bottom of its stack, looked at
+      only in a program that gives Go functions to call, and nothing cancels it but a
+      `withContext` of its own.
+      (`examples/concurrent-cancel.hgo`, `concurrent-http.hgo`, `cancel-input.hgo`,
+      `failing/concurrent-failure.hgo`.) Left out: files and pipes read through a `Handle`, which
+      are not told; the rest of the async package (`waitEither`, `link`).
+- [x] **Long tables of constants compile at once** (2026-12-16). A list of constants was a cell in
+      a function called inside the one of the cell before it, and Go took a time that grew with the
+      cube of the depth: 1 s for forty numbers, 8 s for eighty. Found while making
+      `hago test`. A list of four values or more is made now from a slice of them (`rt_listOf`),
+      and any other cell whose lazy fields are known already (a list of the program's own) by
+      statements before the ones of the cell it is in (`genCellAs`): eighty numbers and five
+      thousand both take the 0.16 s of any small program (`examples/constant-tables.hgo`).
+- [x] **Small things found by the work above** (2026-12-16).
+
+      *Local functions with a constraint of the function around them* are as general as their
+      signature says: in `describe :: Show a => a -> ...`, a local `tag :: Show b => b -> String`
+      that shows the `x :: a` too can be used at two types. They stayed monomorphic because the
+      dictionary of `Show a` belongs to `describe`; now such a function is moved to the top as the
+      others, with the dictionaries around it that it uses as parameters of its own (`withLifted`),
+      which specialisation removes as any. Only with a signature: generalised without one too, the
+      `count` of `examples/sieve.hgo`, over any `Num`, left the `cross` it calls as a closure and
+      took five times as long. No other example's Go changed (`examples/local-constraints.hgo`).
+      Found on the way: a local function with a signature defined by a `\case`, using a variable
+      from outside, was Go that Go refused.
+
+      *`forall` at the start of a signature*, at the top, local, of a method, in an instance and of
+      a constructor. It stays in the syntax tree and gives the order of the type arguments, which
+      `:type`, `hago doc` and `hago diff` show when it is not the one they would have; its
+      variables are new, and it must name them all. Anywhere else it is refused as the rank-2 type
+      it is, and `RankNTypes` and `ExistentialQuantification` say what there is instead. The
+      signatures in an instance were read and ignored, even a wrong one: they are checked
+      (`examples/explicit-forall.hgo`, `rejected/forall-*.hgo`, `instance-signature*.hgo`). Left
+      out: a `forall` on an instance, in a foreign import and in an annotation.
+
+      *Pattern guards whose type only the body fixes*, `| Just n <- read s = n`: a guard's
+      qualifiers are in the condition and again around the body, each checked on its own, so one
+      copy was ambiguous. The second is now joined to the first (`sameAsBefore`,
+      `examples/pattern-guards-types.hgo`).
+
+      *An infinite type* is a type mismatch as any other, with the unknown types named and a hint:
+      "expected a, got (a, [b])", and that a pair was given where its first part goes. The hints,
+      for an element and its list too, are there for known types as well.
+
+      *The least integers* (`-9223372036854775808`, and at `Int64`) are one literal with their
+      minus, when the number without it is too big for an `Int`; smaller ones are still negated,
+      as a `Num` of one's own can tell. The upper half of `Word64` works, in patterns too, and what
+      fits no type is refused with its range (`examples/integer-limits.hgo`).
+
+      *`hago run` writes nothing in the Go module*, as the REPL and `hago test` did not: one
+      `goBuild` with an overlay for the three, instead of a `.hago-run-PID` that a kill left.
+
+      *The cache, read faster.* `hago check` of a program that imports `Data.Json` took 0.18 s,
+      half of it parsing the library's sources to know what they import and most of the rest
+      decoding the bodies of every definition. Only the sources' headers are parsed, and a body is
+      decoded when it is looked at: 0.10 s, and for the rest `hago check` takes from 20 to 35%
+      less and `hago build` from 10 to 20% (medians of ten, interleaved).
+
+- [x] **An HTTP server** (2026-12-16), `Network.HTTP.Server`, over `net/http`
+      ([HTTP servers](docs/guide/17-http-servers.md)). `main = serve ":8080" [route "GET
+      /hello/{name}" hello]`, with a handler that is a function `Request -> IO Response`.
+      - **Routes are Go's `ServeMux`**, asked which route takes a request (`rt_httpMux.pick`); the
+        module runs the handler. So `routes`, which makes one handler of a list, is the same code
+        without a server: middleware goes around all of them, 404s included, and tests are
+        `answer`, with no network.
+      - **One `Request` and one `Response` for the client, the server and the tests,** in
+        `Network.HTTP`. The client gained `send`, for any method and headers, and the headers of
+        what it gets. This breaks a program that builds a `Response` by hand or shows one: there
+        are two more fields, `headers` and `source`. `source` is what a stream or a file puts there
+        (`Written`), and is why `Show` and `Eq` are by hand. Two types were the other way: the
+        server's abstract, with a function for each field, and two `Response`s in a test. `body ::
+        Body` would have made every `r.body` a match.
+      - **The body is read before the handler runs,** so a `Request` is a value: `r.body` is a
+        `String`, `decode r.body` the JSON, `formValue` is pure, and 413, 408 and 400 are answered in
+        one place. Go looks for a client that left only after the body was read, so a handler
+        that did not read it would not have been cancelled. An upload must fit in memory, under
+        `maxBody`.
+      - **`pathValue` gives a `String`,** and fails if the route has no such name, where Go gives
+        `""`: the route and the name are both the program's.
+      - **A handler runs on `net/http`'s goroutine,** and `rt_startedByHago` knows it by the function
+        at the bottom (`rt_httpHandle`), so a failure in a nested callback (`strings.Map`) is a 500
+        too, without a thread for each request. It runs under the request's context. With part of
+        the answer sent, the connection is cut, as Go does, for the client to know.
+      - **Stopping.** `serve` ends on SIGINT and SIGTERM and returns, as a Go programmer writes with
+        `signal.NotifyContext` and `Shutdown`; it does not exit, so that what is around it cleans
+        up and two servers end side by side. `serveOn`, for tests and for a part of a program,
+        leaves signals alone. Both stop when their thread is cancelled. Ten seconds for what is in
+        progress, then it is cancelled, and a second more: unlike `race`, it does not wait for
+        ever for a handler in a long computation, or a container could not be stopped.
+      - **Limits by default,** and `WriteTimeout` is not Go's, which counts from the request and cuts
+        a long download or a stream: the deadline is put off before each part is written
+        (`extend`).
+      - **Files** through `os.Root`, so no name leaves the directory; no listings, and nothing that
+        starts with a dot, which Go's `FileServer` sends. `logged` writes its line after a file or
+        a stream is sent, when its status is known.
+      - **Cost:** with 64 connections, 564,000 requests a second for a text and 470,000 for ten
+        records as JSON; Go's 615,000 and 519,000 with `GOGC=800`, about what Hago's runtime sets, and
+        332,000 and 160,000 with its own (`bench/http.sh`). 40 allocations and 3.5 KB for the text,
+        where Go makes 21 and 2.2 KB.
+      - **A client that leaves, and threads that are not its request's.** A stream's `write` can be
+        called from any thread, and at first it cancelled whichever called it, which ended the
+        program if it was a `forkIO`'s; and a thread left behind by a handler went on writing in a
+        buffer that `net/http` had given to another connection. Now an exchange is closed, under
+        the lock that `write` and `flush` take, before the goroutine goes back to `net/http`
+        (`finish`), whose wait for a write in progress is bounded by the client's time to read it;
+        `write` cancels a thread only if it runs under the request's context (`rt_stopUnder`
+        looks for it among the ones it is under), and is a failure on any other. That failure
+        has a type in the runtime (`rt_left`), with whose client it was, so the handler of another
+        request answers 500 and reports it, where comparing the message took it for its own. Where
+        nothing stops it, it ends the thread and not the program, and is said on standard error:
+        ending the thread in silence would leave a ticker dead with nobody to know, and dropping
+        what is written to who left, with no failure, would leave a loop that writes for ever.
+        `wait` keeps it as it was (`rt_rethrow`), and so does a cleanup that writes to the same
+        client. The main thread still ends the program. The guide has the way without any of
+        this, a channel for each client (`examples/http-chat.hgo`).
+      - **Found on the way:** the place of a failure could be a line of the library, when no line of the
+        program was below it: `rt_failedAt` looked for `<hago>` at the start of a path that Go
+        makes absolute.
+      - `examples/http-server.hgo`, which called `net/http` by hand, is `examples/net-http.hgo`.
+      - **Left out:** a limit of the body for one route; uploads larger than the memory; names and
+        numbers for events; CORS, sessions, templates, compression, WebSockets.
+
+      (`examples/http-server.hgo`, `http-tasks.hgo` with `Tasks.hgo` and `TasksTest.hgo`,
+      `http-chat.hgo`, `http-failures.hgo`, `http-leaving.hgo`, `failing/http-route.hgo`. Tried by hand: HTTPS with HTTP/2, clients that stop
+      sending or reading, a second signal, a handler that never ends, and Go 1.25.)
 
 Rough edges found on the way, and fixed afterwards:
 
@@ -1747,7 +2136,8 @@ with an `.out` next to it; the rest are modules) comparing its output with that 
 the REPL sessions in `repl/`, and checks that every program in `rejected/` fails with the error on its
 `-- expects:` line. It compiles with an empty cache, then compiles every example again with the
 cache full and checks the Go is the same. `hago check` must pass every example and module of the
-library, and fail every program in `rejected/` with its error. The pages in `docs/library` must be
+library, and fail every program in `rejected/` with its error. `hago test` must say of the files
+in `hago-test/` what `hago-test/all.out` has. The pages in `docs/library` must be
 what `hago doc` makes, and `hago fmt`, run on a copy of every `.hgo` but `rejected/`'s, must change
 nothing but whitespace and give the same file when run again.
 CI runs the same script on every push.

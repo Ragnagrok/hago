@@ -1,0 +1,11 @@
+-- A value at the top of a module is computed when the program starts, and
+-- this one fails: none of the file's tests can run, but the others' do.
+module StartTest where
+
+import Test.QuickCheck
+
+table :: [Int]
+table = [div 100 (length (words ""))]
+
+first :: Property
+first = take 1 table === [1]

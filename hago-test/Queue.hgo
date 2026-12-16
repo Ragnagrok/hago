@@ -1,0 +1,29 @@
+-- What QueueTest.hgo tests: a queue of two lists, with a mistake in size.
+module Queue (Queue, new, push, pop, fromList, contents, size) where
+
+data Queue a = Queue [a] [a]
+
+new :: Queue a
+new = Queue [] []
+
+push :: a -> Queue a -> Queue a
+push x (Queue front back) = Queue front (x : back)
+
+pop :: Queue a -> Maybe (a, Queue a)
+pop (Queue front back) = case front of
+  x : rest -> Just (x, Queue rest back)
+  [] -> case reverse back of
+     [] -> Nothing
+     x : rest -> Just (x, Queue rest [])
+
+fromList :: [a] -> Queue a
+fromList xs = foldl (\q x -> push x q) new xs
+
+contents :: Queue a -> [a]
+contents q = case pop q of
+  Nothing -> []
+  Just (x, rest) -> x : contents rest
+
+-- Wrong: the front is counted twice.
+size :: Queue a -> Int
+size (Queue front back) = length front + length (front ++ back)

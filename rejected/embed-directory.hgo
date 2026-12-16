@@ -1,0 +1,6 @@
+-- expects: in page: embed-files/pages is a directory, not a file
+-- A directory is embedded as a list of its files.
+foreign import go embed "embed-files/pages" page :: String
+
+main :: IO ()
+main = print page

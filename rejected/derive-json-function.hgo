@@ -1,0 +1,9 @@
+-- expects: in instance ToJson Button, in toJson: no instance for ToJson (Int -> Int)
+-- A function cannot be written as JSON, and says so where it is derived.
+import Data.Json
+
+data Button = Button {label :: String, onClick :: Int -> Int}
+  deriving (ToJson)
+
+main :: IO ()
+main = putStrLn (encode (Button "ok" id))

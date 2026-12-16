@@ -1,0 +1,25 @@
+orphans/Instances.hgo:7:1: warning: orphan instance
+  |
+7 | instance Pretty Day where
+  | ^^^^^^^^
+
+Neither Pretty nor Day is of this module: a program that also uses another package with
+this instance will not compile. Define it in the module of one of them, or for a newtype
+of this module.
+orphans/Instances.hgo:10:1: warning: orphan instance
+   |
+10 | instance Show (Span Day) where
+   | ^^^^^^^^
+
+None of Show, Span and Day is of this module: a program that also uses another package
+with this instance will not compile. Define it in the module of one of them, or for a
+newtype of this module.
+orphans/Instances.hgo:13:1: warning: orphan instance
+   |
+13 | instance Pretty a => Pretty [a] where
+   | ^^^^^^^^
+
+Pretty is not of this module, nor is any type of the instance: a program that also uses
+another package with this instance will not compile. Define it in the module of one of
+them, or for a newtype of this module.
+day 1 to day 3, off

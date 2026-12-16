@@ -14,11 +14,16 @@ it fail, shrinks that argument to a smaller one that still does:
 A type gives its random values and how to shrink one with Arbitrary; a
 property can pick its own with forAll. A property that fails with an
 error, a division by zero or the like does not hold, and is shrunk too.
-runTests checks a list of them by name and ends the program with status
-1 if one does not hold, so a test suite is a program.
+One without arguments is an example, and is tested once. One that has to
+run an action is made with ioProperty.
+
+hago test finds the properties of a project, in the modules whose file is
+named as QueueTest.hgo, and runs them. runTests checks a list of them by
+name and ends the program with status 1 if one does not hold, for a test
+suite that is a program.
 
 What is not here: CoArbitrary (random functions), labels and coverage,
-and Template Haskell's quickCheckAll, which runTests stands for.
+and Template Haskell's quickCheckAll, which hago test stands for.
 
 Its source is [`lib/Test/QuickCheck.hgo`](../../lib/Test/QuickCheck.hgo).
 
@@ -191,29 +196,53 @@ counterexample :: Testable p => Lazy String -> p -> Property
 
 The property, with a line to show when it fails.
 
+```haskell
+ioProperty :: Testable p => Lazy (IO p) -> Property
+```
+
+What an action finds, for a test of a program's actions:
+
+  savedIsRead :: String -> Property
+  savedIsRead s = ioProperty $ do
+    got <- withSystemTempFile "notes" (\path h -> do
+      hPutStr h s
+      hClose h
+      readFile path)
+    pure (got === Right (Right s))
+
+The action runs once for each test, and again for each smaller argument
+tried after a failure. If it fails, with an error, the property does not
+hold. The arguments of a property it gives are not shrunk, since the
+action would not run again for them: take them outside.
+
 ## Running them
 
 ```haskell
 data Args
-  = Args { maxSuccess :: Int, maxSize :: Int, maxShrinks :: Int, replay :: Maybe Int }
+  = Args { maxSuccess :: Int, maxSize :: Int, maxShrinks :: Int, replay :: Maybe Int, chatty :: Bool }
 ```
 
-How many tests pass for a property to hold, the largest size, how many
-smaller arguments to try at most, and a seed to repeat a run with (a run
-that fails gives its seed).
+How many tests pass for a property with arguments to hold, the largest
+size, how many smaller arguments to try at most, a seed to repeat a run
+with (a run that fails gives its seed), and whether to print what was
+found, which the Result has anyway.
 
 ```haskell
 stdArgs :: Args
 ```
 
 ```haskell
-data Result = Success | GaveUp | Failure
+data Result
+  = Success { numTests :: Int, output :: String }
+  | GaveUp { numTests :: Int, output :: String }
+  | Failure { numTests :: Int, output :: String }
 
 instance Eq Result
 instance Show Result
 ```
 
-Held, gave up (too many tests discarded by ==>), or failed.
+Held, gave up (too many tests discarded by ==>), or failed, with how many
+tests passed, or with the one that failed, and what quickCheck prints.
 
 ```haskell
 isSuccess :: Result -> Bool
@@ -236,11 +265,10 @@ does not hold: a test suite.
 
 ## Instances for the types the language has
 
-Also for every tuple up to fifteen elements, as for pairs.
-
 ```haskell
 instance Arbitrary ()
 instance (Arbitrary a, Arbitrary b) => Arbitrary (a, b)
+instance (Arbitrary a, Arbitrary b, Arbitrary c) => Arbitrary (a, b, c)
 instance Arbitrary Bool
 instance Arbitrary Char
 instance Arbitrary Double

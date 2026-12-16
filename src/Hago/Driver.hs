@@ -4,11 +4,11 @@
 -- | From a source file to Go source: loading modules, renaming, type
 -- synonyms, deriving, type checking, specialisation, newtype erasure, code
 -- generation.
-module Hago.Driver (Virtual, SearchPath (..), Package (..), compileFile, checkFile, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, searchPath, packageSearchPath) where
+module Hago.Driver (Virtual, SearchPath (..), Package (..), GoSource (..), writeGo, compileFile, checkFile, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, testInterfaces, compileTests, moduleFile, moduleRoot, searchPath, packageSearchPath) where
 
 import Control.Applicative ((<|>))
 import Control.Exception (IOException, try)
-import Control.Monad (filterM, foldM, when)
+import Control.Monad (filterM, foldM, forM, when)
 import Data.Char (isAlphaNum, isDigit, isSpace, isUpper)
 import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, stripPrefix)
 import Data.IORef (newIORef, readIORef, writeIORef)
@@ -19,6 +19,7 @@ import Hago.CodeGen (Lines (..), Runtime (..), RuntimePart (..), generate, noLin
 import Hago.Derive (expandDeriving)
 import Hago.Embed (embedFile)
 import Hago.Expand (expandSynonyms, synonymsOf)
+import Hago.Files (appendFiles, findFiles)
 import Hago.GoModule (goModRoot, keepInGoMod, removedByTidy)
 import Hago.Inline (inlineSmall)
 import Hago.Tail (endless, tailBools)
@@ -32,8 +33,8 @@ import Hago.Eta (etaValues)
 import Hago.Specialize (endlessTypes, specialize)
 import Hago.Syntax
 import Hago.Typecheck (Checked (..), instanceText, overlappingHeads, programOf, typecheckModule)
-import Hago.Core (ClassInfo (..), Program, TopBind (..), reachableFromMain)
-import Hago.TcMonad (InstHead (..))
+import Hago.Core (ClassInfo (..), Embed (..), everything, Foreign (..), InstInfo (..), Program, reachableFromMain, TopBind (..), Type (..))
+import Hago.TcMonad (InstHead (..), joinAnd)
 import System.Directory (canonicalizePath, doesFileExist, getCurrentDirectory, makeAbsolute)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
@@ -66,6 +67,8 @@ libraryModules = M.fromList
   , ("Control.Concurrent", $(embedFile "lib/Control/Concurrent.hgo"))
   , ("Control.Concurrent.Channel", $(embedFile "lib/Control/Concurrent/Channel.hgo"))
   , ("Control.Concurrent.Async", $(embedFile "lib/Control/Concurrent/Async.hgo"))
+  , ("Control.Concurrent.Context", $(embedFile "lib/Control/Concurrent/Context.hgo"))
+  , ("System.Timeout", $(embedFile "lib/System/Timeout.hgo"))
   , ("Control.Exception", $(embedFile "lib/Control/Exception.hgo"))
   , ("Control.Parallel", $(embedFile "lib/Control/Parallel.hgo"))
   , ("Data.Vector", $(embedFile "lib/Data/Vector.hgo"))
@@ -84,8 +87,11 @@ libraryModules = M.fromList
   , ("Data.String.Builder", $(embedFile "lib/Data/String/Builder.hgo"))
   , ("Crypto.Hash", $(embedFile "lib/Crypto/Hash.hgo"))
   , ("Data.Encoding", $(embedFile "lib/Data/Encoding.hgo"))
+  , ("Data.Csv", $(embedFile "lib/Data/Csv.hgo"))
+  , ("Data.Json", $(embedFile "lib/Data/Json.hgo"))
   , ("System.Process", $(embedFile "lib/System/Process.hgo"))
   , ("Network.HTTP", $(embedFile "lib/Network/HTTP.hgo"))
+  , ("Network.HTTP.Server", $(embedFile "lib/Network/HTTP/Server.hgo"))
   , ("Data.String", $(embedFile "lib/Data/String.hgo"))
   , ("Data.Array", $(embedFile "lib/Data/Array.hgo"))
   , ("Data.Char", $(embedFile "lib/Data/Char.hgo"))
@@ -137,6 +143,7 @@ runtime = Runtime
       [ $(embedFile "runtime/lib_codec.go")
       , $(embedFile "runtime/lib_process.go")
       , $(embedFile "runtime/lib_http.go")
+      , $(embedFile "runtime/lib_http_server.go")
       , $(embedFile "runtime/lib_mutable.go")
       , $(embedFile "runtime/lib_bits.go")
       , $(embedFile "runtime/lib_exception.go")
@@ -147,7 +154,9 @@ runtime = Runtime
       , $(embedFile "runtime/lib_numeric.go")
       , $(embedFile "runtime/lib_debug.go")
       , $(embedFile "runtime/lib_symbol.go")
-      , $(embedFile "runtime/lib_memo.go") ]
+      , $(embedFile "runtime/lib_memo.go")
+      , $(embedFile "runtime/lib_json.go")
+      , $(embedFile "runtime/lib_csv.go") ]
   }
   where
     part src = RuntimePart (afterMarker src) (definedIn src) (importsOf src)
@@ -206,7 +215,7 @@ compileModule before (path, m) = do
   expanded <- expandSynonyms (ifSynonyms before) renamed
   decls <- expandDeriving (ifDatas before) expanded
   maybe (pure ()) Left (fixityConflict (ifFixities before) decls)
-  checked <- typecheckModule (not (isLibraryFile path)) path (modName m) spelt visibleFields (ifChecked before) (resolveFixity (ifFixities before) decls)
+  checked <- typecheckModule (not (isLibraryFile path)) path (modName m) spelt visibleFields (M.keysSet (ifDatas before)) (ifChecked before) (resolveFixity (ifFixities before) decls)
   -- the types whose constructors the module exports, for deriving instance elsewhere
   let exported = maybe S.empty (S.fromList . M.elems . tVals) (M.lookup (modName m) (rnExports rn))
       datas = M.fromList [(ddName d, d) | DData d <- expanded, ddForeign d == Nothing, not (null (ddCons d)), and [S.member k exported | ConDecl k _ _ <- ddCons d]]
@@ -228,7 +237,8 @@ declaredTwice path ds = case [(n, [k | (n', k, _) <- named, n' == n], [l | (n', 
     counts = M.toList (M.fromListWith (+) [(n, 1 :: Int) | (n, _, _) <- named])
 
 -- | A module to compile: its file, name, source, and, but for the Prelude,
--- which is parsed only when it has to be checked, its parse.
+-- which is parsed only when it has to be checked, its parse; of a module of
+-- the library, only what it imports (see 'parseHeader').
 data Unit = Unit FilePath Name String (Maybe Module)
 
 -- | Modules given as text instead of files, by name: the path their errors
@@ -318,13 +328,40 @@ packagesAt root = do
 
 -- | Compiles a program, looking for its modules next to it and in the
 -- directories given.
-compileFile :: SearchPath -> FilePath -> IO (Either String String)
+compileFile :: SearchPath -> FilePath -> IO (Either String GoSource)
 compileFile dirs file = do
   checked <- checkProgram dirs M.empty file
-  either (const (pure ())) warnDebug checked
+  either (const (pure ())) (warn dirs file) checked
   cwd <- getCurrentDirectory
   optimise <- (/= Just "0") <$> lookupEnv "HAGO_OPTIMISE"
   either (fmap Left . quoteSource) (pure . Right) (checked >>= generateProgram optimise (sourceLines cwd) file)
+
+-- | What a program that compiles is warned of.
+warn :: SearchPath -> FilePath -> [(Name, Checked)] -> IO ()
+warn dirs file modules = warnDebug modules >> warnOrphans dirs {spDirs = takeDirectory file : spDirs dirs} file modules
+
+-- | A warning on standard error for each orphan instance: one in a module
+-- that defines neither its class nor any of the types it is for, so that
+-- another module could have the same one, and no program could use both.
+-- Only for the program's own modules, not the library's nor a package's,
+-- which the program cannot change, nor for Main, which no other imports.
+warnOrphans :: SearchPath -> FilePath -> [(Name, Checked)] -> IO ()
+warnOrphans roots file modules = mapM_ (\w -> quoteSource w >>= reportError)
+  [ showLoc l ++ ": warning: orphan instance\n\n" ++ neither (map unqual (instClass i : named types))
+      ++ ": a program that also uses another package with this instance will not compile. \
+         \Define it in the module of one of them, or for a newtype of this module."
+  | (m, ck) <- modules, m /= "Main"
+  , (l@(path, _, _), i) <- M.toList (M.fromList [(l, i) | i <- ckInstInfos ck, Just l <- [instLoc i]])
+  , path == file || path `elem` [dir </> moduleFile m | dir <- spDirs roots], not (isLibraryFile path)
+  , let types = nub [c | TCon c _ <- everything (instHead i)]
+  , all ((/= Just m) . fst . splitQual) (instClass i : types) ]
+  where
+    -- not lists, tuples and functions, which no module defines
+    named = filter (any isUpper . take 1 . unqual)
+    neither = \case
+      [c] -> c ++ " is not of this module, nor is any type of the instance"
+      [c, t] -> "Neither " ++ c ++ " nor " ++ t ++ " is of this module"
+      cs -> "None of " ++ joinAnd cs ++ " is of this module"
 
 -- | A warning on standard error for each use of Debug.Trace left in the
 -- program, which is for looking into a program, not for keeping in it.
@@ -410,7 +447,20 @@ checkUnitsExports (preludePath, prelude) virtual name roots file = do
   result <- case loaded of
     Left e -> pure (Left e)
     Right mods -> compileUnits stamp cache (preludeUnit : [Unit path (modName m) src (Just m) | (path, src, m) <- mods])
+      >>= either (pure . Left) locateEmbeds
   pure ((\ifaces -> (map (fmap ifChecked) ifaces, mconcat (map (ifRenamed . snd) ifaces), M.unions (map (ifSynonyms . snd) ifaces))) <$> result)
+
+-- | Finds the files the modules embed. Not part of compiling a module, whose
+-- interface is cached by its source: a file can go, or another come, while
+-- the source stays the same.
+locateEmbeds :: [(Name, Iface)] -> IO (Either String [(Name, Iface)])
+locateEmbeds ifaces = fmap sequence . forM ifaces $ \(m, iface) -> do
+  let checked = ifChecked iface
+  found <- forM (M.toList (ckForeign checked)) $ \(n, f) -> case fEmbed f of
+    Nothing -> pure (Right (n, f))
+    Just e -> either (\msg -> Left (showLoc (emLoc e) ++ ": in " ++ unqual n ++ ": " ++ msg)) (\files -> Right (n, f {fEmbed = Just e {emFiles = files}}))
+      <$> findFiles (case fType f of { TCon "[]" _ -> True; _ -> False }) e
+  pure (fmap (\fs -> (m, iface {ifChecked = checked {ckForeign = M.fromList fs}})) (sequence found))
 
 -- | Lists what a program's modules use in the hago_packages.go of its Go
 -- module, so that go mod tidy keeps it in go.mod (see "Hago.GoModule"), and
@@ -443,19 +493,25 @@ checkFile dirs file = do
       "Main" | takeFileName file == "Prelude.hgo" -> fmap (const ()) <$> checkUnits (file, src) M.empty "Prelude" (SearchPath [takeDirectory file] noPackages Nothing) file
       "Main" -> do
         checked <- checkProgram dirs M.empty file
-        either (const (pure ())) warnDebug checked
+        either (const (pure ())) (warn dirs file) checked
         pure (checked >>= fmap (const ()) . specializeProgram file)
-      name -> fmap (const ()) <$> checkUnits ("Prelude.hgo", preludeSource) M.empty name dirs {spDirs = rootOf name : spDirs dirs} file
+      name -> do
+        let roots = dirs {spDirs = moduleRoot name file : spDirs dirs}
+        checked <- checkUnits ("Prelude.hgo", preludeSource) M.empty name roots file
+        either (const (pure ())) (warnOrphans roots file) checked
+        pure (const () <$> checked)
   either (fmap Left . quoteSource) (pure . Right) result
+
+-- | The directory A.B's imports are under, if its file is <root>/A/B.hgo.
+moduleRoot :: Name -> FilePath -> FilePath
+moduleRoot name file =
+  let parts = splitOn name
+      above = splitDirectories (takeDirectory file)
+      depth = length parts - 1
+   in if depth > 0 && drop (length above - depth) above == init parts
+        then (if length above == depth then "." else joinPath (take (length above - depth) above))
+        else takeDirectory file
   where
-    -- the directory A.B's imports are under, if the file is at <root>/A/B.hgo
-    rootOf name =
-      let parts = splitOn name
-          above = splitDirectories (takeDirectory file)
-          depth = length parts - 1
-       in if depth > 0 && drop (length above - depth) above == init parts
-            then (if length above == depth then "." else joinPath (take (length above - depth) above))
-            else takeDirectory file
     splitOn n = case break (== '.') n of
       (a, '.' : rest) -> a : splitOn rest
       (a, _) -> [a]
@@ -471,9 +527,18 @@ libraryInterfaces = interfacesOf (SearchPath [] noPackages Nothing) (M.keys libr
 -- file, source, and what it gives. For hago doc and hago diff. Errors are not
 -- quoted yet.
 interfacesOf :: SearchPath -> [Name] -> IO (Either String [(Name, FilePath, String, Iface)])
-interfacesOf roots names = do
+interfacesOf = interfacesWith (const (pure ()))
+
+-- | interfacesOf, for modules to be run, as hago test does: what they use of
+-- the go.mod is listed in hago_packages.go.
+testInterfaces :: SearchPath -> [Name] -> IO (Either String [(Name, FilePath, String, Iface)])
+testInterfaces roots = interfacesWith (keepPackages roots "<modules>") roots
+
+interfacesWith :: ([(FilePath, String, Module)] -> IO ()) -> SearchPath -> [Name] -> IO (Either String [(Name, FilePath, String, Iface)])
+interfacesWith whenLoaded roots names = do
   let importer = unlines (["module Main where"] ++ ["import " ++ n ++ " ()" | n <- names] ++ ["main :: IO ()", "main = pure ()"])
   loaded <- loadAll (M.singleton "Main" ("<modules>", importer)) "Main" roots "<modules>"
+  either (const (pure ())) whenLoaded loaded
   stamp <- compilerStamp
   cache <- cacheDirectory
   case loaded of
@@ -484,6 +549,26 @@ interfacesOf roots names = do
           sources = M.fromList (("Prelude", ("prelude/Prelude.hgo", preludeSource)) : [(n, (p, src)) | (p, n, src, _) <- mods'])
       result <- compileUnits stamp cache units
       pure (fmap (\done -> [(n, p, src, iface) | (n, iface) <- done, Just (p, src) <- [M.lookup n sources]]) result)
+
+-- | The Go of a program made of modules compiled already (what
+-- testInterfaces gives) and of a Main given as text, which imports them. The
+-- values named, by internal name, are computed each time they are read and not
+-- when the program starts: a test that fails being computed fails alone.
+compileTests :: [(Name, Iface)] -> S.Set Name -> String -> IO (Either String GoSource)
+compileTests compiled tests source = locateEmbeds compiled >>= either (pure . Left) compileWith
+  where
+    compileWith ifaces = do
+      cwd <- getCurrentDirectory
+      optimise <- (/= Just "0") <$> lookupEnv "HAGO_OPTIMISE"
+      let result = do
+            m <- parseModule "<tests>" source
+            ifMain <- compileModule (mconcat (map snd ifaces)) ("<tests>", m)
+            generateProgram optimise (sourceLines cwd) "<tests>" ([(n, eachTime (ifChecked i)) | (n, i) <- ifaces] ++ [("Main", ifChecked ifMain)])
+      case result of
+        Right _ -> warnDebug [(n, ifChecked i) | (n, i) <- ifaces]
+        Left _ -> pure ()
+      pure result
+    eachTime ck = ck {ckBinds = [if tbName b `S.member` tests then b {tbShared = False} else b | b <- ckBinds ck]}
 
 -- | Two modules that do not import each other can still give the same
 -- instance, which only the whole program sees.
@@ -508,11 +593,21 @@ duplicateInstances file checked =
 -- functions and constants stay where they are, lists are not fused into
 -- loops and maps are not built in place. What makes a call at the end a
 -- loop stays, since without it a program may run out of stack.
-generateProgram :: Bool -> Lines -> FilePath -> [(Name, Checked)] -> Either String String
+generateProgram :: Bool -> Lines -> FilePath -> [(Name, Checked)] -> Either String GoSource
 generateProgram optimise lns file modules = do
   prog <- specializeProgram file modules
   let passes = if optimise then floatStatics . liftLocals . inlineSmall . etaValues else uniqueBinders
-  pure (generate optimise runtime lns (reachableFromMain (tailBools (passes (eraseNewtypes prog)))))
+  pure (uncurry GoSource (generate optimise runtime lns (reachableFromMain (tailBools (passes (eraseNewtypes prog))))))
+
+-- | A program in Go, without the contents of the files it embeds: the
+-- variables they go in, and where each file is.
+data GoSource = GoSource {goText :: String, goFiles :: [(String, FilePath)]}
+
+-- | Writes a program's Go, laid out by the action given (gofmt, which would
+-- take seconds over a big file's contents) before the contents of its files
+-- go at its end.
+writeGo :: FilePath -> GoSource -> IO () -> IO ()
+writeGo out go layOut = writeFile out (goText go) >> layOut >> appendFiles out (goFiles go)
 
 -- | The checked program as one, specialised: what hago build makes Go of,
 -- and where hago check finds the errors only the whole program shows (the
@@ -546,7 +641,7 @@ compileUnits stamp cache = go M.empty M.empty []
       kept <- if "<" `isPrefixOf` path then pure Nothing else maybe (pure Nothing) (\dir -> readIface dir name key) cache
       r <- case kept of
         Just iface -> pure (Right iface)
-        Nothing -> case maybe (parseModule path src) Right parsed of
+        Nothing -> case maybe (parseModule path src) Right (parsed >>= \m -> if null (modDecls m) then Nothing else Just m) of
           Left e -> pure (Left e)
           Right m -> case compileModule before (path, m {modName = name}) of
             Left e -> pure (Left e)
@@ -694,7 +789,7 @@ loadAll virtual first roots firstFile
             case found of
               Left e -> pure (Left e)
               Right (path', src) ->
-                case parseModule path' src of
+                case (if null onDisk && M.notMember name virtual && M.member name libraryModules then parseHeader else parseModule) path' src of
                   Left e -> pure (Left e)
                   Right m
                     | modName m /= name, not (M.member name virtual) ->
@@ -703,6 +798,19 @@ loadAll virtual first roots firstFile
                         let deps = [(impModule i, Nothing, Just (impLoc i)) | i <- modImports m, impModule i /= "Prelude"]
                         r <- foldM (load (name : stack)) (Right (seen, done)) deps
                         pure (fmap (\(seen', done') -> (M.insert name () seen', (path', src, m {modName = name}) : done')) r)
+
+-- | A module without its declarations, to know what it imports: of a module
+-- of the library, kept in the cache after the first time, nothing else is
+-- read, and parsing them all took half of hago check. The text up to the
+-- first line that starts with something else, or, if that does not parse (a
+-- comment or an export list with such a line), all of it.
+parseHeader :: FilePath -> String -> Either String Module
+parseHeader path src = either (const (parseModule path src)) Right (parseModule path (unlines (takeWhile heading (lines src))))
+  where
+    heading l = case l of
+      c : _ | isAlphaNum c -> takeWhile isAlphaNum l `elem` ["module", "import"]
+            | otherwise -> c `notElem` ("([" :: String)
+      [] -> True
 
 -- | The file module A.B lives in: A/B.hgo.
 moduleFile :: Name -> FilePath

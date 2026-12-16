@@ -1,0 +1,8 @@
+-- A program's Main cannot be tested.
+module MainTest where
+
+import Main
+import Test.QuickCheck
+
+answers :: Property
+answers = answer === 42

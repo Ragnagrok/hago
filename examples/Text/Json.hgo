@@ -1,6 +1,6 @@
 -- JSON (RFC 8259): a parser with positions in its errors, a compact printer,
 -- and a pretty printer that puts on one line whatever fits in the width.
-module Data.Json (Json (..), decode, encode, pretty) where
+module Text.Json (Json (..), decode, encode, pretty) where
 
 import qualified Data.String as S
 import Text.Parser
@@ -55,15 +55,15 @@ number = do
   (text, _) <- match (option () (() <$ string "-") *> int *> option () frac *> option () exponent)
   case parseFloat text 64 of
     Right x -> pure (JNumber x)
-    Left err -> fail err
+    Left err -> failWith err
   where
     digits = takeWhileP (Just "a digit") isDigit
     int = (() <$ string "0") <|> (oneOf "123456789" *> (() <$ digits))
     frac = (char '.' <?> "a fraction") *> (() <$ takeWhile1P (Just "a digit") isDigit)
     exponent = (oneOf "eE" <?> "an exponent") *> option ' ' (oneOf "+-") *> (() <$ takeWhile1P (Just "a digit") isDigit)
 
-instance MonadFail Parser where
-  fail msg = empty <?> msg
+failWith :: String -> Parser a
+failWith msg = empty <?> msg
 
 -- A run of plain characters is taken in one step, and joined to the escapes
 -- around it without a copy when there are none.
@@ -90,7 +90,7 @@ stringLiteral = fmap S.concat (char '"' *> many piece <* (char '"' <?> "the clos
           lo <- string "\\u" *> hex4
           if lo >= 56320 && lo < 57344
             then pure (chr (65536 + (hi - 55296) * 1024 + (lo - 56320)))
-            else fail "the second half of a surrogate pair"
+            else failWith "the second half of a surrogate pair"
         else pure (chr hi)
     hex4 = fmap (foldl (\n d -> n * 16 + d) 0) (count 4 hexDigit)
     hexDigit = fmap hexValue (satisfy isHexDigit) <?> "a hex digit"

@@ -1,0 +1,25 @@
+/price/tea 200 2
+error: GET /price/pie: no price for pie
+  at examples/http-failures.hgo:31:14
+/price/pie 500 500 internal server error
+
+error: GET /wrong: pathValue "name": the route "GET /wrong" has no {name}
+  at examples/http-failures.hgo:16
+/wrong 500 500 internal server error
+
+error: GET /broken: an o
+  at examples/http-failures.hgo:34:26
+/broken 500 500 internal server error
+
+cleaned up
+error: GET /several: no price for pie
+  at examples/http-failures.hgo:31:14
+/several 500 500 internal server error
+
+error: GET /half: no other half
+  at examples/http-failures.hgo:24:98
+/half was cut
+/price/tea 200 2
+/last 200 the last one
+served
+the port is in use

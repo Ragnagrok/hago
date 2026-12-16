@@ -1,0 +1,6 @@
+-- expects: type-argument-forall-synonym.hgo:6:21: in main: the type synonym Lens' has a forall
+-- the error is at the argument
+import Control.Lens
+
+main :: IO ()
+main = print (view @(Lens' (Int, Int) Int) _1 (1, 2))

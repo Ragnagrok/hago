@@ -19,7 +19,8 @@ import Hago.Core (ClassInfo (..), ConInfo (..), DataInfo (..), Pred (..), Scheme
 import Hago.Doc (classHead, context, dataDeclaration, operator, stype)
 import Hago.Rename (Renamed (..), Table (..))
 import Hago.Syntax (Assoc (..), Name, SType (..), fieldOf, unqual)
-import Hago.TcMonad (InstHead (..), predTexts, pretty, prettyAtom)
+import Hago.TcMonad (forallText, InstHead (..), predTexts, pretty, prettyAtom)
+import Hago.Test (isTestFile)
 import Hago.Typecheck (Checked (..), primSchemes)
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
 import System.FilePath (dropExtension, takeExtension, (</>))
@@ -103,10 +104,14 @@ contextIn Canonical ps = case sort (nub (predTexts id ps)) of
 contextIn _ ps = context ps
 
 -- | A type with its context, its variables named after the ones given.
-schemeIn :: Style -> [Name] -> [Pred] -> Type -> String
-schemeIn style fixed ps t = contextIn style (map (mapPred v c) ps) ++ pretty (mapType v c t)
+-- Compared, it also says the order type arguments (f @t) are given in when
+-- that is not the one the variables have in the type.
+schemeIn :: Style -> [Name] -> Scheme -> String
+schemeIn style fixed (Forall vs ps t) = (if style /= Canonical && null fixed then forallText id vs ps t else "") ++ contextIn style (map (mapPred v c) ps) ++ pretty (mapType v c t)
+  ++ (if style == Canonical && vs /= order then " -- @" ++ unwords (map v vs) else "")
   where
-    v = renamer style (nub (fixed ++ typeVars t ++ concatMap predVars ps))
+    order = nub (fixed ++ typeVars t ++ concatMap predVars ps)
+    v = renamer style order
     c = named style
 
 -- The API -------------------------------------------------------------------------
@@ -167,8 +172,8 @@ ownName Shown s _ = s
 ownName style _ i = named style i
 
 valueItem :: [(Assoc, Int)] -> Name -> Scheme -> Item
-valueItem fixity s (Forall _ ps t) = item $ \style ->
-  [assoc a ++ " " ++ show p ++ " " ++ s | (a, p) <- fixity] ++ [operator s ++ " :: " ++ schemeIn style [] ps t]
+valueItem fixity s sc = item $ \style ->
+  [assoc a ++ " " ++ show p ++ " " ++ s | (a, p) <- fixity] ++ [operator s ++ " :: " ++ schemeIn style [] sc]
   where
     assoc = \case
       AssocL -> "infixl"
@@ -189,8 +194,8 @@ classItem exported s i ci = item $ \style ->
       v = renamer style vars
       ci' = ci {clsVars = map v vars, clsSupers = map (mapPred v (named style)) (clsSupers ci)}
       methods = [(m, sc) | (m, sc) <- clsMethods ci, exported m]
-      method (m, Forall _ ps t) =
-        "  " ++ operator (unqual m) ++ " :: " ++ schemeIn style vars (drop 1 ps) t
+      method (m, Forall vs ps t) =
+        "  " ++ operator (unqual m) ++ " :: " ++ schemeIn style vars (Forall vs (drop 1 ps) t)
           ++ (if m `elem` clsDefaults ci then "  -- has a default" else "")
       ls = map method methods
    in (classHead (ownName style s i) ci' ++ (if null methods then "" else " where")) : (if style == Canonical then sort ls else ls)
@@ -206,8 +211,8 @@ instanceItem cls ih = ((3, concat (headOf Canonical)), item (\style -> ["instanc
 -- files under it whose path is their module's name, Data/Foo.hgo for
 -- Data.Foo, as importing them looks for them. Directories whose name does
 -- not start with a capital (examples/, a Go package's) and those with a
--- go.mod of their own, another Go module, are not looked in, and Main.hgo
--- at the root is a program.
+-- go.mod of their own, another Go module, are not looked in, Main.hgo at the
+-- root is a program, and the files hago test runs are the package's tests.
 packageModules :: FilePath -> IO [Name]
 packageModules root = go []
   where
@@ -219,7 +224,7 @@ packageModules root = go []
         nested <- if isDir then doesFileExist (dir </> e </> "go.mod") else pure False
         if isDir
           then if moduleName e && not nested then go (parts ++ [e]) else pure []
-          else pure [intercalate "." (parts ++ [dropExtension e]) | takeExtension e == ".hgo", moduleName (dropExtension e), not (null parts && e == "Main.hgo")]
+          else pure [intercalate "." (parts ++ [dropExtension e]) | takeExtension e == ".hgo", moduleName (dropExtension e), not (null parts && e == "Main.hgo"), not (isTestFile e)]
     moduleName = \case
       c : cs -> isUpper c && all (\x -> isAlphaNum x || x == '_') cs
       [] -> False

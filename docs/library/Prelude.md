@@ -29,6 +29,8 @@ instance Applicative Maybe
 instance Each (Maybe a) (Maybe b) a b  -- in Control.Lens
 instance TraversableWithIndex () Maybe  -- in Control.Lens
 instance MonadPlus Maybe  -- in Control.Monad
+instance FromJson a => FromJson (Maybe a)  -- in Data.Json
+instance ToJson a => ToJson (Maybe a)  -- in Data.Json
 instance Eq a => Eq (Maybe a)
 instance Foldable Maybe
 instance Functor Maybe
@@ -50,6 +52,8 @@ data Either a b = Left a | Right b
 instance Applicative (Either e)
 instance Each (Either a a) (Either b b) a b  -- in Control.Lens
 instance MonadError e (Either e)  -- in Control.Monad.Except
+instance (FromJson a, FromJson b) => FromJson (Either a b)  -- in Data.Json
+instance (ToJson a, ToJson b) => ToJson (Either a b)  -- in Data.Json
 instance (Eq a, Eq b) => Eq (Either a b)
 instance Functor (Either e)
 instance Monad (Either e)
@@ -774,7 +778,13 @@ string or character literal, a parenthesis or bracket, or an operator.
 lexNumber :: [Char] -> ([Char], [Char])
 ```
 
-digits, then maybe a fraction, then maybe an exponent
+digits, then maybe a fraction, then maybe an exponent; or a whole number
+in hexadecimal, octal or binary (0xFF, 0o17, 0b101), as its decimal digits
+
+```haskell
+goInDecimal :: String -> String
+lexDecimal :: [Char] -> ([Char], [Char])
+```
 
 ```haskell
 expectToken :: String -> [Char] -> Maybe [Char]

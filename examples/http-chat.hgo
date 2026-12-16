@@ -1,0 +1,58 @@
+-- A chat: GET /room is a stream of events, and POST /say sends a line to
+-- everyone who is listening. Each listener has a channel, which only the thread
+-- of its own request writes to its client from: so one that leaves, or that
+-- reads slowly, is nobody else's problem.
+import Control.Concurrent
+import Control.Concurrent.Async
+import Control.Concurrent.Channel
+import Control.Exception
+import qualified Data.Map as Map
+import Network.HTTP (get, post)
+import Network.HTTP.Server
+
+-- The channels of those who are listening, by a number, and the next number.
+type Room = MVar (Int, Map.Map Int (Channel String))
+
+chat :: Room -> [Route]
+chat room =
+  [ route "GET /room" (\_ -> pure (events (\say -> bracket (enter room) (leave room) (\(_, lines) -> listenTo lines say))))
+  , route "POST /say" (\r -> tell room r.body >> pure noContent)
+  ]
+
+enter :: Room -> IO (Int, Channel String)
+enter room = modifyMVar room $ \(next, listeners) -> do
+  lines <- newChannel 16
+  pure ((next + 1, Map.insert next lines listeners), (next, lines))
+
+leave :: Room -> (Int, Channel String) -> IO ()
+leave room (n, _) = modifyMVar_ room (\(next, listeners) -> pure (next, Map.delete n listeners))
+
+-- When the client goes away, this stops, and leave runs.
+listenTo :: Channel String -> (String -> IO ()) -> IO ()
+listenTo lines say = receive lines >>= maybe (pure ()) (\line -> say line >> listenTo lines say)
+
+-- One that is 16 lines behind, and takes none for 10 ms, misses this one.
+tell :: Room -> String -> IO ()
+tell room line = do
+  (_, listeners) <- readMVar room
+  forM_ (Map.elems listeners) (\lines -> select [onSend lines line (pure ()), after 10000 (pure ())])
+
+main :: IO ()
+main = do
+  room <- newMVar (0, Map.empty)
+  listener <- listen "127.0.0.1:0" >>= either error pure
+  let url p = "http://" ++ address listener ++ p
+      say line = post (url "/say") "text/plain" line >>= either putStrLn (print . (.status))
+      until n = readMVar room >>= \(_, listeners) -> if Map.size listeners == n then pure () else threadDelay 1000 >> until n
+  withAsync (serveOn defaultSettings listener (chat room)) $ \_ -> do
+    two <- async (concurrently (get (url "/room")) (get (url "/room")))
+    until 2
+    say "hello"
+    -- a third one comes, and goes away
+    withAsync (get (url "/room")) (\_ -> until 3 >> say "welcome")
+    until 2
+    say "still here"
+    readMVar room >>= mapM_ close . snd
+    (a, b) <- wait two
+    putStr (either id (.body) a)
+    print (fmap (.body) a == fmap (.body) b)

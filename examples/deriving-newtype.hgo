@@ -1,0 +1,176 @@
+{-# LANGUAGE DerivingStrategies, GeneralizedNewtypeDeriving, DerivingVia #-}
+-- deriving newtype and deriving via: an instance taken from that of another
+-- type that wraps the same, with each method wrapped and unwrapped, which
+-- costs nothing once newtypes are erased.
+module Main where
+
+import Control.Monad.Except
+import Control.Monad.Reader
+import Control.Monad.State
+import Data.HashTable (Key)
+import qualified Data.HashTable as HashTable
+import Data.Monoid (Sum (..), Any (..))
+
+-- a class of the program, with a superclass, a default, a method with a
+-- context of its own, and its type in functions, lists, pairs and Lazy
+class Show a => Shape a where
+  area :: a -> Double
+  name :: a -> String
+  name x = "shape " ++ show x
+  scale :: Double -> a -> a
+  grow :: (a -> a) -> Int -> a -> a
+  grow f n x = if n == 0 then x else grow f (n - 1) (f x)
+  halves :: a -> (a, a)
+  largest :: [a] -> Maybe a
+  tagged :: Show b => b -> a -> Either String (b, [a])
+  tagged b x = if area x > 0 then Right (b, [x]) else Left (show b)
+  orElse :: a -> Lazy a -> a
+  orElse x y = if area x > 0 then x else y
+  build :: (Int -> Maybe [a]) -> Int
+  build f = maybe 0 length (f 3)
+  io :: a -> IO a
+  io x = putStrLn (name x) >> pure x
+
+newtype Square = Square Double
+  deriving (Show)
+
+instance Shape Square where
+  area (Square s) = s * s
+  scale k (Square s) = Square (k * s)
+  halves (Square s) = (Square (s / 2), Square (s / 2))
+  largest xs = case xs of
+    [] -> Nothing
+    x : rest -> Just (foldl (\a b -> if area a > area b then a else b) x rest)
+
+newtype Tile = Tile Square
+  deriving (Show)
+  deriving newtype Shape
+
+-- data of one field is the same
+data Floor = Floor {tile :: Tile}
+  deriving stock Show
+  deriving newtype (Shape)
+
+-- contexts are worked out
+newtype Wrap a = Wrap [a]
+  deriving (Show)
+  deriving newtype (Eq, Ord, Semigroup, Monoid)
+
+newtype Length u = Length Double
+  deriving newtype (Eq, Ord, Show, Num, Fractional)
+
+data Metres
+
+-- its use for a program's own monad
+newtype App a = App (ReaderT Int (StateT Int (ExceptT String IO)) a)
+  deriving newtype (Functor, Applicative, Monad, MonadReader Int, MonadState Int, MonadError String, MonadIO, MonadRec)
+
+runApp :: App a -> IO (Either String (a, Int))
+runApp (App m) = runExceptT (runStateT (runReaderT m 10) 0)
+
+spend :: Int -> App ()
+spend n = do
+  limit <- ask
+  used <- get
+  when (used + n > limit) $ throwError "over the limit"
+  put (used + n)
+  liftIO (putStrLn ("spent " ++ show n))
+
+newtype Counter m a = Counter (StateT Int m a)
+  deriving newtype (Functor, Applicative, Monad, MonadState Int, MonadTrans, MonadIO)
+
+runCounter :: Counter m a -> Int -> m (a, Int)
+runCounter (Counter m) = runStateT m
+
+tick :: Monad m => Counter m Int
+tick = do
+  n <- get
+  put (n + 1)
+  pure n
+
+-- via a type that wraps the type itself, with an instance of its own
+class Describe a where
+  describe :: a -> String
+  describeAll :: [a] -> String
+  describeAll xs = unwords (map describe xs)
+
+newtype Quoted a = Quoted a
+
+instance Show a => Describe (Quoted a) where
+  describe (Quoted a) = "<" ++ show a ++ ">"
+
+data Colour = Red | Green | Blue
+  deriving (Eq, Show)
+  deriving (Describe) via (Quoted Colour)
+
+newtype Flag = Flag Bool
+  deriving (Show)
+  deriving (Semigroup, Monoid) via Any
+
+-- one that contains itself is not erased, and the wrapping is real
+newtype Rose = Rose [Rose]
+  deriving newtype (Semigroup, Monoid, Eq)
+
+newtype Nest a = Nest (Maybe (a, Nest a))
+
+instance Show a => Describe (Nest a) where
+  describe (Nest m) = maybe "." (\(a, r) -> show a ++ describe r) m
+
+newtype Nested = Nested (Nest Int)
+  deriving newtype (Describe)
+
+size :: Rose -> Int
+size (Rose rs) = 1 + sum (map size rs)
+
+-- standalone, with the context written
+newtype Pair a = Pair (a, a)
+
+deriving newtype instance Eq a => Eq (Pair a)
+deriving newtype instance Show (Pair Int)
+deriving via (Sum Int) instance Semigroup Tally
+
+newtype Tally = Tally Int
+  deriving newtype (Show)
+
+newtype UserId = UserId Int
+  deriving newtype (Eq, Ord, Show, Key)
+
+-- a class with a dependency whose type is the first
+class Container f a | f -> a where
+  empty' :: f
+  insert' :: a -> f -> f
+  items :: f -> [a]
+
+instance Container [a] a where
+  empty' = []
+  insert' = (:)
+  items = id
+
+newtype Bag = Bag [Int]
+
+deriving newtype instance Container Bag Int
+
+main :: IO ()
+main = do
+  let t = Tile (Square 2)
+  print (area t, name t, scale 2 t, halves t, largest [t, Tile (Square 3)])
+  print (tagged 'x' t, orElse (Tile (Square 0)) t, build (\n -> Just (replicate n t)), grow (scale 2) 3 t)
+  f <- io (Floor t)
+  print (f, largest [f], tagged 1 f)
+  print (Wrap [1, 2] <> Wrap [3], Wrap ['a'] < Wrap ['b'], mconcat [Wrap [True], mempty])
+  print ((3 / 2 + 1 :: Length Metres) * 2)
+  runApp (spend 3 >> spend 4) >>= print
+  runApp (spend 3 >> spend 8) >>= print
+  runApp ((spend 11 `catchError` \_ -> put 1) >> tailRecM (\i -> if i == 0 then pure (Right ()) else modify (+ i) >> pure (Left (i - 1))) 100000) >>= print
+  r <- runCounter (tick >> tick >> liftIO (putStrLn "in IO") >> lift (pure 'a') >> tick) 10
+  print r
+  putStrLn (describeAll [Red, Green, Blue])
+  print (mconcat [Flag False, Flag True])
+  print (size (Rose [Rose []] <> Rose [Rose [], mempty]), Rose [mempty] == Rose [])
+  putStrLn (describe (Nested (Nest (Just (1, Nest (Just (2, Nest Nothing)))))))
+  print (Pair (1, 2) == Pair (1, 2), Pair (3, 4) :: Pair Int)
+  print (Tally 3 <> Tally 4)
+  ages <- HashTable.new
+  HashTable.insert ages (UserId 1) "one"
+  HashTable.lookup ages (UserId 1) >>= print
+  print (items (insert' 3 (insert' 4 (empty' :: Bag))))

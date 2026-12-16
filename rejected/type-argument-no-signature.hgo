@@ -1,0 +1,7 @@
+-- expects: no-signature.hgo:7:21: in main: same has no signature, and a type argument is for a type variable of one
+-- Type arguments are in the order of a signature's variables, so a name
+-- without one takes none.
+same x = x
+
+main :: IO ()
+main = print (same @Int 1)

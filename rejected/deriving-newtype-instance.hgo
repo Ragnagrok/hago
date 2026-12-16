@@ -1,0 +1,6 @@
+-- expects: rejected/deriving-newtype-instance.hgo:3:27: cannot derive Num Name: there is no instance Num String to take it from
+newtype Name = Name String
+  deriving newtype (Show, Num)
+
+main :: IO ()
+main = pure ()

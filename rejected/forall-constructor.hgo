@@ -1,0 +1,5 @@
+-- expects: a constructor that hides a type is declared by its signature: data Shape where Shape ::
+data Showable = forall a. Show a => Showable a
+
+main :: IO ()
+main = print 1

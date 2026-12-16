@@ -1,11 +1,12 @@
 {-# LANGUAGE DeriveDataTypeable #-}
+{-# LANGUAGE LambdaCase #-}
 
 -- | Surface syntax: what the parser produces, before type checking.
 module Hago.Syntax where
 
 import Data.Char (isAlphaNum, isUpper)
 import Data.Data (Data)
-import Data.List (intercalate)
+import Data.List (intercalate, nub, partition)
 
 type Name = String
 
@@ -47,9 +48,49 @@ data SType
   | STFun SType SType
   | STApp SType [SType]   -- ^ a type variable applied to arguments, as in @m a@
   | STForall [Name] Context SType
-    -- ^ @forall f. Functor f => t@: only the body of a type synonym, which goes
-    -- to the top of the signature it is used in (see Hago.Expand)
+    -- ^ @forall f. Functor f => t@: only a whole signature's type, whose
+    -- variables it names in the order type arguments go, or the body of a
+    -- type synonym, which goes to the top of the signature it is used in
+    -- (see Hago.Expand)
   deriving (Eq, Show, Data)
+
+-- | The type variables of a type, in the order they appear.
+stypeVars :: SType -> [Name]
+stypeVars = nub . go
+  where
+    go (STVar v) = [v]
+    go (STCon _ ts) = concatMap go ts
+    go (STFun a b) = go a ++ go b
+    go (STApp h ts) = go h ++ concatMap go ts
+    go (STForall vs ctx t) = filter (`notElem` vs) (concatMap go (concatMap snd ctx ++ [t]))
+
+-- | A signature's type without the forall it starts with, and the variables
+-- that one names. Hago.Expand leaves the context outside it.
+splitForall :: SType -> (Maybe [Name], SType)
+splitForall = \case
+  STForall vs _ t -> (Just vs, t)
+  t -> (Nothing, t)
+
+-- | The type variables of a signature, in the order they appear in it, the
+-- context first: the order type arguments are given in, as in GHC. The
+-- fields of a type variable come before it, as they are written:
+-- { name :: a, size :: b } r is a, b and r. Those a forall names are first,
+-- in its order.
+signatureVars :: Context -> SType -> [Name]
+signatureVars ctx0 t0 = case splitForall t0 of
+  (explicit, t) -> nub (concat explicit ++ go ctx0 ++ stypeVars t)
+  where
+    go = \case
+      [] -> []
+      (c, ts) : rest
+        | Just _ <- fieldOf c, r : fields <- ts ->
+            let (same, others) = partition (\(c', ts') -> fieldOf c' /= Nothing && take 1 ts' == [r]) rest
+             in concatMap stypeVars (fields ++ concatMap (drop 1 . snd) same ++ [r]) ++ go others
+        | otherwise -> concatMap stypeVars ts ++ go rest
+
+-- | The error for a type variable that a signature's forall leaves out.
+unnamedByForall :: Name -> String
+unnamedByForall v = "type variable not in scope: " ++ v ++ ": a forall names every type variable of its signature that nothing around it does"
 
 data Pat
   = PVar Name
@@ -77,6 +118,7 @@ data Expr
   | ECase Expr [Alt]
   | EDo [Stmt]
   | EAnn Expr SType               -- ^ @e :: t@
+  | ETypeApp Expr Loc SType       -- ^ a type argument, f @t, and where it is; a _ in it is the variable "_"
   | EField Expr Name [Name]       -- ^ @e.x@, and the record types whose fields are visible here
   | ERecCon Name [(Name, Expr)]   -- ^ @C { x = e, y }@: every field must be given
   | ERecUpd Expr [(Name, Expr)] [Name]   -- ^ @e { x = v }@, and the visible record types with those fields
@@ -128,6 +170,9 @@ data DataDecl = DataDecl
     -- ^ the constructors that hide types (existential), with the type
     -- variables of their fields that the type does not have, and what the
     -- context says of them: @K :: Show b => b -> T@ hides b
+  , ddOrder :: [(Name, [Name])]
+    -- ^ the constructors declared by their signatures, with the order of
+    -- the type variables in them (see 'signatureVars')
   }
   deriving (Eq, Show, Data)
 
@@ -164,7 +209,13 @@ data Decl
   | DBind Name [Clause]
   | DFixity Assoc Int [Name]
   | DForeign Bool String Name SType   -- ^ sequential (see 'Hago.Core.Foreign'), Go symbol, Hago name, type
+  | DEmbed Loc String Name SType      -- ^ a file inside the program: where its path is, the path, Hago name, type
   | DDeriving (Maybe Loc) Context Name SType   -- ^ deriving instance ctx => C t (StandaloneDeriving)
+  | DVia Loc (Maybe Context) Name [SType] (Maybe SType)
+    -- ^ deriving newtype, or via a type: where, the context if it is written
+    -- (a standalone one; a clause's is worked out), the class, its types (a
+    -- clause's last is the declared type with all its parameters), and the
+    -- type after via (see 'Hago.Via')
   deriving (Eq, Show, Data)
 
 isConName :: Name -> Bool

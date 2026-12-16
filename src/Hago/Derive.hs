@@ -2,12 +2,14 @@
 
 -- | @deriving@, expanded into ordinary instance declarations after renaming
 -- (so the Prelude's names are the internal, unqualified ones) and before type
--- checking.
+-- checking. Deriving newtype and via go past it, to the type checker (see
+-- "Hago.Via").
 module Hago.Derive (expandDeriving) where
 
 import Data.Char (isAlpha)
 import Data.List (intercalate, nub)
 import qualified Data.Map as M
+import Hago.Lexer (keywords)
 import Hago.Syntax
 
 -- | The instances of deriving clauses, and of deriving instance declarations
@@ -121,8 +123,17 @@ instanceFor precedenceOf d cls = either (Left . ((showLoc (ddLoc d) ++ ": cannot
                 , DBind "Data.Ix.index" [Clause [bnds, conPat (conName c) is] (plain (app (EVar "Data.Ix.index") [rng, tup is]))]
                 , DBind "Data.Ix.inRange" [Clause [bnds, conPat (conName c) is] (plain (app (EVar "Data.Ix.inRange") [rng, tup is]))] ]
       | otherwise -> Left "only a type whose constructors have no fields, or one of a single constructor with one to five fields, can derive Ix"
-    _ -> Left "only Eq, Ord, Show, Read, Enum, Bounded, Ix, Functor, Foldable and Traversable can be derived"
+    -- the classes of Data.Json and what they use by their internal names,
+    -- as Ix's
+    "Data.Json.ToJson" -> jsonTypeField cons >> plainInstance (toJsonMethods cons)
+    "Data.Json.FromJson" -> jsonTypeField cons >> plainInstance (fromJsonMethods cons)
+    _ -> notDerivable
   where
+    -- a class deriving cannot write may have an instance at the type wrapped
+    newtypeHint = case cons of
+      [ConDecl _ [(False, _)] _] -> "\n\nHint: " ++ unqual n ++ " wraps a type, and deriving newtype (" ++ unqual cls
+        ++ ") gives it the instance of that type."
+      _ -> ""
     pair a b = app (ECon (tupleCon 2)) [a, b]
     n = ddName d
     ps = ddParams d
@@ -150,7 +161,13 @@ instanceFor precedenceOf d cls = either (Left . ((showLoc (ddLoc d) ++ ": cannot
       "Functor" -> overLast "fmap" (\_ _ -> Right (Clause [PWild, PVar "v"] (plain none)))
       "Foldable" -> overLast "foldr" (\_ _ -> Right (Clause [PWild, PVar "z", PWild] (plain (EVar "z"))))
       "Traversable" -> overLast "traverse" (\_ _ -> Right (Clause [PWild, PVar "v"] (plain (EApp (EVar "pure") none))))
-      _ -> Left "only Eq, Ord, Show, Read, Enum, Bounded, Ix, Functor, Foldable and Traversable can be derived"
+      "Data.Json.ToJson" -> plainInstance [DBind "Data.Json.toJson" [Clause [PVar "v"] (plain none)]]
+      "Data.Json.FromJson" -> plainInstance [DBind "Data.Json.decoder" [Clause [] (plain (EApp (EVar "Data.Json.nothing") (str (unqual n))))]]
+      _ -> notDerivable
+    notDerivable
+      | cls `elem` ["ToJson", "FromJson"] = Left (cls ++ " is not in scope: import Data.Json (" ++ cls ++ ")")
+      | cls `elem` ["ToJSON", "FromJSON"] = Left ("Hago's class is " ++ take (length cls - 3) cls ++ "son, of Data.Json")
+      | otherwise = Left ("only Eq, Ord, Show, Read, Enum, Bounded, Ix, Functor, Foldable, Traversable, ToJson and FromJson can be derived" ++ newtypeHint)
     none = ECase (EVar "v") []
     -- the class for each parameter a field has: a phantom one, as the u of
     -- newtype Length u = Length Double, needs nothing
@@ -364,3 +381,108 @@ lastArg v t = case t of
   _ -> Left "the parameter appears in a field other than as the last argument of a type"
   where
     isTuple c = take 2 c == "(,"
+
+-- ToJson, FromJson -----------------------------------------------------------------
+
+-- | How a type of these constructors is written as JSON (Data.Json says why):
+-- by the constructor's name, an object of its fields, what it wraps, an
+-- array, or an object whose "type" is the constructor.
+data JsonForm = JsonName | JsonRecord [Name] | JsonWrapped | JsonArray | JsonTagged
+
+jsonForm :: [ConDecl] -> ConDecl -> JsonForm
+jsonForm cons (ConDecl _ fs labels)
+  | all (null . conFields) cons = JsonName
+  | length cons > 1 = JsonTagged
+  | not (null labels) = JsonRecord labels
+  | length fs == 1 = JsonWrapped
+  | otherwise = JsonArray
+
+-- | A field's name in JSON: its own, but type' for "type", as a field cannot
+-- have the name of a keyword.
+jsonField :: Name -> Name
+jsonField l = case break (== '\'') l of
+  (k, "'") | k `elem` keywords -> k
+  _ -> l
+
+-- | With several constructors, "type" names the constructor, so no field can
+-- be type'.
+jsonTypeField :: [ConDecl] -> Either String ()
+jsonTypeField cons = case [k | length cons > 1, ConDecl k _ labels <- cons, "type'" `elem` labels] of
+  k : _ -> Left ("the field type' of " ++ unqual k ++ " would be written as \"type\", which names the constructor; rename it, or write the instance")
+  [] -> Right ()
+
+-- | toJson, and put, which writes the same without making the Json: the
+-- text between two fields is known here.
+toJsonMethods :: [ConDecl] -> [Decl]
+toJsonMethods cons =
+  [ DBind "Data.Json.toJson" [clause c [] (tree c) | c <- cons]
+  , DBind "Data.Json.put" [clause c [PVar "out"] (foldl (flip EApp) (EVar "out") (joined (text c))) | c <- cons] ]
+  where
+    clause c more e = Clause (conPat (conName c) (vars "a" (length (conFields c))) : more) (plain e)
+    tree c@(ConDecl k fs labels) = case jsonForm cons c of
+      JsonName -> name k
+      JsonRecord ls -> objectOf (zip (map jsonField ls) values)
+      JsonTagged -> objectOf (("type", name k) : case (labels, values) of
+        (_, []) -> []
+        (_ : _, _) -> zip (map jsonField labels) values
+        (_, [v]) -> [("value", v)]
+        _ -> [("value", arrayOf values)])
+      JsonWrapped | [v] <- values -> v
+      _ -> arrayOf values
+      where values = [EApp (EVar "Data.Json.toJson") (EVar a) | a <- vars "a" (length fs)]
+    name k = EApp (ECon "Data.Json.JString") (str (unqual k))
+    objectOf ms = EApp (ECon "Data.Json.JObject") (list [app (ECon (tupleCon 2)) [str l, v] | (l, v) <- ms])
+    arrayOf vs = EApp (ECon "Data.Json.JArray") (list vs)
+    list = foldr (\x acc -> app (ECon ":") [x, acc]) (ECon "[]")
+    -- the pieces of the text: what is always the same, or a field
+    text c@(ConDecl k fs labels) = case jsonForm cons c of
+      JsonName -> [Left (quoted (unqual k))]
+      JsonRecord ls -> [Left "{"] ++ fields ls ++ [Left "}"]
+      JsonWrapped -> values
+      JsonArray -> array
+      JsonTagged -> [Left ("{\"type\":" ++ quoted (unqual k))] ++ (case labels of
+        _ | null fs -> []
+        _ : _ -> Left "," : fields labels
+        _ -> Left ",\"value\":" : (if length fs == 1 then values else array)) ++ [Left "}"]
+      where
+        values = [Right a | a <- vars "a" (length fs)]
+        array = [Left "["] ++ intercalate [Left ","] (map pure values) ++ [Left "]"]
+        fields ls = intercalate [Left ","] [[Left (quoted (jsonField l) ++ ":"), v] | (l, v) <- zip ls values]
+    joined = \case
+      Left a : Left b : rest -> joined (Left (a ++ b) : rest)
+      Left a : rest -> EApp (EVar "Data.Json.putText") (str a) : joined rest
+      Right a : rest -> EApp (EVar "Data.Json.put") (EVar a) : joined rest
+      [] -> []
+    -- a name has nothing else to escape
+    quoted l = "\"" ++ concatMap (\c -> if c == '\\' then "\\\\" else [c]) l ++ "\""
+
+-- | decoder; and absent, for a type that wraps another, whose field can be
+-- missing if one of the other can.
+fromJsonMethods :: [ConDecl] -> [Decl]
+fromJsonMethods cons = DBind "Data.Json.decoder" [Clause [] (plain (jsonDecoder cons))] :
+  [ DBind "Data.Json.absent" [Clause [] (plain (app (EVar "fmap") [ECon (conName c), EVar "Data.Json.absent"]))]
+  | [c] <- [cons], JsonWrapped <- [jsonForm cons c] ]
+
+jsonDecoder :: [ConDecl] -> Expr
+jsonDecoder cons = case cons of
+  _ | all (null . conFields) cons -> byName "Data.Json.named" (ECon . conName)
+  [c@(ConDecl k fs _)] -> case jsonForm cons c of
+    JsonRecord ls -> reading k (map field ls)
+    JsonWrapped -> reading k [EVar "Data.Json.decoder"]
+    _ -> array k (length fs)
+  _ -> byName "Data.Json.tagged" $ \(ConDecl k fs labels) -> case length fs of
+    0 -> EApp (EVar "pure") (ECon k)
+    _ | not (null labels) -> reading k (map field labels)
+    1 -> reading k [field "value"]
+    m -> app (EVar "Data.Json.fieldWith") [str "value", array k m]
+  where
+    field l = EApp (EVar "Data.Json.field") (str (jsonField l))
+    array k m = app (EVar "Data.Json.fixed") [int m, reading k [EApp (EVar "Data.Json.item") (int i) | i <- [0 .. m - 1]]]
+    int = ELit . LInt . toInteger
+    reading k ds = case ds of
+      d : more -> foldl (op "<*>") (app (EVar "fmap") [ECon k, d]) more
+      [] -> EApp (EVar "pure") (ECon k)
+    byName helper what = app (EVar helper)
+      [ foldr (\c acc -> app (ECon ":") [str (unqual (conName c)), acc]) (ECon "[]") cons
+      , ELam [PVar "s"] (ECase (EVar "s")
+          ([Alt (PLit (LStr (unqual (conName c)))) (plain (EApp (ECon "Just") (what c))) | c <- cons] ++ [Alt PWild (plain (ECon "Nothing"))])) ]

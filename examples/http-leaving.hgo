@@ -1,0 +1,51 @@
+-- What is written to a client that went away, or after its answer ended, from
+-- a thread that is not its request's: a failure, which a try stops, and
+-- which ends a thread but never the program. http-chat.hgo is the way to do
+-- without any of it.
+import Control.Concurrent
+import Control.Concurrent.Async
+import Control.Exception
+import Control.Monad
+import Network.HTTP (get, post)
+import Network.HTTP.Server
+
+hour :: Int
+hour = 3600000000
+
+pages :: MVar (String -> IO ()) -> MVar () -> MVar (Either String ()) -> [Route]
+pages kept gone ended =
+  [ route "GET /events" (\_ -> pure (events (\send -> (putMVar kept send >> threadDelay hour) `finally` (send "bye" `finally` putMVar gone ()))))
+  , route "POST /say" (\r -> readMVar kept >>= \send -> send r.body >> pure noContent)
+  , route "GET /hi" (\_ -> pure (text "hi"))
+  -- the handler ends, and a thread that it started goes on writing
+  , route "GET /leak" (\_ -> pure (stream "text/plain" (\write _ -> do
+      forkIO (try (forever (write "leak")) >>= putMVar ended)
+      threadDelay 300)))
+  ]
+
+main :: IO ()
+main = do
+  kept <- newEmptyMVar
+  gone <- newEmptyMVar
+  ended <- newEmptyMVar
+  listener <- listen "127.0.0.1:0" >>= either error pure
+  let url p = "http://" ++ address listener ++ p
+  withAsync (serveOn defaultSettings listener (pages kept gone ended)) $ \_ -> do
+    withAsync (get (url "/events")) (\_ -> readMVar kept)
+    takeMVar gone
+    send <- readMVar kept
+    try (send "caught") >>= print
+    -- where nothing stops it, it ends the thread, also through wait
+    done <- newEmptyMVar
+    forkIO (send "lost" `finally` putMVar done ())
+    forkIO ((async (send "lost too") >>= wait) `finally` putMVar done ())
+    replicateM_ 2 (takeMVar done)
+    -- it is not this request's client that went away
+    post (url "/say") "text/plain" "to nobody" >>= print . fmap (.status)
+    -- what is left behind writes in nobody else's answer
+    said <- forConcurrently [1 .. 40 :: Int] (\n -> get (url (if even n then "/leak" else "/hi")))
+    print (length [() | Right r <- said, r.body == "hi"])
+    reasons <- replicateM 20 (takeMVar ended)
+    print (all (== Left "the answer has ended") reasons)
+  threadDelay 50000
+  putStrLn "the program ends by itself"

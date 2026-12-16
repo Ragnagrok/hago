@@ -1,0 +1,6 @@
+-- expects: Did you mean embed-files/pages/home.html?
+-- The part of the path that is wrong can be a directory's name.
+foreign import go embed "embed-files/page/home.html" page :: String
+
+main :: IO ()
+main = print page

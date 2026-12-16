@@ -1,0 +1,35 @@
+-- Tests of a module, one of them of a mistake it has. holds is not one of
+-- them, since it is not exported.
+module QueueTest (sameOrder, popOne, popNew, sizeKept, last', answered) where
+
+import Queue
+import System.Process
+import Test.QuickCheck
+
+sameOrder :: [Int] -> Property
+sameOrder xs = contents (fromList xs) === xs
+
+-- Examples, tested once.
+popNew :: Property
+popNew = fmap fst (pop (new :: Queue Int)) === Nothing
+
+popOne :: Property
+popOne = holds (fromList [1 :: Int]) (\q -> fmap fst (pop q) == Just 1)
+
+holds :: a -> (a -> Bool) -> Property
+holds x p = property (p x)
+
+-- Fails for a queue an element has been taken from.
+sizeKept :: [Int] -> Property
+sizeKept xs = case pop (fromList xs) of
+  Nothing -> property True
+  Just (_, q) -> size q === length xs - 1
+
+-- A name a shell takes only in quotes.
+last' :: Int -> Property
+last' n = n > 5 ==> div 10 (n - 7) >= 0
+
+answered :: String -> Property
+answered s = ioProperty $ do
+  r <- readProcess "cat" [] s
+  pure (r === Right s)

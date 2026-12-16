@@ -1,0 +1,43 @@
+-- A pattern guard whose type only its body fixes, or only a condition after
+-- it, or a let in a guard: the qualifiers are checked with the condition and
+-- again with the body, and what one leaves open the other says.
+import Data.Json
+data Config = Config { size :: Int }
+  deriving (Eq, Show, FromJson)
+
+data Shown where
+  Shown :: (Show a, Eq a) => [a] -> Shown
+
+k :: String -> String -> Int
+k s t | Just n <- read s, n > 3, Just m <- read t = n + m
+      | let z = 3, Just n <- read s = n + z
+      | [a] <- mempty = a
+      | otherwise = 0
+
+-- only the condition says which type
+big :: String -> String
+big s | Just n <- read s, n > 2.5 = "more than two and a half"
+      | Right c <- decode s, c == Config 1 = "a config"
+      | let m = read s, m == Just True = "true"
+      | let { go x = x; m = read s }, go m == Just 'c' = go "c"
+      | otherwise = "no"
+
+-- what a constructor hides is new each time
+first :: Shown -> String
+first s | Shown xs <- s, x : _ <- xs, y <- [x], y /= [x] = "never"
+        | Shown xs <- s, x : _ <- xs, (y, z) <- (x, mempty) = show y ++ z
+        | otherwise = "empty"
+
+-- in an alternative and in an if
+pick :: Maybe String -> Int
+pick m = case m of
+  Just s | Just n <- read s -> n
+  _ -> if | Just s <- m, Just n <- read s -> n + 1
+          | otherwise -> 0
+
+main :: IO ()
+main = do
+  print (k "4" "5", k "1" "5", k "x" "y")
+  print (map big ["3", "2", "{\"size\": 1}", "True", "'c'"])
+  print (map first [Shown [1, 2], Shown [""], Shown ([] :: [Int])])
+  print (pick (Just "12"), pick Nothing)

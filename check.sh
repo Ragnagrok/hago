@@ -3,8 +3,9 @@
 # output with the .out file next to it (the concurrent ones also under Go's
 # race detector), checks that every program in failing/ fails at run time,
 # replays every session in repl/, runs search-path/ (modules found through
-# -i and HAGO_PATH, hago run in a Go module) and packages/ (a package that a
-# go.mod requires, and hago diff between versions), and checks that every file in
+# -i and HAGO_PATH, hago run in a Go module), orphans/ (warnings), packages/
+# (a package that a go.mod requires, and hago diff between versions) and
+# hago-test/ (hago test), and checks that every file in
 # rejected/ fails with the error announced on its "-- expects:" line, with
 # hago build and with hago check, which must pass every example and module of
 # the library. Modules
@@ -107,7 +108,7 @@ raced() {
   fi
 }
 export -f raced
-each raced examples/concurrent-*.hgo examples/parallel.hgo examples/http-server.hgo examples/memo-weak.hgo || true
+each raced examples/concurrent-*.hgo examples/parallel.hgo examples/net-http.hgo examples/http-server.hgo examples/http-tasks.hgo examples/http-chat.hgo examples/memo-weak.hgo || true
 
 # programs that compile, and then fail as their "-- expects:" line says,
 # and say where in them, at the line of an "-- at:" one if they have it
@@ -144,6 +145,45 @@ for p in exit-cleanup:3 thread-exit:4; do
     echo "FAIL failing/${p%%:*}.hgo exited with $status, not ${p##*:}"; failures=1
   fi
 done
+
+# a read of standard input that was cancelled leaves what is typed afterwards
+# to the next one: the lines come once the program has given up on two reads
+mkdir "$out/cancel-input" && mkfifo "$out/cancel-input/typed"
+type_late() {
+  exec 3<>"$out/cancel-input/typed"
+  timeout 60 "$out/cancel-input/prog" <"$out/cancel-input/typed" 2>&1 | while read -r line; do
+    echo "$line"
+    [ "$line" != "Right ()" ] || printf 'one\ntwo\n' >&3
+  done
+}
+if "$hago" build examples/cancel-input.hgo -o "$out/cancel-input/main.go" && (cd "$out/cancel-input" && go build -race -o prog main.go) \
+  && actual=$(type_late) && [ "$actual" == $'Nothing\nRight ()\nJust "one"\ntwo' ]; then
+  echo "ok   examples/cancel-input.hgo, with lines typed after a read was cancelled"
+else
+  echo "FAIL examples/cancel-input.hgo printed:"; echo "${actual:-}"; failures=1
+fi
+
+# a server whose handlers fail, which says why and goes on, and which ends as
+# it should when the program is sent SIGTERM
+mkdir "$out/http-failures"
+if "$hago" build examples/http-failures.hgo -o "$out/http-failures/main.go" && (cd "$out/http-failures" && go build -race -o prog main.go) \
+  && actual=$(timeout 60 "$out/http-failures/prog" 2>&1) && [ "$actual" == "$(cat examples/http-failures.txt)" ]; then
+  echo "ok   examples/http-failures.hgo, whose handlers fail, and then it is told to end"
+else
+  echo "FAIL examples/http-failures.hgo printed:"; echo "${actual:-}"; failures=1
+fi
+
+# clients that go away do not end a server, whoever writes to them, and what
+# a handler leaves behind writes to nobody; what standard error has, in order,
+# comes after the rest, as threads write it when they end
+mkdir "$out/http-leaving"
+if "$hago" build examples/http-leaving.hgo -o "$out/http-leaving/main.go" && (cd "$out/http-leaving" && go build -race -o prog main.go) \
+  && actual=$(timeout 60 "$out/http-leaving/prog" 2>"$out/http-leaving/err"; echo "status $?"; LC_ALL=C sort "$out/http-leaving/err") \
+  && [ "$actual" == "$(cat examples/http-leaving.txt)" ]; then
+  echo "ok   examples/http-leaving.hgo, whose clients go away, under the race detector"
+else
+  echo "FAIL examples/http-leaving.hgo printed:"; echo "${actual:-}"; failures=1
+fi
 
 # separate compilation: what the cache keeps gives the same program
 cached() {
@@ -230,6 +270,14 @@ if actual=$(HAGO_PATH=search-path/second "$hago" run -i search-path/first search
 else
   echo "FAIL search-path/Main.hgo printed:"; echo "$actual"; failures=1
 fi
+# and writes nothing in the module, even if it is killed: one it cannot write
+cp -R search-path "$out/read-only" && chmod -R a-w "$out/read-only"
+if actual=$("$hago" run -i "$out/read-only/first" -i "$out/read-only/second" "$out/read-only/Main.hgo" 2>&1) && [ "$actual" == "$(cat search-path/Main.out)" ]; then
+  echo "ok   hago run writes nothing in the program's Go module"
+else
+  echo "FAIL hago run in a Go module that cannot be written printed:"; echo "$actual"; failures=1
+fi
+chmod -R u+w "$out/read-only"
 cp -R search-path "$out/no-go-mod" && rm "$out/no-go-mod/go.mod"
 if output=$("$hago" run -i "$out/no-go-mod/first" -i "$out/no-go-mod/second" "$out/no-go-mod/Main.hgo" 2>&1) || ! grep -qF "so it needs a go.mod" <<<"$output"; then
   echo "FAIL search-path/Main.hgo without a go.mod gave:"; echo "$output"; failures=1
@@ -242,11 +290,58 @@ else
   echo "ok   search-path/Main.hgo without -i cannot find its modules"
 fi
 
+# the orphan instances of a program's modules are warned of on standard error,
+# when it is run and when its module is checked, and those of a package's are not
+if actual=$("$hago" run orphans/Main.hgo 2>&1) && [ "$actual" == "$(cat orphans/Main.out)" ] \
+  && [ "$("$hago" check orphans/Instances.hgo 2>&1 && "$hago" run orphans/Main.hgo 2>/dev/null)" == "$actual" ]; then
+  echo "ok   orphans/Main.hgo is warned of its module's orphan instances"
+else
+  echo "FAIL orphans/Main.hgo gave:"; diff <(echo "$actual") orphans/Main.out || true; failures=1
+fi
+mkdir "$out/orphans" && cp -R packages/app packages/shapes "$out/orphans"
+cp orphans/Day.hgo orphans/Pretty.hgo orphans/Instances.hgo "$out/orphans/shapes" && cp orphans/Main.hgo "$out/orphans/app"
+if output=$(GOPROXY=off "$hago" check "$out/orphans/app/Main.hgo" 2>&1) && [ -z "$output" ]; then
+  echo "ok   the orphan instances of a package are not warned of in the programs that use it"
+else
+  echo "FAIL a package with orphan instances gave:"; echo "$output"; failures=1
+fi
+
 # hago build says when it cannot write the Go
 if output=$("$hago" build examples/loops.hgo -o "$out/nowhere/main.go" 2>&1) || [ "$output" != "cannot write $out/nowhere/main.go: there is no directory $out/nowhere" ]; then
   echo "FAIL hago build -o in a directory that is not there gave:"; echo "$output"; failures=1
 else
   echo "ok   hago build says when it cannot write the Go"
+fi
+
+# files inside the program (foreign import go embed): a package's module has
+# its own, next to it, wherever the program is; one that changes, comes or
+# goes is seen with every module's interface in the cache; and the program
+# does not need them once built
+files="$out/files"
+mkdir -p "$files/app" "$files/pages/Site/pages"
+printf 'module hago.test/pages\n\ngo 1.25.0\n' >"$files/pages/go.mod"
+printf 'module hago.test/app\n\ngo 1.25.0\n\nrequire hago.test/pages v0.0.0\n\nreplace hago.test/pages => ../pages\n' >"$files/app/go.mod"
+printf 'package pages\n' >"$files/pages/doc.go"
+printf 'module Site.Pages where\n\nforeign import go embed "pages/home.txt" home :: String\nforeign import go embed "pages" pages :: [(String, String)]\n' >"$files/pages/Site/Pages.hgo"
+printf 'module Main where\n\nimport Site.Pages\n\nmain :: IO ()\nmain = print home >> print pages\n' >"$files/app/Main.hgo"
+embedded() {
+  (
+    export GOPROXY=off
+    page="$files/pages/Site/pages"
+    echo one >"$page/home.txt" && "$hago" build "$files/app/Main.hgo" -o "$files/main.go" 2>/dev/null
+    echo two >"$page/home.txt" && echo new >"$page/about.txt" && "$hago" run "$files/app/Main.hgo"
+    rm "$page/home.txt" && ! "$hago" check "$files/app/Main.hgo" 2>&1 | sed -n '1s|^[^:]*/||p'
+    cd "$files" && go run main.go
+  )
+}
+if actual=$(embedded) && [ "$actual" == '"two\n"
+[("pages/about.txt","new\n"),("pages/home.txt","two\n")]
+Pages.hgo:3:25: in home: there is no file pages/home.txt in the directory of Pages.hgo
+"one\n"
+[("pages/home.txt","one\n")]' ]; then
+  echo "ok   a package's embedded files, read again when they change"
+else
+  echo "FAIL a package's embedded files gave:"; echo "$actual"; failures=1
 fi
 
 # hago run gives go build the default.pgo next to the program, of which one
@@ -341,6 +436,36 @@ if [ "$minor" == "$(cat packages/diff/minor.out)" ] && [ "$major" == "$(cat pack
   echo "ok   hago diff between two tags, a tag and the working tree, and two directories"
 else
   echo "FAIL hago diff gave:"; diff <(echo "$minor") packages/diff/minor.out || true; diff <(echo "$major") packages/diff/major.out || true; echo "$patch"; failures=1
+fi
+
+# hago test: hago-test/'s files, which fail in each way a test can, without
+# hiding the others or leaving anything there; a failure's "repeat it:" gives
+# the same failure; and the tests of a package, which pass
+tests="$out/hago-test"
+cp -R hago-test "$tests"
+before=$(cd "$tests" && find . | sort)
+status=0
+actual=$(cd "$tests" && "$hago" test -seed 1 2>&1) || status=$?
+if [ $status == 1 ] && [ "$actual" == "$(cat hago-test/all.out)" ] && [ "$(cd "$tests" && find . | sort)" == "$before" ]; then
+  echo "ok   hago-test/, whose failures hago test keeps apart"
+else
+  echo "FAIL hago-test/ exited with $status and gave:"; diff <(echo "$actual") hago-test/all.out || true; failures=1
+fi
+repeated=$(sed -n "s/^ *repeat it: hago \(.*last.*\)/\1/p" hago-test/all.out)
+if output=$(cd "$tests" && eval "\"\$hago\" $repeated" 2>&1) || [ "$output" != "$(grep -A3 "^FAIL QueueTest.last'" hago-test/all.out)"$'\n1 of 1 failed' ]; then
+  echo "FAIL hago $repeated gave:"; echo "$output"; failures=1
+else
+  echo "ok   hago test repeats a failure as it says"
+fi
+if output=$(GOPROXY=off "$hago" test -tests 20 -run 'side|circle' packages/shapes 2>&1) && [ "$output" == $'ok   ShapesTest.sides    20 tests\nok   ShapesTest.circle   1 test\n2 passed' ]; then
+  echo "ok   hago test packages/shapes"
+else
+  echo "FAIL hago test packages/shapes gave:"; echo "$output"; failures=1
+fi
+if output=$("$hago" test examples/TasksTest.hgo 2>&1); then
+  echo "ok   hago test examples/TasksTest.hgo, the tests of a server without a network"
+else
+  echo "FAIL hago test examples/TasksTest.hgo gave:"; echo "$output"; failures=1
 fi
 
 rejected() {

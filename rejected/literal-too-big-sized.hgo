@@ -1,0 +1,5 @@
+-- expects: the literal 18446744073709551616 does not fit in a Word64, which goes from 0 to 18446744073709551615
+import Data.Word
+
+main :: IO ()
+main = print (18446744073709551616 :: Word64)

@@ -22,13 +22,13 @@ import Data.Char (isAlphaNum, isDigit, isSpace, toUpper)
 import Data.List (intercalate, isPrefixOf, nub, sortOn, stripPrefix)
 import qualified Data.Map as M
 import Data.Maybe (fromMaybe, isJust)
-import Hago.Core (ClassInfo (..), ConInfo (..), DataInfo (..), InstInfo (..), Pred (..), Scheme (..), Type (..))
-import Hago.Driver (SearchPath (..), Virtual, checkProgram, checkProgramExports, generateProgram, noLines, quoteIn, quoteSource)
-import Hago.GoModule (importsOutside, needsGoMod)
+import Hago.Core (CExpr (..), ClassInfo (..), ConInfo (..), DataInfo (..), InstInfo (..), Pred (..), Scheme (..), TopBind (..), Type (..))
+import Hago.Driver (checkProgram, checkProgramExports, generateProgram, GoSource (..), noLines, quoteIn, quoteSource, SearchPath (..), Virtual, writeGo)
+import Hago.GoModule (goBuild, importsOutside, needsGoMod)
 import Hago.Parser (parseModule)
 import Hago.Rename (Renamed (..), Table (..))
 import Hago.Syntax
-import Hago.TcMonad (conSignature, contextText, prettyAtom, pretty, prettyScheme, prettySchemeWith, prettyWith)
+import Hago.TcMonad (bySignature, conSignature, contextText, prettyAtom, pretty, prettyScheme, prettySchemeWith, prettyWith)
 import Hago.Typecheck (Checked (..), primSchemes)
 import System.Directory (XdgDirectory (..), createDirectoryIfMissing, getTemporaryDirectory, getXdgDirectory, removeDirectoryRecursive, removeFile)
 import System.FilePath (takeBaseName, takeDirectory, (</>))
@@ -449,6 +449,7 @@ declValues = \case
   DData d -> [c | ConDecl c _ _ <- ddCons d] ++ concat [fs | ConDecl _ _ fs <- ddCons d]
   DClass _ _ _ _ ds -> concatMap declValues ds
   DForeign _ _ n _ -> [n]
+  DEmbed _ _ n _ -> [n]
   _ -> []
 
 declTypes :: Decl -> [Name]
@@ -528,30 +529,20 @@ evaluateExpr s input = do
             Right go -> void (runGo s go)
 
 -- | Builds a program and runs it in the current directory. With a go.mod, it
--- is built in its Go module, so that what it requires and replaces holds and
--- the module's own Go packages are found, as hago run does; but the file
--- stays in the session's temporary directory, and an overlay shows it to go
--- as if it were in the module, where nothing is written, whatever becomes of
--- the session.
-runGo :: Session -> String -> IO ExitCode
-runGo s go = case (spRoot (sPath s), importsOutside go) of
+-- is built in its Go module, as hago run does, from the session's temporary
+-- directory (see 'goBuild').
+runGo :: Session -> GoSource -> IO ExitCode
+runGo s go = case (spRoot (sPath s), importsOutside (goText go)) of
   (Nothing, pkgs@(_ : _)) -> ExitFailure 1 <$ putStrLn (needsGoMod "<interactive>" (maybe "." takeDirectory (sLoaded s)) pkgs)
   (root, _) -> do
     let file = sDir s </> "main.go"
-        overlay = sDir s </> "overlay.json"
         exe = sDir s </> "main"
-        -- relative, as go may know the module's root by another name than
-        -- hago, through a symbolic link
-        shown = ".hago-repl" </> "main.go"
-    writeFile file go
-    writeFile overlay ("{\"Replace\": {" ++ jsonString shown ++ ": " ++ jsonString file ++ "}}")
+    writeGo file go (pure ())
     hFlush stdout
-    built <- runQuietly (proc "go" (["build", "-ldflags=-s -w", "-o", exe] ++ maybe [file] (const ["-overlay", overlay, shown]) root)) {cwd = root}
+    built <- goBuild root file exe [] >>= runQuietly
     case built of
       ExitSuccess -> runQuietly (proc exe [])
       failure -> pure failure
-  where
-    jsonString str = "\"" ++ concatMap (\c -> if c `elem` "\"\\" then ['\\', c] else [c]) str ++ "\""
 
 -- | Runs a command with what it prints going straight out, and what Go says
 -- about a failure cut to its first line: a stack overflow comes with a trace
@@ -570,6 +561,17 @@ runQuietly command = do
 schemeOf :: Checked -> Maybe Scheme
 schemeOf ck = M.lookup "Interactive.it" (ckVars ck)
 
+-- | The type to show of the expression typed. A name alone has its
+-- signature's, whose constraints show the order type arguments are given in.
+shownScheme :: String -> Checked -> Checked -> Maybe Scheme
+shownScheme input ck everything = case [n | TopBind {tbName = "Interactive.it", tbBody = CVar n _ _} <- ckBinds ck, unqual n == unqual name] of
+  n : _ | Just sc <- M.lookup n (ckVars everything) -> Just sc
+  _ -> schemeOf ck
+  where
+    name = case trim input of
+      '(' : rest@(_ : _ : _) | last rest == ')' -> init rest
+      t -> t
+
 typeOf :: Session -> String -> IO ()
 typeOf s input = do
   r <- checkSession s (lines (expressionLines input))
@@ -577,7 +579,7 @@ typeOf s input = do
     Left err -> do
       line0 <- endLine s
       putStrLn =<< report s line0 5 input err
-    Right (ck, everything, _) -> case schemeOf ck of
+    Right (ck, everything, _) -> case shownScheme input ck everything of
       Nothing -> putStrLn "hago: the expression's type was lost (a bug in hago)"
       Just sc -> putStrLn (trim input ++ " :: " ++ prettySchemeWith (shownName s) (ckClasses everything) sc)
 
@@ -998,7 +1000,7 @@ info s typed = do
         then do
           v <- checkSession s ["it = " ++ (if isOperatorName base then "(" ++ name ++ ")" else name)]
           pure $ case v of
-            Right (ck, _, _) | Just sc <- schemeOf ck ->
+            Right (ck, _, _) | Just sc <- shownScheme name ck everything ->
               [ [(if isOperatorName base then "(" ++ base ++ ")" else base) ++ " :: " ++ prettySchemeWith (shownName s) (ckClasses everything) sc]
                   ++ [ "  -- a method of class " ++ unqual c | (c, ci) <- M.toList (ckClasses everything), (mn, _) <- clsMethods ci, unqual mn == base, not (isConName base) ]
                   ++ take 1 [ "  -- a constructor of " ++ unqual (ciType ci) | (k, ci) <- ordered virtual fst (M.toList (ckCons everything)), unqual k == base, isConName base ] ]
@@ -1035,12 +1037,12 @@ dataLines :: Checked -> Maybe [Name] -> Name -> DataInfo -> [String]
 dataLines everything visible t d = case diForeign d of
   Just sym -> ["foreign import go type " ++ show sym ++ " " ++ unwords (unqual t : diParams d)]
   Nothing
-    | any hides shown ->
+    | any declaredBySignature shown ->
         (keyword ++ unwords (unqual t : diParams d) ++ " where")
           : ["  " ++ conSignature t (diParams d) k ci | k <- shown, Just ci <- [M.lookup k (ckCons everything)]]
     | otherwise -> [keyword ++ unwords (unqual t : diParams d) ++ constructors]
   where
-    hides k = maybe False (not . null . ciExists) (M.lookup k (ckCons everything))
+    declaredBySignature k = maybe False bySignature (M.lookup k (ckCons everything))
     keyword = if diNewtype d then "newtype " else "data "
     shown = [k | k <- diCons d, maybe True (k `elem`) visible]
     constructors

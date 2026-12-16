@@ -1,0 +1,58 @@
+-- The service of Tasks.hgo, tested without a server or a network: answer
+-- gives what a client would get. hago test examples/TasksTest.hgo runs them.
+module TasksTest (created, inOrder, changed, deleted, refused) where
+
+import Control.Monad
+import Data.Json
+import Network.HTTP.Server
+import Tasks
+import Test.QuickCheck
+
+ask :: Store -> String -> String -> String -> IO Response
+ask store method url content = answer (tasks store) (withBody "application/json" content (request method url))
+
+add :: Store -> String -> IO Response
+add store title = ask store "POST" "/tasks" (encode (object ["title" .= title]))
+
+-- What is made is where the answer says, whatever its title has in it.
+created :: String -> Property
+created title = title /= "" ==> ioProperty $ do
+  store <- newStore
+  r <- add store title
+  there <- ask store "GET" (fromMaybe "" (header "Location" r)) ""
+  pure ((r.status, decode there.body) === (201, Right (Task {id = 1, title, done = False})))
+
+inOrder :: [Int] -> Property
+inOrder ns = ioProperty $ do
+  store <- newStore
+  forM_ ns (add store . show)
+  r <- ask store "GET" "/tasks" ""
+  pure (fmap (map (\t -> (t :: Task).title)) (decode r.body) === Right (map show ns))
+
+changed :: Property
+changed = ioProperty $ do
+  store <- newStore
+  add store "one"
+  r <- ask store "PATCH" "/tasks/1" "{\"done\": true}"
+  none <- ask store "GET" "/tasks?done=false" ""
+  pure ((r, none) === (json (Task {id = 1, title = "one", done = True}), json ([] :: [Task])))
+
+deleted :: Property
+deleted = ioProperty $ do
+  store <- newStore
+  add store "one"
+  rs <- replicateM 2 (ask store "DELETE" "/tasks/1" "")
+  pure (map (.status) rs === [204, 404])
+
+refused :: Property
+refused = ioProperty $ do
+  store <- newStore
+  rs <- mapM (\(method, url, content) -> ask store method url content)
+    [("POST", "/tasks", "{}"), ("POST", "/tasks", "{\"title\": \"\"}"), ("GET", "/tasks?done=maybe", ""), ("GET", "/tasks/x", ""), ("PUT", "/tasks", "")]
+  pure (map (\r -> (r.status, r.body)) rs ===
+    [ (400, "{\"error\":\"missing field \\\"title\\\"\"}")
+    , (400, "{\"error\":\"a task needs a title\"}")
+    , (400, "{\"error\":\"done is true or false, not maybe\"}")
+    , (404, "404 page not found\n")
+    , (405, "Method Not Allowed\n")
+    ])

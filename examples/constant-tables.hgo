@@ -1,0 +1,41 @@
+-- Long tables of constants: a list of values is made from a Go slice, and
+-- cells inside one another, as chain's, by statements in a row. Go took
+-- seconds to compile them when they were functions inside functions.
+table :: [Int]
+table =
+  [ 0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 4, 11, 18, 25, 32, 39, 46, 53,
+    60, 67, 74, 81, 88, 95, 1, 8, 15, 22, 29, 36, 43, 50, 57, 64, 71, 78, 85, 92, 99, 5, 12,
+    19, 26, 33, 40, 47, 54, 61, 68, 75, 82, 89, 96, 2, 9, 16, 23, 30, 37, 44, 51, 58, 65, 72,
+    79, 86, 93, 100, 6, 13, 20, 27, 34, 41, 48, 55, 62, 69, 76, 83, 90, 97, 3, 10, 17, 24, 31,
+    38, 45, 52, 59, 66, 73, 80, 87, 94, 0, 7, 14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84, 91,
+    98, 4, 11, 18, 25, 32, 39, 46, 53, 60, 67, 74, 81, 88, 95, 1, 8, 15, 22, 29, 36, 43, 50,
+    57, 64, 71, 78, 85, 92, 99, 5, 12, 19, 26, 33, 40, 47, 54, 61, 68, 75, 82, 89, 96, 2, 9,
+    16, 23, 30, 37, 44, 51, 58, 65, 72, 79, 86, 93, 100, 6, 13, 20, 27, 34, 41, 48, 55, 62,
+    69, 76, 83, 90, 97, 3, 10, 17, 24, 31, 38, 45, 52, 59, 66, 73, 80, 87, 94, 0, 7, 14, 21,
+    28, 35, 42, 49, 56, 63, 70, 77, 84, 91, 98, 4, 11, 18, 25, 32, 39, 46, 53, 60, 67, 74, 81,
+    88, 95, 1, 8, 15, 22, 29, 36, 43, 50, 57, 64, 71, 78, 85, 92, 99, 5, 12, 19, 26, 33, 40,
+    47, 54, 61, 68, 75, 82, 89, 96, 2, 9, 16, 23, 30, 37, 44, 51, 58, 65, 72, 79, 86, 93, 100,
+    6, 13, 20, 27, 34, 41, 48, 55, 62, 69, 76, 83, 90, 97, 3, 10, 17, 24, 31, 38, 45, 52, 59,
+    66, 73 ]
+
+-- a list of the program's own, whose tail is Lazy too
+data Chain = Link Int (Lazy Chain) | End
+
+chain :: Chain
+chain =
+  Link 59 (Link 58 (Link 57 (Link 56 (Link 55 (Link 54 (Link 53 (Link 52 (Link 51 (Link 50 (Link 49 (Link 48 (Link 47 (Link 46 (Link 45 (Link 44 (Link 43 (Link 42 (Link 41 (Link 40 (Link 39 (Link 38 (Link 37 (Link 36 (Link 35 (Link 34 (Link 33 (Link 32 (Link 31 (Link 30 (Link 29 (Link 28 (Link 27 (Link 26 (Link 25 (Link 24 (Link 23 (Link 22 (Link 21 (Link 20 (Link 19 (Link 18 (Link 17 (Link 16 (Link 15 (Link 14 (Link 13 (Link 12 (Link 11 (Link 10 (Link 9 (Link 8 (Link 7 (Link 6 (Link 5 (Link 4 (Link 3 (Link 2 (Link 1 (Link 0 (End))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+
+total :: Chain -> Int
+total End = 0
+total (Link n rest) = n + total rest
+
+main :: IO ()
+main = do
+  print (length table, sum table, total chain)
+  -- values that end in a list that is not known yet, and in this one
+  let x = 5
+      ys = [x, 2, 3, 4, 5, 6] ++ [7]
+      zs = 1 : 2 : 3 : 4 : x : ys
+      ws = 0 : 1 : 2 : 3 : 4 : x : map (* 2) ws
+  print (zs, take 12 ws)
+  print [(1.5 :: Double, "a", 'c'), (2, "b", 'd'), (3, "c", 'e'), (4, "d", 'f'), (5, "e", 'g')]

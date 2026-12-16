@@ -1,0 +1,9 @@
+-- expects: Hint: this is a pair, where only the first part is expected
+-- the type is not known, and would hold itself: an infinite type
+play :: game -> (Double -> game -> game) -> game
+play start update = update 0.1 start
+
+main :: IO ()
+main = print (run 1)
+  where
+    run start = play start (\dt game -> (game, []))

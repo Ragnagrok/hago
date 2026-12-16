@@ -14,7 +14,7 @@ import qualified Data.IntMap as IM
 import qualified Data.IntSet as IS
 import Data.List (intercalate, isInfixOf, isPrefixOf, nub, sortOn, (\\))
 import qualified Data.Map as M
-import Data.Maybe (isNothing)
+import Data.Maybe (isJust, isNothing)
 import qualified Data.Set as S
 import Hago.Core
 import Hago.Syntax (Loc, Name, fieldOf, showLoc, tupleArity, unqual)
@@ -42,6 +42,11 @@ data Env = Env
       -- ^ local functions moved to the top: the new name, and the variables passed to it
   , envSigVars :: M.Map Name Type
       -- ^ the type variables of the signatures around, by the name written (see 'checkSigVars')
+  , envSigKinds :: M.Map Name Int          -- ^ how many types each of those takes
+  , envUnsigned :: S.Set Name              -- ^ the definitions at the top of a module without a signature
+  , envLocalSigs :: M.Map Name [(Name, Type)]
+      -- ^ the local definitions with a signature: its type variables, in its
+      -- order, and what each is in the definition's scheme (see 'instantiateAt')
   }
 
 -- | A record type: its constructors, and each field's laziness, type (over
@@ -63,10 +68,15 @@ data St = St
   , stArg :: Maybe String                  -- ^ which argument of which function is being checked, for an error to say
   , stArgOf :: IM.IntMap String            -- ^ that, for each waiting constraint that arose in an argument
   , stLiterals :: IS.IntSet                -- ^ the constraints of the literals with a decimal point, for an error's hint
+  , stTypeArgs :: IS.IntSet                -- ^ the constraints on what a type argument fixes, for an error's hint
+  , stSayType :: IM.IntMap String          -- ^ for a constraint of a name with a signature, the name with a type argument for it: read @T
   , stHidden :: Maybe [Hidden]
     -- ^ what the patterns being checked open of constructors that hide types;
     -- Nothing where none may be matched (a lambda's patterns)
   , stBigLiterals :: [(Maybe Loc, Type, Integer)] -- ^ the integer literals too big for an Int, with their types, which must not be Int
+  , stQualifiers :: M.Map Loc [(Name, Type)]
+    -- ^ the types of what the qualifiers of a guard match or define, by where
+    -- they are, for the second time they are checked (see 'sameAsBefore')
   , stIn :: [Name]                         -- ^ the definitions being checked, innermost first
   , stReports :: [TcErr]                   -- ^ the holes reported so far, last first: errors once the module is checked
   , stDebug :: [(Loc, Name)]               -- ^ the uses of Debug.Trace, last first, for a warning
@@ -91,7 +101,7 @@ isHiddenVar = isPrefixOf "ex'"
 initialSt :: Bool -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> St
 initialSt marks m spelt fields = St
   { stNext = 0, stSub = IM.empty, stWanted = [], stSolved = IM.empty, stLoc = Nothing, stLifted = [], stTaken = S.empty
-  , stModule = m, stSpellings = spelt, stHoles = [], stArg = Nothing, stArgOf = IM.empty, stLiterals = IS.empty, stHidden = Nothing, stBigLiterals = [], stIn = []
+  , stModule = m, stSpellings = spelt, stHoles = [], stArg = Nothing, stArgOf = IM.empty, stLiterals = IS.empty, stTypeArgs = IS.empty, stSayType = IM.empty, stHidden = Nothing, stBigLiterals = [], stQualifiers = M.empty, stIn = []
   , stReports = [], stDebug = [], stFields = fields, stMarks = marks }
 
 -- | A hole, _ or _name where an expression goes: where, its name, its type,
@@ -183,8 +193,8 @@ unifyIn whole x y = do
   where
     inner = unifyIn whole
     go (TMeta m) (TMeta n) | m == n = pure ()
-    go (TMeta m) t = bindVar m t
-    go t (TMeta m) = bindVar m t
+    go (TMeta m) t = bindVar m t (selfHolding (TMeta m) t)
+    go t (TMeta m) = bindVar m t (selfHolding t (TMeta m))
     go (TVar a) (TVar b) | a == b = pure ()
     go (TCon c ts) (TCon d us) | c == d, length ts == length us = zipWithM_ inner ts us
     go (TFun a b) (TFun c d) = inner a c >> inner b d
@@ -199,6 +209,8 @@ unifyIn whole x y = do
       y' <- zonkT y
       wx <- zonkT (fst whole)
       wy <- zonkT (snd whole)
+      mismatch (wx, wy) x' y' (mismatchHint x' y')
+    mismatch (wx, wy) x' y' hints =
       let wholeTypes
             | (wx, wy) == (x', y') = ""
             | otherwise = "\n\nThe whole types:\n\n    expected: " ++ shown wy wx ++ "\n         got: " ++ shown wx wy
@@ -208,7 +220,7 @@ unifyIn whole x y = do
             | pretty a /= pretty b = pretty a
             | hidden a = "the hidden " ++ pretty a
             | otherwise = prettyWith id a
-      throw ("type mismatch: expected " ++ shown y' x' ++ ", got " ++ shown x' y' ++ wholeTypes ++ mismatchHint x' y')
+       in throw ("type mismatch: expected " ++ shown y' x' ++ ", got " ++ shown x' y' ++ wholeTypes ++ hints)
     -- what turns one into the other, for mixes common enough to name
     mismatchHint got want = case hint of
       "" -> ""
@@ -233,7 +245,8 @@ unifyIn whole x y = do
           | TCon "IO" [t] <- want, t == got = "pure turns a value into an action that gives it."
           | TFun _ _ <- got, resultOf got == want = "a function is not its result: is an argument missing?"
           | TFun _ _ <- want, notFun got = "this is a value, where a function is expected: is it given too many arguments?"
-          | otherwise = ""
+          | otherwise = partHint got want
+    article (TVar v) = "the " ++ v ++ " in it"
     article t = let w = pretty t in (if take 1 w `elem` map pure "AEIOU" then "an " else "a ") ++ w
     resultOf = \case
       TFun _ r -> resultOf r
@@ -251,9 +264,71 @@ unifyIn whole x y = do
       TCon "[]" [_] -> True
       TApp _ _ -> True
       _ -> False
-    bindVar m t
-      | m `elem` metas t = throw ("infinite type: ?" ++ show m ++ " ~ " ++ pretty t)
+    bindVar m t holds
+      | m `elem` metas t = holds
       | otherwise = bindMeta m t
+    -- one of the types, not known yet, is a part of the other, so it would
+    -- hold itself: an element where its list goes, a pair where one of its
+    -- parts does. What is not known is named, so that the part is seen
+    selfHolding got want = do
+      wx <- zonkT (fst whole)
+      wy <- zonkT (snd whole)
+      let named = nameMetas [want, got, wy, wx]
+          (got', want') = (named got, named want)
+      mismatch (named wx, named wy) got' want' $ case mismatchHint got' want' of
+        "" | TFun a _ <- got', a == want' ->
+          "\n\nHint: a function is given here to itself, or to one that takes what it takes: is it missing its argument?"
+        "" -> "\n\nHint: the " ++ pretty (if got' `partOf` want' then got' else want') ++ " in both is the same type, which cannot hold itself: \
+              \is something missing around one of them, or one too many around the other?"
+        h -> h
+    partOf t = \case
+      u | u == t -> True
+      TCon _ ts -> any (partOf t) ts
+      TFun a b -> partOf t a || partOf t b
+      TApp f a -> partOf t f || partOf t a
+      _ -> False
+    -- one is a part of the other: an element and its list, a pair and what
+    -- is in it
+    partHint got want
+      | TCon "[]" [t] <- want, t == got =
+          "this is one value, where a list of them is expected: [x] is the list of x alone, and x : xs puts x before the list xs."
+      | TCon "[]" [t] <- got, t == want =
+          "this is a list, where one of its elements is expected; what joins two lists is ++."
+      | TCon c ts <- got, Just n <- tupleArity c, want `elem` ts =
+          "this is a " ++ tuple n ++ ", where only " ++ part ts want ++ " is expected: give that alone, or take the "
+            ++ tuple n ++ " apart with a pattern."
+      | TCon c ts <- want, Just n <- tupleArity c, got `elem` ts =
+          "this is only " ++ part ts got ++ " of the " ++ tuple n ++ " that is expected."
+      | otherwise = ""
+    tuple n = if n == 2 then "pair" else "tuple"
+    part :: [Type] -> Type -> String
+    part ts t
+      | length (filter (== t) ts) > 1 = "one part"
+      | otherwise = "the " ++ ordinal (length (takeWhile (/= t) ts)) ++ " part"
+
+-- | The types left unknown in some types, and the type variables the
+-- compiler names, as type variables a, b, c... apart from those written.
+nameMetas :: [Type] -> Type -> Type
+nameMetas ts = go
+  where
+    internal v = "_" `isPrefixOf` v || '#' `elem` v
+    used = S.fromList (filter (not . internal) (concatMap tyVarsOf ts))
+    pool = [v | v <- map pure ['a' .. 'z'] ++ ["t" ++ show i | i <- [1 :: Int ..]], not (S.member v used)]
+    names = M.fromList (zip (nub (concatMap unknowns ts)) pool)
+    unknowns = \case
+      TMeta m -> [Left m]
+      TVar v | internal v -> [Right v]
+      TCon _ as -> concatMap unknowns as
+      TFun a b -> unknowns a ++ unknowns b
+      TApp f a -> unknowns f ++ unknowns a
+      _ -> []
+    go = \case
+      TMeta m -> maybe (TMeta m) TVar (M.lookup (Left m) names)
+      TVar v | internal v -> maybe (TVar v) TVar (M.lookup (Right v) names)
+      TCon c as -> TCon c (map go as)
+      TFun a b -> TFun (go a) (go b)
+      TApp f a -> TApp (go f) (go a)
+      other -> other
 
 metas :: Type -> [Int]
 metas = \case
@@ -290,6 +365,71 @@ instantiate (Forall vs ps t) = do
   let s = M.fromList (zip vs ms)
   ds <- mapM (\(IsIn c pts) -> newHole (IsIn c (map (substT s) pts))) ps
   pure (substT s t, ms, ds)
+
+-- | The same, for a name used with type arguments, f @t: given the name as
+-- errors write it, its type variables in the order its signature has them,
+-- what each is in the scheme, and the arguments, read by the function. A
+-- constraint on a type given so is reported where the argument is.
+instantiateAt :: Env -> String -> [(Name, Type)] -> [(Loc, a)] -> (Name -> Int -> a -> TC (Maybe Type)) -> Scheme -> TC (Type, [Type], [Dict])
+instantiateAt env name order args typeOf sc@(Forall vs ps t) = do
+  ms <- mapM (const fresh) vs
+  let s = M.fromList (zip vs ms)
+      takes = length order
+      shown = "\n\n    " ++ name ++ " :: " ++ prettyScheme (envClasses env) sc
+      kinds = schemeKinds env sc
+  forM_ (take 1 (drop takes args)) $ \(l, _) -> withLoc l . throw $ case map fst order of
+    [] -> name ++ " takes no type argument, as its type has no variables:" ++ shown
+    ovs -> name ++ " takes " ++ show takes ++ (if takes == 1 then " type argument, for " else " type arguments, for ") ++ joinAnd ovs
+      ++ ", and this is one more:" ++ shown
+  given <- forM (zip order args) $ \((v, vt), (l, a)) -> withLoc l $ do
+    ty <- typeOf v (maximum (0 : [k | u <- typeKeys vt, Just k <- [M.lookup u kinds]])) a
+    forM_ ty $ \ty' -> unify ty' (substT s vt)
+    pure [(u, l) | isJust ty, u <- tyVarsOf vt]
+  let at = M.fromList (concat given)
+      position v = length (takeWhile ((/= TVar v) . snd) order)
+  ds <- forM ps $ \(IsIn c pts) -> do
+    let p = IsIn c (map (substT s) pts)
+        -- the type that chooses the instance, if it is given, or else another
+        places = [l | u <- tyVarsOf (keyOf env (IsIn c pts)) ++ concatMap tyVarsOf pts, Just l <- [M.lookup u at]]
+    case places of
+      l : _ -> do
+        d <- withLoc l (withArg (Just ("\n\n" ++ name ++ " needs it:" ++ shown)) (newHole p))
+        onHole d (\h st -> st {stTypeArgs = IS.insert h (stTypeArgs st)})
+        pure d
+      [] -> do
+        d <- newHole p
+        case keyOf env (IsIn c pts) of
+          TVar v | i <- position v, i < takes ->
+            onHole d (\h st -> st {stSayType = IM.insert h (name ++ concat (replicate i " @_") ++ " @T") (stSayType st)})
+          _ -> pure ()
+        pure d
+  pure (substT s t, ms, ds)
+  where
+    onHole d f = case d of
+      DHole h -> modify (f h)
+      _ -> pure ()
+
+-- | How many types each type variable of a scheme takes, where it takes any:
+-- those it is applied to, or those the class or the data type it is given to
+-- says. A type not known yet counts as a variable (see 'typeKeys').
+schemeKinds :: Env -> Scheme -> M.Map Name Int
+schemeKinds env (Forall _ ps t) = M.unionsWith max (go t : map pred' ps)
+  where
+    pred' (IsIn c ts) = M.unionsWith max (given (maybe [] clsKinds (M.lookup c (envClasses env))) ts : map go ts)
+    given ks ts = M.fromListWith max [(u, k) | (k, v) <- zip ks ts, k > 0, u <- typeKeys v]
+    go = applied (0 :: Int)
+    applied n = \case
+      TApp f x -> M.unionWith max (applied (n + 1) f) (go x)
+      TCon c ts -> M.unionsWith max (given (M.findWithDefault [] c (envKinds env)) ts : map go ts)
+      TFun a b -> M.unionWith max (go a) (go b)
+      v -> M.fromList [(u, n) | n > 0, u <- typeKeys v]
+
+-- | The name of a type variable, or one for a type not known yet.
+typeKeys :: Type -> [Name]
+typeKeys = \case
+  TVar v -> [v]
+  TMeta m -> ["?" ++ show m]
+  _ -> []
 
 -- | An environment where the given constraints, and their superclasses, are
 -- available as dictionary parameters.
@@ -338,20 +478,48 @@ predTexts f = \case
           : predTexts f [q | q <- rest, isNothing (on q)]
   IsIn c ts : rest -> unwords (unqual c : map (prettyAtom . f) ts) : predTexts f rest
 
--- | A context as written: "", "Eq a => ", "(Eq a, Show a) => ".
+-- | Whether only a signature shows all of a constructor: its context, when it
+-- hides types, or the order of its type variables, which type arguments
+-- follow, when it is not that of its type's parameters.
+bySignature :: ConInfo -> Bool
+bySignature ci = not (null (ciExists ci)) || ciOrder ci /= ciParams ci
+
 -- | A constructor's signature, as a data type with where declares it: K ::
--- Show b => a -> b -> T a. The types with a constructor that hides one are
--- shown so, since their other form has no place for the context.
+-- Show b => a -> b -> T a. The types with a constructor that needs it are
+-- shown so (see 'bySignature').
 conSignature :: Name -> [Name] -> Name -> ConInfo -> String
 conSignature t params k ci =
-  named ++ " :: " ++ contextText id (ciContext ci)
-    ++ pretty (foldr TFun (TCon t (map TVar params)) [if lz then TCon "Lazy" [ft] else ft | (lz, ft) <- ciFields ci])
+  named ++ " :: " ++ forallText id (ciOrder ci) (ciContext ci) whole ++ contextText id (ciContext ci) ++ pretty whole
   where
+    whole = foldr TFun (TCon t (map TVar params)) [if lz then TCon "Lazy" [ft] else ft | (lz, ft) <- ciFields ci]
     base = unqual k
     named = case base of
       c : _ | not (isAlpha c) -> "(" ++ base ++ ")"
       _ -> base
 
+-- | The forall a type is shown with when its variables, which type arguments
+-- follow, are not in the order it shows them: "forall b a. ", or "". The
+-- names the compiler gives those of a definition without a signature, which
+-- takes none, have no order.
+forallText :: (Name -> Name) -> [Name] -> [Pred] -> Type -> String
+forallText shown vs ps t
+  | null vs || shownOrder == vs || any made vs = ""
+  | otherwise = "forall " ++ unwords (map shown vs) ++ ". "
+  where
+    shownOrder = nub (preds ps ++ tyVarsOf t)
+    preds = \case
+      [] -> []
+      IsIn c [r, a] : rest | Just _ <- fieldOf c ->
+        let (same, others) = span' (\case { IsIn c' [r', _] -> isJust (fieldOf c') && r' == r; _ -> False }) rest
+         in concatMap tyVarsOf (a : [a' | IsIn _ [_, a'] <- same] ++ [r]) ++ preds others
+      IsIn _ ts : rest -> concatMap tyVarsOf ts ++ preds rest
+    span' p xs = (filter p xs, filter (not . p) xs)
+    made = \case
+      '_' : _ -> True
+      't' : ds | (_ : _, '_' : is@(_ : _)) <- span isDigit ds -> all isDigit is
+      _ -> False
+
+-- | A context as written: "", "Eq a => ", "(Eq a, Show a) => ".
 contextText :: (Type -> Type) -> [Pred] -> String
 contextText f ps = case predTexts f ps of
   [] -> ""
@@ -537,7 +705,8 @@ solveGen env gen0 = do
                        \that wrap one and give their own instance Key; use a Data.Map for other keys")
           _ -> do
             literal <- gets (IS.member h . stLiterals)
-            throw ("no instance for " ++ showPred p ++ instanceHint literal p)
+            typeArg <- gets (IS.member h . stTypeArgs)
+            throw ("no instance for " ++ showPred p ++ (if typeArg then "" else instanceHint literal p))
     finish gen deferred = do
       -- two waiting constraints of a class on the same type agree on the rest
       let tied = [(h, p) | (h, p@(IsIn _ (_ : _ : _)), _) <- deferred]
@@ -562,15 +731,18 @@ solveGen env gen0 = do
         pure p
       forM_ (nub [m | (_, _, m, _) <- ambiguous]) $ \m -> do
         let cs = nub [c | (_, IsIn c _, m', _) <- ambiguous, m' == m]
-            l = case [l' | (_, _, m', l') <- ambiguous, m' == m] of
-              (l' : _) -> l'
-              [] -> Nothing
+            (l, first) = case [(l', h) | (h, _, m', l') <- ambiguous, m' == m] of
+              (l', h) : _ -> (l', Just h)
+              [] -> (Nothing, Nothing)
         visible <- gets stFields
         case (defaultFor cs, [f | c <- cs, Just f <- [fieldOf c]]) of
           (Just t, _) -> bindMeta m t
           (Nothing, f : _) -> atLoc l (throw ("the field " ++ f ++ " belongs to " ++ joinAnd (map unqual (M.findWithDefault [] f visible))
             ++ ", and nothing here says which; say it with a type annotation"))
-          (Nothing, []) -> atLoc l (throw ("ambiguous type: nothing fixes the type with " ++ intercalate ", " cs))
+          (Nothing, []) -> do
+            say <- gets (\s -> first >>= \h -> IM.lookup h (stSayType s))
+            atLoc l (throw ("ambiguous type: nothing fixes the type with " ++ intercalate ", " cs
+              ++ maybe "" (\t -> "\n\nHint: a type argument says which it is, " ++ t ++ " for a type T, or an annotation, (e :: T).") say))
       unless (null ambiguous) $
         modify (\s -> s {stWanted = [(h, p, l) | (h, p, _, l) <- ambiguous] ++ stWanted s})
       -- those between instances wait for what the rest fixes; when nothing
@@ -649,13 +821,17 @@ prettyAtom t = case t of
 -- | A type with its constraints, as GHCi shows it: variables renamed in
 -- the order they appear, a, b, c... for types and f, g, h... for type
 -- constructors (m for a monad), and no constraint a superclass of another.
+-- The constraints go in the order of the scheme's variables, so that from
+-- left to right each variable first appears where the order type arguments
+-- are given in has it.
 prettyScheme :: M.Map Name ClassInfo -> Scheme -> String
 prettyScheme = prettySchemeWith unqual
 
 prettySchemeWith :: (Name -> String) -> M.Map Name ClassInfo -> Scheme -> String
-prettySchemeWith shown classes (Forall _ ps t) = context ++ prettyWith shown (rename t)
+prettySchemeWith shown classes (Forall vars ps t) =
+  forallText (\v -> M.findWithDefault v v names) vars kept t ++ context ++ prettyWith shown (rename t)
   where
-    order = nub (varsOf t ++ concat [concatMap varsOf ts | IsIn _ ts <- ps])
+    order = nub (varsOf t ++ concat [concatMap varsOf ts | IsIn _ ts <- ps] ++ vars)
     applied = nub (heads t ++ concat [concatMap heads ts | IsIn _ ts <- ps])
     monads = [v | IsIn c [TVar v] <- ps, unqual c == "Monad"]
     names = M.fromList (pick order [] )
@@ -695,7 +871,7 @@ prettySchemeWith shown classes (Forall _ ps t) = context ++ prettyWith shown (re
       Just ci -> let direct = [d | IsIn d _ <- clsSupers ci] in direct ++ concatMap supers direct
     implied (IsIn c ts) = or [c `elem` supers d | IsIn d ts' <- ps, ts' == ts, d /= c]
     position (IsIn _ ts) = case concatMap varsOf ts of
-      v : _ -> length (takeWhile (/= v) order)
+      v : _ -> length (takeWhile (/= v) (vars ++ order))
       [] -> 0
     kept = sortOn position (nub (filter (not . implied) ps))
     context = contextText rename kept
@@ -725,6 +901,16 @@ fieldMissing env visible f t = case t of
     total k = case M.lookup k (envRecords env) of
       Just r | Just (_, _, at) <- M.lookup f (recFields r) -> null (recCons r \\ map fst at)
       _ -> False
+
+-- | first, second, third... from 0.
+ordinal :: Int -> String
+ordinal i = case i of
+  0 -> "first"
+  1 -> "second"
+  2 -> "third"
+  3 -> "fourth"
+  4 -> "fifth"
+  _ -> show (i + 1) ++ "th"
 
 -- | a, b and c.
 joinAnd :: [String] -> String

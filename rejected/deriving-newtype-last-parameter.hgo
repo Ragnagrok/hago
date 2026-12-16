@@ -1,0 +1,6 @@
+-- expects: the type that Parser wraps must end in its last parameter, as StateT Int IO a does, and String -> Maybe (a, String) does not
+newtype Parser a = Parser (String -> Maybe (a, String))
+  deriving newtype (Functor)
+
+main :: IO ()
+main = pure ()

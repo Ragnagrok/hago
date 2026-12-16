@@ -48,15 +48,59 @@ data Tree a = Leaf | Node (Tree a) a (Tree a)
 - **`deriving`** covers `Eq`, `Ord`, `Show`, `Read`, `Enum`, `Bounded`, `Functor`, `Foldable`
   and `Traversable`. `Enum` needs constructors without fields; `[minBound .. maxBound]` lists
   every value of such a type. The last three map over the last type parameter. `Show` prints
-  records with their fields, as Haskell does.
+  records with their fields, as Haskell does. With `Data.Json` imported, it also covers
+  `ToJson` and `FromJson` ([JSON](09-the-standard-library.md#json)), and with `Data.Ix`, `Ix`.
+
+## Taking another type's instances
+
+`deriving` writes an instance from the constructors. A type that wraps another can also take
+the instance of what it wraps, with `deriving newtype`, or of a third type that wraps the same,
+with `deriving ... via`, in any class:
+
+```haskell
+newtype Score = Score Int
+  deriving (Eq, Ord, Show)                   -- or deriving stock: Score 3
+  deriving newtype (Num)                     -- Score 1 + 2, with Int's +
+  deriving (Semigroup, Monoid) via (Sum Int) -- Sum's <>
+
+newtype App a = App (ReaderT Config (StateT Int IO) a)
+  deriving newtype (Functor, Applicative, Monad, MonadReader Config, MonadState Int, MonadIO)
+
+data Colour = Red | Green | Blue
+  deriving (Describe) via (Quoted Colour)    -- Quoted a wraps an a, and has an instance
+```
+
+- **It costs nothing.** The compiler makes the instance you would write by hand, where each
+  method is the other type's with what it takes unwrapped and what it gives wrapped, and once
+  the types are erased that is the other type's method: the `App` above compiles to the Go of
+  the stack it wraps. There is no `coerce` and there are no roles.
+- **A `data` with one constructor and one strict field** can have them too, as it is the same
+  as a `newtype`. With `via`, any type can, if the two wrap the same.
+- **The class can be one of the program's,** with superclasses, defaults, methods with
+  constraints of their own, or several parameters and a dependency: its last type is the new
+  one, and the others are written (`MonadState Int`). A default is the wrapped type's too:
+  one that uses `show` shows what is inside.
+- **The context is worked out:** `newtype Wrap a = Wrap [a] deriving newtype (Eq)` is
+  `instance Eq a => Eq (Wrap a)`. Alone, as `deriving newtype instance Eq a => Eq (Wrap a)` or
+  `deriving via (Sum Int) instance Semigroup Score`, it is the one written.
+- **What cannot be wrapped is an error** that names the method. Values are wrapped inside
+  functions, tuples, any `Functor` (lists, `Maybe`, `IO`) and the types whose constructors are
+  visible; not inside a type constructor the method leaves open, as the `f` of `traverse ::
+  Applicative f => (a -> f b) -> t a -> f (t b)`, nor a `Set`. `Traversable` is derived with
+  plain `deriving`.
+
+Plain `deriving (Num)` is an error that says to write `deriving newtype`, where GHC takes it
+when the extension is on: which instance it is should be seen. The pragmas
+`DerivingStrategies`, `GeneralizedNewtypeDeriving` and `DerivingVia` are accepted, and change
+nothing ([`examples/deriving-newtype.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/deriving-newtype.hgo)).
 
 ## No Template Haskell
 
 There is no Template Haskell, by choice. Code run while compiling would make the compiler much
 larger and fit badly with specialising the whole program, and most of what it is used for Hago
 has otherwise: `deriving` (`Eq`, `Ord`, `Show`, `Read`, ...) writes instances, and records are
-read with a dot, without lenses. What is left is code written once (an instance, a list of
-properties for `runTests`), which a person, a script or an LLM can write and check in as `.hgo`
-files, as `go generate` does: plain code anyone can read. What that loses is staying in step by
-itself: generated code does not change when the type does, so it is written again, and
-`runTests` does not find a new property as `quickCheckAll` would.
+read with a dot, without lenses, and `hago test` finds a module's properties by their type, as
+`quickCheckAll` does. What is left is code written once (an instance), which a person, a script
+or an LLM can write and check in as `.hgo` files, as `go generate` does: plain code anyone can
+read. What that loses is staying in step by itself: generated code does not change when the
+type does, so it is written again.

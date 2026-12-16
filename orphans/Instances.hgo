@@ -1,0 +1,22 @@
+-- Orphan instances, of a class and types of other modules, are warned of.
+module Instances where
+
+import Day
+import Pretty
+
+instance Pretty Day where
+  pretty (Day n) = "day " ++ show n
+
+instance Show (Span Day) where
+  show s = pretty s
+
+instance Pretty a => Pretty [a] where
+  pretty xs = foldMap pretty xs
+
+-- not orphans: a type of this module, also inside another, and a newtype
+newtype Holiday = Holiday Day
+
+deriving newtype instance Pretty Holiday
+
+instance Show (Span Holiday) where
+  show (Span (Holiday a) (Holiday b)) = show (Span a b) ++ ", off"

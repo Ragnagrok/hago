@@ -1,0 +1,19 @@
+-- The server that bench/http.sh measures beside the same one in Go
+-- (http-server.go): a text, and ten records as JSON.
+import Data.Json
+import Network.HTTP.Server
+import System.Environment (getArgs)
+
+data Task = Task {id :: Int, title :: String, done :: Bool}
+  deriving (ToJson)
+
+tasks :: Int -> [Task]
+tasks from = [Task {id, title = "Write the server", done = even id} | id <- [from .. from + 9]]
+
+main :: IO ()
+main = do
+  args <- getArgs
+  forM_ args $ \address -> serve address
+    [ route "GET /hello" (\_ -> pure (text "Hello, World!"))
+    , route "GET /tasks" (\r -> pure (json (tasks (fromMaybe 0 (queryParam "from" r >>= read)))))
+    ]

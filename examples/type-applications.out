@@ -1,0 +1,18 @@
+(Just 42,Just 42.0,Just [Just 1,Nothing])
+(9223372036854775807,[False,True],3.0)
+(3.0,"3",Just (Just 'x'))
+Just [1,2,3]
+[[Int]], Bool and [(Int, Bool)]
+1 2.0
+("3.0","x")
+([1],['a','b'])
+(Swapped 3 True,[Left' 1,Right' 'c'])
+(3,True)
+(Nothing,[],(1,2.0),[1.0])
+1
+(12,6)
+["<1>","<'c'>","<Just 1>"]
+(3.0,"4","4")
+[('a',4),('b',2)]
+(2,"!!?")
+0

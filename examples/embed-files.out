@@ -1,0 +1,21 @@
+<h1>{{title}}</h1>
+<p>Café, "quoted" and \ back	slashed.</p>
+"\137PNG\r\n\SUB\n\NUL\255`\""
+True
+"PNG\r"
+site:
+  embed-files/site/empty.txt: 0
+  embed-files/site/img/dot.png: 12
+  embed-files/site/index.txt: 3
+  embed-files/site/style.css: 17
+everything:
+  embed-files/site/.hidden: 7
+  embed-files/site/_draft.txt: 6
+  embed-files/site/empty.txt: 0
+  embed-files/site/img/dot.png: 12
+  embed-files/site/index.txt: 3
+  embed-files/site/style.css: 17
+("embed-files/site/index.txt","ok\n")
+("embed-files/site/style.css","a { color: red }\n")
+""
+(Just 12,False)

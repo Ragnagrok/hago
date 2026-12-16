@@ -26,8 +26,8 @@ foreign import go "math.MaxInt32"  maxInt32     :: Int
   `exitWith` in it goes on, through the Go code in between, to the Hago code that called Go,
   whose `try` can stop it and whose cleanups run
   ([`examples/callback-failures.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/callback-failures.hgo)),
-  when that is below it on the same goroutine. On a goroutine Go started (a `net/http`
-  handler's, a `time.AfterFunc`'s) there is none, and the program ends, as when a thread fails.
+  when that is below it on the same goroutine. On a goroutine Go started (a
+  `time.AfterFunc`'s, or a handler's given to `net/http` by hand) there is none, and the program ends, as when a thread fails.
   The Go in between is left as the failure left it, as in Go when a panic goes through a
   library.
 - A polymorphic one is a generic Go function, whose type parameters are the Hago type variables
@@ -66,8 +66,39 @@ given one at a time, never from two goroutines at once, as `strings.Map` does on
 goroutine or a game library its update and draw, is declared `foreign import go sequential
 "strings.Map" ...`, and the program keeps the runtime for one goroutine, whose thunks take no
 lock.
-[`examples/http-server.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/http-server.hgo)
-serves pages with `net/http`, and asks itself for several at once.
+[`examples/net-http.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/net-http.hgo)
+serves pages with `net/http`, called by hand, and asks itself for several at once. The library has
+[a server](17-http-servers.md) that does it.
+
+### Contexts
+
+Go code that waits for long (a query, a request, a subprocess) takes a `context.Context`, whose
+end tells it to stop. `Control.Concurrent.Context` has the one the thread runs under, to give it,
+so that a `race` or a `timeout` around it stops it too:
+
+```haskell
+foreign import go ".QueryContext" query :: DB -> Context -> String -> IO (Either String Rows)
+
+rows <- timeout 2000000 (currentContext >>= \context -> query db context "select ...")
+```
+
+In the other direction, `withContext` runs an action under a context Go gives. A handler's
+request has one, which ends when who asked is gone:
+
+```haskell
+foreign import go ".Context()" requestContext :: Request -> Context
+
+handle w r = try (withContext (requestContext r) (answer w r)) >>= ...
+```
+
+When the context ends, `withContext` is a failure with the reason (`context canceled`). A function
+that Go calls on a goroutine Go started is under no other context: what cancels the thread that
+started the server does not cancel its handlers
+([`examples/concurrent-http.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/concurrent-http.hgo)).
+
+A Go function that waits and takes no context cannot be told, so a `race` it loses waits for it.
+
+### Go packages and `go.mod`
 
 A package from outside Go's standard library (`github.com/...`) needs a `go.mod` that says which
 version to use. `hago run` looks for one next to the program and in the directories above it,
@@ -78,6 +109,44 @@ it names the packages and refuses. `hago build` only writes the Go file; buildin
 you. A [package](08-modules-and-packages.md#packages) of Hago modules can have Go code of its
 own, which its modules import by the package's module path (`hago.test/shapes/glue.Distance` in
 [`packages/shapes/`](https://github.com/Ragnagrok/hago/tree/main/packages/shapes)).
+
+## Files inside the program
+
+`foreign import go embed` puts a file in the program when it is compiled, as Go's `//go:embed`
+does, so that what runs is one file that does not look for others:
+
+```haskell
+foreign import go embed "templates/page.html" page   :: String
+foreign import go embed "logo.png"            logo   :: ByteString
+foreign import go embed "static"              static :: [(FilePath, ByteString)]
+```
+
+- The path is from the directory of the `.hgo` file that declares it, with `/` on every system,
+  and the file is in that directory or below it: a path with `..`, an absolute one and a
+  symbolic link are refused, as in Go. So a module of a
+  [package](08-modules-and-packages.md#packages) has its own files, which come with the package.
+- One file is a `String` or `Data.ByteString`'s `ByteString`. A `String` has the file's bytes as
+  they are, as `readFile`'s does.
+- Several are a list of each one's path, as written from that directory
+  (`"static/css/site.css"`), and its contents, a `String` or a `ByteString`, in the order of the
+  paths. They are those of a directory and the ones in it, or those that match a pattern, as in
+  Go: `"static/*.css"`, where `*` and `?` stop at a `/` and `[a-z]` is one character of those.
+  In a directory, names that start with `.` or `_` are left out, unless the path says
+  `"all:static"`; a pattern takes those it matches. `Map.fromList static` finds a file by its
+  path, as Go's `embed.FS` does.
+- The file is read each time the program is compiled, not when it runs. `hago check` says if it
+  is not there.
+- At the prompt, the path is from the current directory.
+
+The contents go in the generated Go as a string, not as a `//go:embed`, which would need the
+files next to the Go: what `hago build` writes is still one file that `go build` takes anywhere.
+The binary is the same size, and the program reads the contents from it as it needs them, with
+no copy on the heap. Go compiles the string fast enough for tens of megabytes (a file of 20 MB
+that is not text adds 0.8 s to `hago run`, and one of 1 MB nothing that shows), but with Go's
+`//go:embed` it would take 0.2 s, so hundreds of megabytes are better beside the program, read
+with `readFile`. A `ByteString` from a file is memory that nothing can write on: a Go function
+that writes on the bytes it is given ends the program, unless it is given a `copy`.
+([`examples/embed-files.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/embed-files.hgo).)
 
 ## What the Go looks like
 

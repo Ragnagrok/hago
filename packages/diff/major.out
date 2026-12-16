@@ -17,6 +17,8 @@ Data.Stack:
 Data.Stack.Pretty:
   changed  render :: Show a => Stack a -> String
        to  render :: Show a => String -> Stack a -> String
+  changed  title :: (Show a, Show b) => a -> b -> String
+       to  title :: (Show b, Show a) => a -> b -> String
 
 Instances:
   removed  instance Eq a => Eq (Stack a)

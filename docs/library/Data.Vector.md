@@ -17,6 +17,8 @@ foreign import go type "[]" Vector a
 instance Each (Vector a) (Vector b) a b  -- in Control.Lens
 instance Ixed (Vector a) Int a  -- in Control.Lens
 instance TraversableWithIndex Int Vector  -- in Control.Lens
+instance FromJson a => FromJson (Vector a)  -- in Data.Json
+instance ToJson a => ToJson (Vector a)  -- in Data.Json
 instance Eq a => Eq (Vector a)
 instance Foldable Vector
 instance Functor Vector

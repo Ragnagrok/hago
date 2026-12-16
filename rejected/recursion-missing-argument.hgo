@@ -1,0 +1,7 @@
+-- expects: Hint: a function is not its result: is an argument missing?
+count n xs = case xs of
+  [] -> n
+  _ : rest -> count (n + 1)
+
+main :: IO ()
+main = print (count 0 [1, 2])

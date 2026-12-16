@@ -1,0 +1,40 @@
+-- Tests that end the program they run in, after which the others still run.
+module EndsTest where
+
+import Control.Concurrent
+import System.Exit
+import Test.QuickCheck
+
+before :: Property
+before = length [1, 2, 3 :: Int] === 3
+
+-- A value computed when it is tested, not when the program starts.
+computed :: Property
+computed = div 1 (length (words "")) === 1
+
+exits :: Property
+exits = ioProperty $ do
+  putStrLn "about to exit"
+  _ <- exitWith (ExitFailure 3)
+  pure True
+
+exitsWell :: Int -> Property
+exitsWell n = ioProperty (if n > 5 then exitSuccess else pure (n <= 5))
+
+deep :: Int -> Int
+deep n = if n < 0 then 0 else 1 + deep (n + 1)
+
+overflows :: Property
+overflows = deep 0 === 0
+
+thread :: Property
+thread = ioProperty $ do
+  _ <- forkIO (print (div 1 (length (words ""))))
+  threadDelay 5000000
+  pure True
+
+waits :: Property
+waits = ioProperty (newEmptyMVar >>= \v -> takeMVar v :: IO Bool)
+
+after :: Int -> Property
+after n = n + 0 === n

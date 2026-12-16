@@ -1,0 +1,5 @@
+-- expects: in twice: type mismatch: expected [a], got a
+twice x = x : x
+
+main :: IO ()
+main = print (twice 1)

@@ -1,0 +1,4 @@
+module Colour where
+
+data Colour = Red | Green
+  deriving (Eq, Show, Read)

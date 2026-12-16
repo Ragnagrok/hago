@@ -1,0 +1,94 @@
+{-# LANGUAGE AllowAmbiguousTypes, ExplicitForAll, InstanceSigs, ScopedTypeVariables, TypeApplications #-}
+-- A forall at the start of a signature, as code written for GHC has where it
+-- uses scoped type variables or type arguments: it gives the order of the
+-- arguments and its variables are in scope in the definition, at the top, in
+-- a class, in an instance, in a local definition and in a constructor's
+-- signature.
+import Control.Lens
+
+-- the order of the type arguments is the forall's, not the context's
+convert :: forall a b. (Show b, Read a) => b -> Maybe a
+convert = read . show
+
+pair :: forall b a. a -> b -> (a, b)
+pair x y = (x, y)
+
+class Named a where
+  name :: String
+  describe :: forall t. Show t => a -> t -> String
+  describe _ x = name @a ++ " " ++ go x
+    where
+      go :: t -> String
+      go = show
+  renamed :: forall b a'. (Named b) => a -> a' -> (String, a')
+  renamed _ y = (name @a ++ name @b, y)
+
+instance Named Int where
+  name = "Int"
+
+instance Named a => Named [a] where
+  name = "[" ++ name @a ++ "]"
+
+size :: forall a. Named a => Int
+size = length (unpack (name @a))
+
+-- a and b are the ones of the signature around; c is new
+twice :: forall a b. (Ord a, Show b) => [a] -> b -> ([a], String)
+twice xs y = (go xs, sh 'x')
+  where
+    go :: [a] -> [a]
+    go (z : zs) | z > first = z : go zs
+    go _ = []
+    first :: a
+    first = minimum' xs
+    sh :: forall c. Show c => c -> String
+    sh c = show c ++ other y
+    other :: b -> String
+    other = show
+    minimum' :: [a] -> a
+    minimum' = \case
+      [z] -> z
+      z : zs -> min z (minimum' zs)
+      [] -> minimum' xs
+
+-- a forall in a local signature hides the a around it
+shadow :: forall a. a -> (a, Int)
+shadow x = (same x, same 3)
+  where
+    same :: forall a. a -> a
+    same y = y
+
+kind :: forall f a. Functor f => f a -> f Int
+kind = fmap (const 1)
+
+both' :: forall c a b. Lens (a, c) (b, c) a b
+both' = _1
+
+data Some a where
+  Some :: forall b a. Show b => a -> b -> Some a
+
+newtype Box a = Box a
+instance Functor Box where
+  fmap :: forall x y. (x -> y) -> Box x -> Box y
+  fmap f (Box a) = Box (g a)
+    where
+      g :: x -> y
+      g = f
+instance Show a => Show (Box a) where
+  show :: Box a -> String
+  show (Box a) = inner a
+    where
+      inner :: a -> String
+      inner = show
+main :: IO ()
+main = do
+  print (convert @Int 12, convert @Double @Int 3)
+  print (pair @Char @Int 1 'c')
+  print (describe [3] True, renamed @Int @[Int] 4 'z')
+  print (size @[Int])
+  print (twice [3, 1, 2] 'y')
+  print (shadow 'c')
+  print (kind @Maybe @Char (Just 'c'))
+  print (over both' show (1, 'c'))
+  print (case Some @Bool @Int 3 True of Some a b -> show a ++ show b)
+  print (fmap (+ 1) (Box 1))

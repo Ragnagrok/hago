@@ -1,35 +1,126 @@
--- Asking web servers for pages, with Go's net/http: get and post, with the
--- whole answer read. An error is a failure to reach the server; an answer
--- with any status, 404 included, is a Response.
-module Network.HTTP (Response (..), bodyBytes, get, post, postBytes) where
+-- Asking web servers for pages, with Go's net/http: get and post, and send
+-- for any other request, with the whole answer read. An error is a failure
+-- to reach the server; an answer with any status, 404 included, is a
+-- Response. Import it qualified: import qualified Network.HTTP as HTTP.
+--
+--   HTTP.get "https://example.com" >>= either putStrLn (\r -> putStr r.body)
+--
+--   HTTP.send (HTTP.withHeader "Authorization" ("Bearer " ++ token)
+--     (HTTP.withBody "application/json" (encode task) (HTTP.request "PUT" url)))
+--
+-- There is no limit of time: System.Timeout's timeout, around any of them,
+-- puts one. Network.HTTP.Server has the server, with these same Request and
+-- Response.
+module Network.HTTP
+  ( get, post, postBytes, send
+  , Request (..), request, withBody
+  , Response (..), header, withHeader, bodyBytes
+  , Origin, Source (..), Exchange
+  ) where
 
 import Data.ByteString (ByteString, encodeUtf8)
+import Data.List (find, sort)
 
-data Response = Response {status :: Int, body :: String}
-  deriving (Eq, Show)
+-- What is asked for: request makes one. The url is a whole one for send, and
+-- for a server what comes after the host, "/tasks?done=yes". The names of
+-- headers are the same in capitals or not. The origin is what a server knows
+-- besides, as the route that took the request, for Network.HTTP.Server's
+-- functions.
+data Request = Request
+  { method  :: String
+  , url     :: String
+  , headers :: Lazy [(String, String)]
+  , body    :: String
+  , origin  :: Origin
+  }
 
-foreign import go type "rt_HttpResponse" GoResponse
-foreign import go "rt_httpGet" goGet :: String -> IO (Either String GoResponse)
-foreign import go "rt_httpPost" goPost :: String -> String -> String -> IO (Either String GoResponse)
-foreign import go "rt_httpPostBytes" goPostBytes :: String -> String -> ByteString -> IO (Either String GoResponse)
-foreign import go ".Status" goStatus :: GoResponse -> Int
-foreign import go ".Body" goBody :: GoResponse -> String
+-- What is answered. The source is Body, except for the streams and files a
+-- server sends, which have an empty body: see Network.HTTP.Server.
+data Response = Response
+  { status  :: Int
+  , headers :: [(String, String)]
+  , body    :: String
+  , source  :: Source
+  }
 
-response :: GoResponse -> Response
-response r = Response {status = goStatus r, body = goBody r}
+-- Where what a server sends comes from: the body, or what writes it, given
+-- the status and the headers.
+data Source = Body | Written (Int -> [(String, String)] -> Exchange -> IO ())
+
+foreign import go type "*rt_httpOrigin" Origin
+foreign import go "rt_httpNowhere" nowhere :: Origin
+
+-- A connection with a client that waits for its answer.
+foreign import go type "*rt_httpExchange" Exchange
+
+instance Show Request where
+  showsPrec d r = showParenString (d > 10)
+    ("Request {method = " ++ show r.method ++ ", url = " ++ show r.url ++ ", headers = " ++ show r.headers
+      ++ ", body = " ++ show r.body ++ "}")
+
+-- By what they ask, whatever the order of the headers.
+instance Eq Request where
+  a == b = a.method == b.method && a.url == b.url && a.body == b.body && sort a.headers == sort b.headers
+
+instance Show Response where
+  showsPrec d r = showParenString (d > 10)
+    ("Response {status = " ++ show r.status ++ ", headers = " ++ show r.headers ++ ", body = " ++ sent ++ "}")
+    where
+      sent = case r.source of
+        Body -> show r.body
+        Written _ -> "<written as it is sent>"
+
+-- By what they say, whatever the order of the headers. One that is written as
+-- it is sent is equal to none.
+instance Eq Response where
+  a == b = case (a.source, b.source) of
+    (Body, Body) -> a.status == b.status && a.body == b.body && sort a.headers == sort b.headers
+    _ -> False
+
+foreign import go "rt_httpDo" goDo
+  :: String -> String -> [(String, String)] -> ((String, String) -> String) -> ((String, String) -> String) -> String
+  -> (String -> String -> (String, String)) -> (Int -> [(String, String)] -> String -> Response) -> IO (Either String Response)
+
+-- request method url, with no headers and no body. A field changes it, as in
+-- (request "DELETE" url) {body = "all"}.
+request :: String -> String -> Request
+request method url = Request {method = method, url = url, headers = [], body = "", origin = nowhere}
+
+-- withBody contentType content
+withBody :: String -> String -> Request -> Request
+withBody contentType content r = withHeader "Content-Type" contentType (r {body = content})
+
+-- Makes the request, and gives the answer. One that sends somewhere else
+-- (301, 302, 303, 307, 308) is followed, as Go and browsers do, up to ten.
+send :: Request -> IO (Either String Response)
+send r = goDo r.method r.url r.headers fst snd r.body (,) answered
+  where answered status headers content = Response {status = status, headers = headers, body = content, source = Body}
 
 get :: String -> IO (Either String Response)
-get url = fmap (fmap response) (goGet url)
-
--- The body in bytes, as the server sent it: an image, a compressed file. It
--- is not a copy.
-bodyBytes :: Response -> ByteString
-bodyBytes r = encodeUtf8 r.body
+get url = send (request "GET" url)
 
 -- post url contentType body
 post :: String -> String -> String -> IO (Either String Response)
-post url contentType content = fmap (fmap response) (goPost url contentType content)
+post url contentType content = send (withBody contentType content (request "POST" url))
 
 -- post, with a body in bytes.
 postBytes :: String -> String -> ByteString -> IO (Either String Response)
-postBytes url contentType content = fmap (fmap response) (goPostBytes url contentType content)
+postBytes url contentType content = goBytes content >>= post url contentType
+
+foreign import go "rt_httpText" goBytes :: ByteString -> IO String
+
+-- The header with that name, of a Request or a Response, or the first of
+-- them if there are several.
+header :: { headers :: [(String, String)] } r => String -> r -> Maybe String
+header name r = fmap snd (find (sameName name . fst) r.headers)
+
+foreign import go "rt_httpSameName" sameName :: String -> String -> Bool
+
+-- With the header, instead of what it had under that name.
+withHeader :: { headers :: [(String, String)] } r => String -> String -> r -> r
+withHeader name value r = r {headers = (name, value) : filter (not . sameName name . fst) r.headers}
+
+-- The body in bytes, as it was sent: an image, a compressed file. It is not
+-- a copy.
+bodyBytes :: { body :: String } r => r -> ByteString
+bodyBytes r = encodeUtf8 r.body

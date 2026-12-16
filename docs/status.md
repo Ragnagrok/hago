@@ -20,7 +20,8 @@ added since, what fits a strict language compiled by specialisation.
 - `class` with superclasses, default methods and constrained methods, `instance` with contexts,
   classes over types and over type constructors, classes with several parameters and a
   functional dependency, methods with type variables of their own, `FlexibleInstances` without
-  overlap, `StandaloneDeriving`, all compiled by specialisation, with no dictionaries at run
+  overlap, `StandaloneDeriving`, `deriving newtype` and `deriving via` for any
+  class, all compiled by specialisation, with no dictionaries at run
   time ([Type classes](guide/03-type-classes.md)). `Int`, `Integer` (any size, Go's
   `*big.Int`), `Double`, `Float` (Go's `float32`, what graphics libraries take), `Char`,
   `String`, `Bool`, and `Int8` to `Word64`.
@@ -29,7 +30,8 @@ added since, what fits a strict language compiled by specialisation.
   functions, and every pattern match checked to cover every value
   ([A hierarchy without Haskell's mistakes](guide/05-the-class-hierarchy.md)).
 - Haskell 2010's literals, with GHC2021's: numbers in hexadecimal (`0xFF`), octal (`0o17`),
-  binary (`0b1010`) and with underscores (`1_000_000`); every escape (`'\SOH'`, `'\^A'`,
+  binary (`0b1010`) and with underscores (`1_000_000`), floating-point ones in hexadecimal
+  (`0x1.8p3`); every escape (`'\SOH'`, `'\^A'`,
   `'\o101'`, `\&`), gaps in strings, and strings over several lines in `"""`, as GHC 9.12's
   `MultilineStrings`. Types with no constructors (`data Void`), a `case` with no alternatives
   over one, and `deriving` for them. Bang patterns, which change nothing. GHC2021's `\case`,
@@ -38,8 +40,10 @@ added since, what fits a strict language compiled by specialisation.
   argument (`when c do ...`, `forM_ xs \x -> ...`), and `import M qualified as N`. A
   `{-# LANGUAGE #-}` pragma may name the extensions Hago has anyway (`BangPatterns`,
   `LambdaCase`, `TupleSections`, `MultiWayIf`, `BlockArguments`, `FlexibleInstances`,
-  `StandaloneDeriving`, `EmptyCase`, `NumericUnderscores`, `MultilineStrings`,
-  `OverloadedRecordDot`, `StrictData` and others); any other is refused.
+  `StandaloneDeriving`, `DerivingStrategies`, `GeneralizedNewtypeDeriving`, `DerivingVia`,
+  `EmptyCase`, `NumericUnderscores`, `MultilineStrings`, `OverloadedRecordDot`,
+  `TypeApplications`, `ScopedTypeVariables`, `ExplicitForAll`, `HexFloatLiterals`, `StrictData`
+  and others); any other is refused.
 - `show` of a `Char` or a `String` writes Haskell's escapes (`'\SOH'`, `"\SO\&H"`), and `read`
   reads them, but a character that can be printed stays as it is: `show "ñandú"` is
   `"ñandú"`, where GHC gives `"\241and\250"`. `deriving` asks nothing of a parameter no field
@@ -54,7 +58,11 @@ added since, what fits a strict language compiled by specialisation.
 - A local signature, or a type annotation, is as general as it says, as in Haskell 2010; and a
   type variable in it may also be the one of that name in the signature around it, as with
   GHC's `ScopedTypeVariables`, without a `forall`: `go :: [a] -> [a]` can use an `x :: a` of
-  the function it is in.
+  the function it is in. A `forall` at the start of a signature is accepted, and gives the order
+  of the type arguments. An instance may give its methods' signatures (`InstanceSigs`).
+- Type arguments (`read @Int`, `maxBound @Int`, `traverse @[] @Maybe`), in GHC's order, for
+  every name with a signature and for constructors
+  ([Type arguments](guide/03-type-classes.md#type-arguments)).
 - Records read with a dot, whose fields are not functions, and functions over every record
   with a field; `Control.Lens` with every optic of the lens library by name, and `#name` for
   the lens of a field ([Records and lenses](guide/07-records-and-lenses.md)).
@@ -64,8 +72,11 @@ added since, what fits a strict language compiled by specialisation.
 - Modules with export and import lists, compiled separately with a cache, and packages that are
   Go modules, with `hago diff` to say what a new version changed
   ([Modules and packages](guide/08-modules-and-packages.md)).
-- `foreign import go`, and `foreign import go type` ([Calling Go](guide/12-calling-go.md)).
-- Threads, MVars, Go's channels and `select`, `async`, and `parMap`
+- `foreign import go`, and `foreign import go type` ([Calling Go](guide/12-calling-go.md)); and
+  `foreign import go embed`, which puts files in the program, as Go's `//go:embed`
+  ([Files inside the program](guide/12-calling-go.md#files-inside-the-program)).
+- Threads, MVars, Go's channels and `select`, `async`, and `parMap`; and cancellation through
+  Go's `context`: what loses a `race` or takes longer than its `timeout` stops where it waits
   ([Concurrency](guide/14-concurrency.md)).
 - Cleanups that run when an action fails or the program exits (`bracket`, `finally`), and
   `try` to stop a failure ([Failures and cleanup](guide/13-failures-and-cleanup.md)).
@@ -76,6 +87,13 @@ added since, what fits a strict language compiled by specialisation.
 - Files and directories (`System.Directory`, `System.FilePath`), and bytes (`Data.ByteString`,
   over Go's `[]byte`), for files, handles, hashes and HTTP bodies that are not text
   ([The standard library](guide/09-the-standard-library.md)).
+- JSON (`Data.Json`), with `deriving (ToJson, FromJson)`, decoders by hand and errors that say
+  where in the document ([JSON](guide/09-the-standard-library.md#json)), and CSV (`Data.Csv`),
+  a row at a time for large files ([CSV](guide/09-the-standard-library.md#csv)).
+- HTTP: a client (`Network.HTTP`), and a server over Go's `net/http` (`Network.HTTP.Server`),
+  with the routes of Go 1.22, files, streams, limits by default, handlers that are functions and
+  stop when who asked goes away, and tests without a network
+  ([HTTP servers](guide/17-http-servers.md)).
 - From Go's runtime: symbols compared by pointer (`Data.Symbol`), functions that remember their
   results only while they are in use (`Data.Memo`), and profiles of the processor's time, which
   `hago run` also builds for ([Profiles](guide/16-performance.md#profiles)).
@@ -83,9 +101,11 @@ added since, what fits a strict language compiled by specialisation.
   sequences, parser combinators, a pretty printer, regular expressions, time, hashes, HTTP,
   QuickCheck, random numbers and more ([The standard library](guide/09-the-standard-library.md),
   and [the reference](library/README.md)).
-- Tools: `hago build`, `run`, `check`, `repl`, `fmt`, `doc` and `diff`, and a VS Code extension
-  ([Using it](guide/02-using-it.md)). Errors quote the line, mark the place and say what to do;
-  a hole says what fits there. Every line of the Go says which line of the source it comes
+- Tools: `hago build`, `run`, `check`, `test`, `repl`, `fmt`, `doc` and `diff`, and a VS Code
+  extension ([Using it](guide/02-using-it.md)). `hago test` finds a project's QuickCheck
+  properties by their type and runs them. Errors quote the line, mark the place and say what to
+  do; a hole says what fits there; a warning says where an orphan instance is. Every line of the
+  Go says which line of the source it comes
   from, so failures, traces and profiles point at the `.hgo` files.
 - Strict code at concrete types runs as the Go one would write by hand, and most of the
   programs measured against GHC with `-O2` take the same time or less
@@ -93,22 +113,12 @@ added since, what fits a strict language compiled by specialisation.
 
 ## What is next
 
-Ideas, not decided ([the comparison](compare.md) says what each would take):
+For later ([the comparison](compare.md) says what each would take):
 
-- **Language:** `deriving newtype` and `deriving via` (generated by wrapping and unwrapping,
-  which specialisation erases, for a `data` of one field too); `TypeApplications`
-  (`read @Int`); hexadecimal floating-point literals; a warning for orphan instances;
-  anonymous records (they need structural types: large); type families (low, while functional
-  dependencies cover mtl); literate Haskell (low).
-- **Go:** `foreign export`, to use Hago as a Go library and through `go:wasmexport`;
-  cancellation through `context`, so that `race` tells the action that loses to stop;
-  `//go:embed` behind an `embedFile`; cross compiling, which is passing `GOOS` and `GOARCH` to
-  `go build`.
-- **Library:** a persistent `Data.HashMap` (a HAMT over `maphash`), a priority queue,
-  `Data.Json` over `encoding/json/jsontext`, CSV, an HTTP server with Go 1.22's routes,
-  `log/slog`, `uuid`, HMAC and Ed25519, `strings`' iterators as `Iter String`; and a
-  `hago test`, which could run each test in a bubble of `testing/synctest`, where
-  `threadDelay` takes no time.
+- **Go:** `foreign export`, to use Hago as a Go library and through `go:wasmexport`.
+- **Library:** a priority queue; a persistent `Data.HashMap` (a HAMT over `maphash`), if it
+  measures faster than `Data.Map`; `strings`' iterators as `Iter String`; `log/slog`; HMAC and
+  Ed25519; `uuid`, once the oldest Go supported has it (1.27).
 
 ## Limits of what there is
 
@@ -118,10 +128,11 @@ Ideas, not decided ([the comparison](compare.md) says what each would take):
 - **A class with several parameters needs one functional dependency,** from one of them to all
   the others, which chooses the instance ([Type classes](guide/03-type-classes.md)).
 - **Some local definitions stay monomorphic:** values (as with Haskell's monomorphism
-  restriction, so they are computed once), and functions with constraints on the types of the
-  function around them, whose dictionaries belong to that function. And a local function calls
-  itself at one type, even with a signature: one that takes a `b` and calls itself with a
-  `Char` is refused, which at the top level it is not.
+  restriction, so they are computed once), and functions without a signature that have
+  constraints on the types of the function around them: with a signature they are as general as
+  it says, unless one constraint is on a type of each (`MonadState a m`, with the `a` around).
+  And a local function calls itself at one type, even with a signature: one that takes a `b` and
+  calls itself with a `Char` is refused, which at the top level it is not.
 - **A polymorphic value used inside a generic function is recomputed there,** at that
   function's type variable. At concrete types it is computed once.
 - **`Lazy` is a real type,** and laziness only reaches where the types carry it:
@@ -157,7 +168,16 @@ Ideas, not decided ([the comparison](compare.md) says what each would take):
   range of `Int` ([A hierarchy without Haskell's mistakes](guide/05-the-class-hierarchy.md)).
 - **Exceptions with types, and from other threads.** A failure is a bug and has a message; an
   error with a type is a value. Go cannot stop a goroutine from outside, so there is no
-  `killThread`, `timeout` or `mask` ([Failures and cleanup](guide/13-failures-and-cleanup.md)).
+  `killThread`, and no `mask`: a thread is told to stop, and does where it waits
+  ([Cancellation](guide/14-concurrency.md#cancellation)).
+- **Anonymous records** (decided 2026-12-16). They need types compared by their shape, which
+  touches inference, errors, classes and the Go; functions over every record with a field are
+  there ([Records and lenses](guide/07-records-and-lenses.md)).
+- **Type families** (decided 2026-12-16). Functional dependencies say what they are mostly used
+  for, and two ways of saying it, with errors among Haskell's hardest, are too many.
+- **Literate Haskell** (decided 2026-12-16). A Markdown file whose code is checked, as the
+  book's chapters are, is already a program inside its explanation.
+- **A `hago build --target`** (decided 2026-12-16). `GOOS` and `GOARCH` given to `go build` do it.
 - **What of Haskell 2010 Hago leaves out** (decided 2026-12-05, after the audit): irrefutable
   patterns `~p` (laziness is `Lazy`); `default (...)` declarations (the defaults are `Int` and
   `Double`); datatype contexts (deprecated in Haskell too); modules that import each other (Go

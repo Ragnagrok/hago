@@ -46,8 +46,8 @@ main = do
   ends, fails or exits, innermost first, as Go's `defer` does; `onException` only when it fails
   or exits, as Zig's `errdefer`, to undo what is half done. A cleanup that fails while a failure
   passes reports both: `error: the first (and then, while cleaning up: the second)`.
-- **`try` stops a failure** and gives its message, as Go's `recover`: for a server, around each
-  request, and for a game, around each frame. A loop whose every round is inside one `try`
+- **`try` stops a failure** and gives its message, as Go's `recover`: for a game, around each
+  frame, and for a server, around each request, which [the library's](17-http-servers.md) does. A loop whose every round is inside one `try`
   grows the stack, as a recursion that is not a tail call does, so the `try` goes around each
   round. `evaluate` computes a pure value when the action runs, inside the `try`.
 - **The actions are `Lazy`,** so in `try (print (div 1 0))` the division happens inside the
@@ -58,6 +58,15 @@ main = do
 - **A value whose computation failed is computed again** if it is needed again, and fails again;
   it is not left as a value defined in terms of itself. The cost of this, a `defer` in each
   thunk's computation, was 1% in a program that forces millions of them, within the noise.
+- **A thread that is cancelled** (it lost a `race`, or took longer than its `timeout`: see
+  [Cancellation](14-concurrency.md#cancellation)) runs its cleanups on the way out as if it had
+  failed, and as with `exitWith`, `try` does not stop it: a loop around a `try` would otherwise
+  go on for ever, failing each time it waits. **Nothing cancels a cleanup,** so it can wait, to
+  close a connection or put back what it took; one that may wait for long can have a `timeout`
+  of its own. This is Go's `context.WithoutCancel`, and takes the place of GHC's `mask`, which
+  Hago does not need: a thread is cancelled only where it waits, so never between acquiring a
+  resource and the `bracket` that releases it.
 - **There are no types of exceptions, no `throwIO` and no exceptions from other threads.** Go
-  cannot stop a goroutine from outside, so there is no `killThread`, `timeout` or `mask`. A
-  failure is raised with `error`, and an error with a type is a value.
+  cannot stop a goroutine from outside, so there is no `killThread`: a thread is told to stop,
+  and does where it waits. A failure is raised with `error`, and an error with a type is a
+  value.

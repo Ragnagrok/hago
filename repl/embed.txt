@@ -1,0 +1,16 @@
+hago> foreign import go embed "examples/embed-files/site/index.txt" index :: String
+hago> index
+"ok\n"
+hago> foreign import go embed "examples/embed-files/site/indx.txt" other :: String
+<interactive>:1:25: in other: there is no file examples/embed-files/site/indx.txt in the current directory
+  |
+1 | foreign import go embed "examples/embed-files/site/indx.txt" other :: String
+  |                         ^
+
+Did you mean examples/embed-files/site/index.txt?
+hago> :load examples/embed-files.hgo
+loaded examples/embed-files.hgo
+hago> length (lines page)
+2
+hago> map fst texts
+["embed-files/site/index.txt","embed-files/site/style.css"]

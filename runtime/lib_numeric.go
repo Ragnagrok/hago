@@ -32,3 +32,14 @@ func rt_floatExponent(x float64, bits int) int {
 	_, e := rt_floatToDigits(x, bits)
 	return e
 }
+
+// A number in hexadecimal as GHC's showHFloat writes it: Go's, but that its
+// exponent has no plus and no leading zeros, except in 0x0p+0.
+func rt_floatHex(x float64, bits int) string {
+	mant, exp, _ := rt_strings.Cut(rt_strconv.FormatFloat(x, 'x', -1, bits), "p")
+	e, _ := rt_strconv.Atoi(exp)
+	if x == 0 {
+		return mant + "p+0"
+	}
+	return mant + "p" + rt_strconv.Itoa(e)
+}

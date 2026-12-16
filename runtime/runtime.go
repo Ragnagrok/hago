@@ -50,6 +50,25 @@ func rt_nilTail[T any]() *rt_thunk[List[T]] {
 	return (*rt_thunk[List[T]])(rt_unsafe.Pointer(&rt_nilTailThunk))
 }
 
+// The list of some values, and then what end is, which is computed.
+func rt_listOf[T any](vs []T, end *rt_thunk[List[T]]) List[T] {
+	var l List[T]
+	for i := len(vs) - 1; i >= 0; i-- {
+		cell := &struct {
+			c Cons[T]
+			t rt_thunk[List[T]]
+		}{c: Cons[T]{F0: vs[i]}}
+		if l == nil {
+			cell.c.F1 = end
+		} else {
+			cell.t.v, cell.t.state = l, 2
+			cell.c.F1 = &cell.t
+		}
+		l = &cell.c
+	}
+	return l
+}
+
 // The tail f makes of another list, which is computed first: f(on.force())
 // suspended, as each cell of map f xs has. on is kept where the list will be,
 // so the closure holds only what else f uses, and none is allocated when that
@@ -201,17 +220,24 @@ func rt_end(r any) {
 	if e, ok := r.(rt_exit); ok {
 		rt_os.Exit(e.status)
 	}
+	rt_report("", r)
+	rt_os.Exit(1)
+}
+
+// Says a failure on standard error, and where it happened; what it was doing
+// goes before the reason.
+func rt_report(doing string, r any) {
 	at := ""
 	if f, ok := r.(rt_failure); ok {
 		r, at = f.value, f.at
 	} else {
 		at = rt_failedAt()
 	}
-	rt_fmt.Fprintln(rt_os.Stderr, "error:", r)
+	text := "error: " + doing + rt_fmt.Sprintln(r)
 	if at != "" {
-		rt_fmt.Fprintln(rt_os.Stderr, "  at", rt_relative(at))
+		text += "  at " + rt_relative(at) + "\n"
 	}
-	rt_os.Exit(1)
+	rt_os.Stderr.WriteString(text)
 }
 
 // A place file:line or file:line:column, with the file relative to the
@@ -244,27 +270,69 @@ func (f rt_failure) String() string { return rt_fmt.Sprint(f.value) }
 // on, through the Go code in between, to the Hago code that called Go, as a
 // failure inside that code would, so that its cleanups run and its try can
 // stop it, when that code is below on this goroutine: one Hago started
-// (main's, or a thread's). On a goroutine Go started (a net/http handler's),
+// (main's, or a thread's). On a goroutine Go started (a time.AfterFunc's),
 // there is none, and the program ends, as with a thread.
 func rt_calledBack() {
 	r := recover()
 	if r == nil {
 		return
 	}
-	if !rt_startedByHago() {
+	if _, ok := r.(rt_cancelled); !ok && !rt_startedByHago() {
+		if rt_onlyThread(r) {
+			return
+		}
 		rt_end(r)
 	}
-	if _, ok := r.(rt_exit); ok {
-		panic(r)
-	}
-	if _, ok := r.(rt_failure); !ok {
-		r = rt_failure{r, rt_failedAt()}
-	}
-	panic(r)
+	panic(rt_placed(r))
 }
 
-// Whether this goroutine is main's or a thread's: what it started from.
+// The failure of writing to who went away, as a server's client does when it
+// likes. It is one as any other, which try stops, but on a thread where nothing
+// does, it ends the thread and not the program: or whoever is connected could
+// end a server.
+type rt_left struct {
+	who any
+	why string
+}
+
+func (l rt_left) String() string { return l.why }
+
+func rt_leftOf(r any) (rt_left, bool) {
+	if f, ok := r.(rt_failure); ok {
+		r = f.value
+	}
+	l, ok := r.(rt_left)
+	return l, ok
+}
+
+// Whether what was stopped ends only the thread, which is then said.
+func rt_onlyThread(r any) bool {
+	_, ok := rt_leftOf(r)
+	if ok {
+		rt_report("a thread ended, and the program goes on: ", r)
+	}
+	return ok
+}
+
+// What was stopped, with the place it happened if it is a failure that does
+// not know it, to go on from somewhere else.
+func rt_placed(r any) any {
+	switch r.(type) {
+	case nil, rt_exit, rt_cancelled, rt_failure:
+		return r
+	}
+	return rt_failure{r, rt_failedAt()}
+}
+
+// Whether this goroutine is main's or a thread's: what it started from. One
+// of net/http's is a thread while it answers a request (lib_http_server.go).
 func rt_startedByHago() bool {
+	return rt_onStack("main.main", "main.init", "main.rt_runThread", "main.rt_httpHandle")
+}
+
+// Whether one of these functions is running below on this goroutine. Not a
+// closure made in one, as main.main.func1, which Go may call from another.
+func rt_onStack(names ...string) bool {
 	pcs := make([]uintptr, 256)
 	n := rt_runtime.Callers(0, pcs)
 	for n == len(pcs) && len(pcs) < 1<<20 {
@@ -274,7 +342,9 @@ func rt_startedByHago() bool {
 	frames := rt_runtime.CallersFrames(pcs[:n])
 	for {
 		f, more := frames.Next()
-		if f.Function == "main.main" || rt_strings.HasPrefix(f.Function, "main.init") || rt_strings.HasPrefix(f.Function, "main.rt_forkIO.") {
+		// generic, or one of several init
+		name := rt_strings.TrimRight(rt_strings.TrimSuffix(f.Function, "[...]"), ".0123456789")
+		if rt_slices.Contains(names, name) {
 			return true
 		}
 		if !more {
@@ -292,7 +362,7 @@ func rt_failedAt() string {
 	frames := rt_runtime.CallersFrames(pcs[:rt_runtime.Callers(3, pcs)])
 	for {
 		f, more := frames.Next()
-		if rt_strings.HasSuffix(f.File, ".hgo") && !rt_strings.HasPrefix(f.File, "<hago>") {
+		if rt_strings.HasSuffix(f.File, ".hgo") && !rt_strings.Contains(f.File, "<hago>/") {
 			return f.File + ":" + rt_strconv.Itoa(f.Line)
 		}
 		if !more {
@@ -304,6 +374,12 @@ func rt_failedAt() string {
 // exitWith is a panic that only rt_failed stops, so that what finally and
 // bracket clean up is cleaned up on the way out, and that try lets through.
 type rt_exit struct{ status int }
+
+// What stops a thread whose context ended (concurrent.go): as exitWith's, it
+// runs the cleanups, and try lets it through.
+type rt_cancelled struct{}
+
+func (rt_cancelled) String() string { return "the thread was cancelled" }
 
 // exitWith, at any type: it never returns.
 func rt_exitAny[T any](status int) T { panic(rt_exit{status}) }
@@ -356,7 +432,7 @@ var rt_stdinMu rt_sync.Mutex
 // so that the transcript shows it.
 func rt_newStdin() *rt_bufio.Reader {
 	if rt_os.Getenv("HAGO_REPL_INPUT") == "" {
-		return rt_bufio.NewReader(rt_os.Stdin)
+		return rt_bufio.NewReader(rt_stdinFile)
 	}
 	return rt_bufio.NewReaderSize(&rt_replInput{}, 16)
 }
@@ -367,7 +443,7 @@ func (r *rt_replInput) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	n, err := rt_os.Stdin.Read(p[:1])
+	n, err := rt_stdinFile.Read(p[:1])
 	switch {
 	case n == 1 && p[0] == '\n':
 		rt_fmt.Print("stdin> " + string(r.line) + "\n")
@@ -383,8 +459,8 @@ func (r *rt_replInput) Read(p []byte) (int, error) {
 
 var rt_getLine IO[string] = func() IOStep[string] {
 	rt_stdinMu.Lock()
+	defer rt_stdinMu.Unlock()
 	s, _ := rt_stdin.ReadString('\n')
-	rt_stdinMu.Unlock()
 	return rt_done(rt_strings.TrimRight(s, "\r\n"))
 }
 
@@ -850,6 +926,12 @@ func rt_integerParse(s string) (*rt_big.Int, error) {
 		return nil, rt_fmt.Errorf("not an integer: %q", s)
 	}
 	return z, nil
+}
+
+// The decimal digits of a number written as 0xFF, 0o17 or 0b101.
+func rt_inDecimal(s string) string {
+	z, _ := new(rt_big.Int).SetString(s, 0)
+	return z.String()
 }
 
 var rt_notPlain = rt_errors.New("not a plain number")

@@ -1,0 +1,12 @@
+-- expects: so say where the new type goes: deriving newtype instance Container ...
+class Container f a | f -> a where
+  items :: f -> [a]
+
+instance Container [a] a where
+  items xs = xs
+
+newtype Bag = Bag [Int]
+  deriving newtype (Container Int)
+
+main :: IO ()
+main = pure ()

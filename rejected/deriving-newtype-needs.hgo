@@ -1,0 +1,6 @@
+-- expects: the instance Show [Int -> Int], which it would be taken from, needs Show (Int -> Int), which is not an instance
+newtype Steps = Steps [Int -> Int]
+  deriving newtype (Semigroup, Show)
+
+main :: IO ()
+main = pure ()

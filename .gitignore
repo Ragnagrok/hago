@@ -7,5 +7,4 @@ dist-newstyle/
 !packages/shapes/glue/*.go
 !packages/app/hago_packages.go
 !packages/diff/v2.0.0/doc.go
-.hago-run-*/
 fuzz/out/

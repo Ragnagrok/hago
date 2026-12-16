@@ -1,0 +1,61 @@
+-- deriving newtype where the wrapping is real: a newtype that contains
+-- itself, or that goes to a data type without its argument, is a struct in
+-- the Go, and its methods wrap and unwrap inside functions, lists, pairs,
+-- Maybe, Either, IO and Lazy, as the instance written by hand would.
+module Main where
+
+import Control.Monad.State
+
+class Ops a where
+  joined :: [a] -> a
+  pairs :: (a, Int) -> Maybe (a, [a])
+  choose :: Either a Int -> Int -> Either Int a
+  lazily :: Lazy a -> Int -> a
+  under :: (Maybe a -> [a]) -> [a]
+  act :: a -> IO [a]
+  apply3 :: (a -> Int -> a -> a) -> a -> a
+  nothing :: Int
+
+instance Ops [b] where
+  joined = concat
+  pairs (xs, n) = if n > length xs then Nothing else Just (xs, [take n xs, drop n xs])
+  choose e n = either Right Left e
+  lazily x n = if n > 0 then x else []
+  under f = f Nothing ++ f (Just [])
+  act xs = print (length xs) >> pure [xs, xs]
+  apply3 f x = f x 1 (f x 2 x)
+  nothing = 7
+
+-- contains itself: a struct in the Go
+newtype Rose = Rose [Rose]
+  deriving newtype (Ops)
+
+count :: Rose -> Int
+count (Rose rs) = 1 + sum (map count rs)
+
+data Free f a = Pure a | Free (f (Free f a))
+
+newtype App a = App (StateT Int IO a)
+  deriving newtype (Functor, Applicative, Monad, MonadState Int, MonadIO)
+
+-- App goes to a data type without its argument, so it is not erased
+runFree :: Free App a -> App a
+runFree f = case f of
+  Pure a -> pure a
+  Free m -> m >>= runFree
+
+main :: IO ()
+main = do
+  let a = Rose []
+      b = Rose [a, a]
+  print (count (joined [a, b, b]))
+  print (fmap (\(x, ys) -> (count x, map count ys)) (pairs (b, 1)))
+  print (either id count (choose (Left b) 1), either id count (choose (Right 5 :: Either Rose Int) 1))
+  print (count (lazily b 1), count (lazily (error "not computed") 0))
+  print (map count (under (maybe [a] (\x -> [x, b]))))
+  rs <- act b
+  print (map count rs)
+  print (count (apply3 (\(Rose x) n (Rose y) -> Rose (x ++ take n y)) b))
+  let App m = runFree (Free (App (modify (+ 1)) >> pure (Free (get >>= \n -> liftIO (print n) >> pure (Pure 'x')))))
+  r <- runStateT m 41
+  print r

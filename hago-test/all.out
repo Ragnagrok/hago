@@ -1,0 +1,90 @@
+MainTest.hgo:4:1: a test cannot import a program's Main: hago test makes a program with a main of its own
+  |
+4 | import Main
+  | ^^^^^^
+
+Move what it tests to a module, which the test and Main both import.
+FAIL MainTest.hgo
+ProgramTest.hgo: a test file is a module, so that hago test can import it: start it with
+  module ProgramTest where
+and leave main out
+FAIL ProgramTest.hgo
+BrokenTest.hgo:7:17: in wrong: type mismatch: expected Int, got String
+  |
+7 | wrong n = n === "n"
+  |                 ^
+
+This is the right side of ===:
+
+    (===) :: (Eq a, Show a) => a -> a -> Property
+FAIL BrokenTest.hgo
+ok   Data.ColourTest.shown   100 tests
+ok   Data.PaintTest.shown      100 tests
+ok   Data.PaintTest.fileHere   1 test
+ok   EndsTest.before           1 test
+FAIL EndsTest.computed         EndsTest.hgo:13
+     *** Failed! Exception: runtime error: integer divide by zero (after 1 test):
+     repeat it: hago test -seed 1 -run EndsTest.computed EndsTest.hgo
+about to exit
+FAIL EndsTest.exits       EndsTest.hgo:16
+     It ended the program, with status 3.
+     repeat it: hago test -seed 1 -run EndsTest.exits EndsTest.hgo
+FAIL EndsTest.exitsWell   EndsTest.hgo:22
+     It ended the program, with status 0.
+     repeat it: hago test -seed 1 -run EndsTest.exitsWell EndsTest.hgo
+fatal error: stack overflow
+  at EndsTest.hgo:25
+FAIL EndsTest.overflows   EndsTest.hgo:28
+     It ended the program, with status 2.
+     repeat it: hago test -seed 1 -run EndsTest.overflows EndsTest.hgo
+error: runtime error: integer divide by zero
+  at EndsTest.hgo:32
+FAIL EndsTest.thread      EndsTest.hgo:31
+     It ended the program, with status 1.
+     repeat it: hago test -seed 1 -run EndsTest.thread EndsTest.hgo
+fatal error: all goroutines are asleep - deadlock!
+FAIL EndsTest.waits       EndsTest.hgo:37
+     It ended the program, with status 2.
+     repeat it: hago test -seed 1 -run EndsTest.waits EndsTest.hgo
+ok   EndsTest.after            100 tests
+?    NoneTest   no tests: a test is a Property, or a function that gives one, that the module exports
+ok   QueueTest.sameOrder   100 tests
+ok   QueueTest.popNew      1 test
+ok   QueueTest.popOne      1 test
+FAIL QueueTest.sizeKept    QueueTest.hgo:24
+     *** Failed! Falsified (after 4 tests and 5 shrinks):
+     [0,0]
+     2 /= 1
+     repeat it: hago test -seed 1 -run QueueTest.sizeKept QueueTest.hgo
+FAIL QueueTest.last'       QueueTest.hgo:30
+     *** Failed! Falsified (after 1 test):
+     6
+     repeat it: hago test -seed 1 -run 'QueueTest.last'\''' QueueTest.hgo
+ok   QueueTest.answered    100 tests
+StartTest.hgo: failed before its tests could run:
+error: runtime error: integer divide by zero
+  at StartTest.hgo:8
+FAIL StartTest.hgo
+FAIL TypesTest.same          TypesTest.hgo:14
+     same :: (Eq a, Show a) => a -> a -> Property
+     It works at any type, so hago test does not know which values to give it. Write a
+     signature with the types to test it at, as Int.
+     If it only helps the tests, leave it out of what the module exports:
+       module TypesTest (fine) where
+FAIL TypesTest.noShow        TypesTest.hgo:17
+     There is no instance Show Colour, to show the Maybe Colour that makes it fail: add
+     deriving Show to Colour.
+     If it only helps the tests, leave it out of what the module exports:
+       module TypesTest (fine) where
+FAIL TypesTest.noArbitrary   TypesTest.hgo:20
+     There is no instance Arbitrary Shade, to make the [(Int, Shade)] it takes. Write
+     it, or take the argument with forAll, from a generator (Gen) of its own.
+     If it only helps the tests, leave it out of what the module exports:
+       module TypesTest (fine) where
+FAIL TypesTest.function      TypesTest.hgo:23
+     It takes a function, Int -> Int, and there are no random functions. Test it with
+     some by name, as examples.
+     If it only helps the tests, leave it out of what the module exports:
+       module TypesTest (fine) where
+ok   TypesTest.fine          100 tests
+12 of 22 failed, 4 files could not be tested

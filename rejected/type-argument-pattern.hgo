@@ -1,0 +1,10 @@
+-- expects: names what the pattern p matches, and a
+-- GHC binds a type variable so; in Hago a pattern's types are those of what
+-- it matches.
+item :: Maybe Int -> Int
+item m = case m of
+  Just @Int x -> x
+  Nothing -> 0
+
+main :: IO ()
+main = print (item (Just 1))

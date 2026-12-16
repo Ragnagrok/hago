@@ -1,0 +1,10 @@
+-- expects: in same, in go: the signature of go says that a can be any type, but here it is the type a of the signature around it
+-- without its forall, the a of go would be the one of same
+same :: forall a. a -> a
+same x = go x
+  where
+    go :: forall a. a -> a
+    go _ = x
+
+main :: IO ()
+main = print (same 1)

@@ -7,6 +7,7 @@
 package main
 
 import (
+	rt_context "context"
 	rt_fmt "fmt"
 	rt_os "os"
 	rt_reflect "reflect"
@@ -16,6 +17,15 @@ import (
 	rt_syscall "syscall"
 	rt_time "time"
 	rt_unsafe "unsafe"
+)
+
+// What the compiler says of each program: whether it uses what cancels a
+// thread (cancels, in CodeGen.hs), without which nothing looks for a
+// context; and whether Go code may call its functions from goroutines of its
+// own.
+const (
+	rt_cancels    = true
+	rt_calledByGo = true
 )
 
 // --- runtime ---
@@ -140,16 +150,592 @@ func init() {
 }
 
 // Threads. A failure in any of them ends the program, as in the main one.
-func rt_forkIO(m IO[struct{}]) {
-	go func() {
-		defer rt_failed()
-		rt_run(m)
+func rt_forkIO(m IO[struct{}]) { go rt_runThread(func() { rt_run(m) }) }
+
+// What every thread starts from, by which rt_startedByHago knows it: under
+// no context, where a new goroutine is under the one of who starts it.
+func rt_runThread(body func()) {
+	defer func() {
+		if r := recover(); r != nil && !rt_onlyThread(r) {
+			rt_end(r)
+		}
 	}()
+	rt_shield()
+	body()
 }
 
-func rt_threadDelay(micros int) { rt_time.Sleep(rt_time.Duration(micros) * rt_time.Microsecond) }
+func rt_threadDelay(micros int) {
+	s := rt_listen()
+	if s == nil {
+		rt_time.Sleep(rt_micros(micros))
+		return
+	}
+	timer := rt_time.NewTimer(rt_micros(micros))
+	select {
+	case <-timer.C:
+	case <-s.Done():
+		s.stop()
+		<-timer.C
+	}
+}
 
-func rt_yield() { rt_runtime.Gosched() }
+// So many microseconds, or as many as a Duration holds.
+func rt_micros(n int) rt_time.Duration {
+	return rt_time.Duration(min(n, (1<<63-1)/1000)) * rt_time.Microsecond
+}
+
+func rt_yield() {
+	rt_listen()
+	rt_runtime.Gosched()
+}
+
+// Cancellation.
+//
+// A thread may run under a context, Go's, whose end tells it to stop: an
+// action of race or timeout does. What waits asks for it (rt_listen) and
+// waits for its end too; then the thread stops, which is a panic that runs
+// the cleanups and that try lets through, as it does exitWith's. It is
+// stopped in turn where the context was made: rt_under, rt_together and
+// rt_outcome.
+//
+// A thread finds its context in the goroutine itself: Go keeps a pointer in
+// each, the labels its profiler puts on samples, which costs nothing to have
+// and half a nanosecond to read. Go promises to keep the two functions
+// below for the packages that use them so (go.dev/issue/67401). What is
+// there is an rt_scope, which begins as a set of labels does, with a slice
+// of them, empty: so a profile or a trace finds no label in it, and
+// rt_current tells it from labels that Go code put there (pprof.Do, after
+// which the thread has no context).
+//
+// Passing the context to each action as a parameter cost as little, but
+// changed the type of every action in every program; a table by the
+// goroutine's number costs 5 us a look, since only a trace says the number.
+//
+//go:linkname rt_getLabels runtime/pprof.runtime_getProfLabel
+func rt_getLabels() rt_unsafe.Pointer
+
+//go:linkname rt_setLabels runtime/pprof.runtime_setProfLabel
+func rt_setLabels(rt_unsafe.Pointer)
+
+type rt_scope struct {
+	labels []byte // rt_noLabels, and first
+	outer  *rt_scope
+	ended  rt_atomic.Bool
+	done   rt_atomic.Pointer[chan struct{}] // made when one asks for it
+
+	mu    rt_sync.Mutex
+	told  *rt_told // the first of what its end is told to
+	place rt_told  // its own among outer's
+
+	from     rt_context.Context // or nil
+	deadline rt_time.Time       // or zero
+	context  rt_context.Context // made when one asks for it
+}
+
+// What the end of a scope is told to: the scopes under it, an MVar some
+// thread waits on, a context of Go's.
+type rt_told struct {
+	prev, next *rt_told
+	in         bool
+	who        rt_teller
+}
+
+type rt_teller interface{ tell() }
+
+var rt_noLabels [1]byte
+
+// One that ends when outer does, if it is not nil. It is a tree of our own
+// because Go's contexts cost more than the threads they are for: a tree of
+// a million calls of concurrently took 2.7 times what it does without
+// cancelling, and 1.35 times with this.
+func rt_newScope(outer *rt_scope) *rt_scope { return new(rt_scope).under(outer) }
+
+func (s *rt_scope) under(outer *rt_scope) *rt_scope {
+	s.labels, s.outer = rt_noLabels[:0], outer
+	if outer != nil {
+		s.place.who = s
+		if !outer.add(&s.place) {
+			s.end()
+		}
+	}
+	return s
+}
+
+// Puts n among what the end is told to, unless it ended already.
+func (s *rt_scope) add(n *rt_told) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended.Load() {
+		return false
+	}
+	s.link(n)
+	return true
+}
+
+func (s *rt_scope) link(n *rt_told) {
+	n.next, n.in = s.told, true
+	if n.next != nil {
+		n.next.prev = n
+	}
+	s.told = n
+}
+
+// Takes it out, if it is still there.
+func (s *rt_scope) drop(n *rt_told) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !n.in {
+		return
+	}
+	if n.prev != nil {
+		n.prev.next = n.next
+	} else {
+		s.told = n.next
+	}
+	if n.next != nil {
+		n.next.prev = n.prev
+	}
+	n.prev, n.next, n.in = nil, nil, false
+}
+
+// Ends it: its threads are cancelled, or there are none any more.
+func (s *rt_scope) end() {
+	s.mu.Lock()
+	if s.ended.Load() {
+		s.mu.Unlock()
+		return
+	}
+	s.ended.Store(true)
+	if c := s.done.Load(); c != nil {
+		close(*c)
+	}
+	n := s.told
+	s.mu.Unlock()
+	for n != nil {
+		s.drop(n)
+		n.who.tell()
+		s.mu.Lock()
+		n = s.told
+		s.mu.Unlock()
+	}
+	if s.outer != nil {
+		s.outer.drop(&s.place)
+	}
+}
+
+func (s *rt_scope) tell() { s.end() }
+
+// Closed when it ends.
+func (s *rt_scope) Done() <-chan struct{} {
+	if c := s.done.Load(); c != nil {
+		return *c
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.done.Load()
+	if c == nil {
+		made := make(chan struct{})
+		if s.ended.Load() {
+			close(made)
+		}
+		c = &made
+		s.done.Store(c)
+	}
+	return *c
+}
+
+// The same for Go code, with the values and the deadline of what it is under.
+func (s *rt_scope) goContext() rt_context.Context {
+	if s == nil {
+		return rt_context.Background()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.context != nil {
+		return s.context
+	}
+	ctx := s.from
+	if ctx == nil {
+		ctx = s.outer.goContext()
+	}
+	var cancel rt_context.CancelFunc
+	if s.deadline.IsZero() {
+		ctx, cancel = rt_context.WithCancel(ctx)
+	} else {
+		ctx, cancel = rt_context.WithDeadline(ctx, s.deadline)
+	}
+	s.context = ctx
+	if s.ended.Load() {
+		cancel()
+		return ctx
+	}
+	s.link(&rt_told{who: rt_cancelContext(cancel)})
+	return ctx
+}
+
+type rt_cancelContext rt_context.CancelFunc
+
+func (cancel rt_cancelContext) tell() { cancel() }
+
+// What this goroutine runs under, or nil.
+func rt_current() *rt_scope {
+	if !rt_cancels {
+		return nil
+	}
+	p := rt_getLabels()
+	if p == nil || *(*rt_unsafe.Pointer)(p) != rt_unsafe.Pointer(&rt_noLabels) {
+		return nil
+	}
+	return (*rt_scope)(p)
+}
+
+// Puts this goroutine under s, or under nothing.
+func (s *rt_scope) enter() { rt_setLabels(rt_unsafe.Pointer(s)) }
+
+// For what is about to wait: what to wait for the end of too, or nil. If it
+// ended already, the thread stops here.
+func rt_listen() *rt_scope {
+	if !rt_cancels {
+		return nil
+	}
+	s := rt_current()
+	if s != nil && s.ended.Load() {
+		s.stop()
+		return nil
+	}
+	return s
+}
+
+// The context ended: the thread stops.
+//
+// A goroutine that Go code starts is under the context of who started it,
+// and may outlive it, as one in a pool does: it is no thread of Hago's, so
+// nothing stops it, unless a context was made on it. It only leaves this one.
+func (s *rt_scope) stop() {
+	if !rt_inThread() {
+		(*rt_scope)(nil).enter()
+		return
+	}
+	panic(rt_cancelled{})
+}
+
+func rt_inThread() bool {
+	return !rt_calledByGo || rt_startedByHago() || rt_onStack("main.rt_under", "main.rt_together")
+}
+
+// What a context made here is under.
+func rt_outer() *rt_scope {
+	s := rt_current()
+	if s != nil && !rt_inThread() {
+		return nil
+	}
+	return s
+}
+
+// For a cleanup, which can wait whatever happened to its thread: under
+// nothing until it leaves what rt_shield gave.
+func rt_shield() *rt_scope {
+	s := rt_current()
+	if s != nil {
+		(*rt_scope)(nil).enter()
+	}
+	return s
+}
+
+func rt_unshield(s *rt_scope) {
+	if s != nil {
+		s.enter()
+	}
+}
+
+// For the parts of the runtime that call what Go stops through a context:
+// the thread's, or background; and after they failed, what stops the thread
+// if that was why.
+func rt_scoped(background rt_context.Context) rt_context.Context {
+	if s := rt_outer(); s != nil {
+		return s.goContext()
+	}
+	return background
+}
+
+func rt_stopIfEnded(ctx rt_context.Context) {
+	if ctx.Err() != nil {
+		panic(rt_cancelled{})
+	}
+}
+
+// Stops the thread if it is under ctx, which ended: for what any thread may
+// call, and only concerns those that ctx cancels. The end of ctx may be still
+// on its way to what the thread is under.
+func rt_stopUnder(ctx rt_context.Context) {
+	here := rt_current()
+	for s := here; s != nil; s = s.outer {
+		if s.from == ctx {
+			<-here.Done()
+			here.stop()
+			return
+		}
+	}
+}
+
+// Runs the action here under s, and says whether the end of s stopped it. If
+// what s is under ended too, the thread stops.
+func rt_under[A any](s *rt_scope, m *rt_thunk[IO[A]]) (a A, stopped bool) {
+	s.enter()
+	defer func() {
+		s.end()
+		s.outer.enter()
+		if r := recover(); r != nil {
+			if _, ok := r.(rt_cancelled); !ok || s.outer != nil && s.outer.ended.Load() {
+				panic(r)
+			}
+			stopped = true
+		}
+	}()
+	return rt_run(m.force()), false
+}
+
+// System.Timeout: as Haskell's, no limit if it is negative, and at 0 the
+// action does not start.
+func rt_timeout[A any](micros int, m *rt_thunk[IO[A]]) (a A, err error) {
+	if micros < 0 {
+		return rt_run(m.force()), nil
+	}
+	if micros == 0 {
+		return a, rt_context.DeadlineExceeded
+	}
+	s := rt_newScope(rt_outer())
+	s.deadline = rt_time.Now().Add(rt_micros(micros))
+	defer rt_time.AfterFunc(rt_micros(micros), s.end).Stop()
+	a, stopped := rt_under(s, m)
+	if stopped {
+		err = rt_context.DeadlineExceeded
+	}
+	return a, err
+}
+
+// Control.Concurrent.Context: the action under a context from Go, and under
+// what the thread is under already. An end of the first is a failure.
+func rt_withContext[A any](ctx rt_context.Context, m *rt_thunk[IO[A]]) A {
+	s := rt_newScope(rt_outer())
+	s.from = ctx
+	defer rt_context.AfterFunc(ctx, s.end)()
+	if ctx.Err() != nil {
+		s.end()
+	}
+	a, stopped := rt_under(s, m)
+	if stopped {
+		panic(rt_context.Cause(ctx).Error())
+	}
+	return a
+}
+
+func rt_currentContext() rt_context.Context { return rt_outer().goContext() }
+
+// Control.Concurrent.Async. Starts a thread under a context of its own,
+// which is under this thread's if it is a part of it, and gives what ends it.
+func rt_start(part bool, m IO[struct{}]) *rt_scope {
+	var outer *rt_scope
+	if part {
+		outer = rt_outer()
+	}
+	s := rt_newScope(outer)
+	go rt_runThread(func() {
+		defer s.end()
+		s.enter()
+		rt_run(m)
+	})
+	return s
+}
+
+func rt_cancel(s *rt_scope) { s.end() }
+
+// What became of the action: its result, or why it failed, or that it was
+// cancelled. An exit goes on.
+func rt_outcome[A, R any](m *rt_thunk[IO[A]], failed func(rt_why) R, ended func(A) R) (outcome R) {
+	defer func() {
+		if r := recover(); r != nil {
+			if e, ok := r.(rt_exit); ok {
+				panic(e)
+			}
+			outcome = failed(rt_why{r})
+		}
+	}()
+	return ended(rt_run(m.force()))
+}
+
+// Why a thread failed, for the one that waits for it to fail of the same.
+type rt_why struct{ r any }
+
+func rt_rethrow[A any](why rt_why) A {
+	if l, ok := rt_leftOf(why.r); ok {
+		panic(l)
+	}
+	panic(rt_fmt.Sprint(why.r))
+}
+
+// Both actions at the same time, and what pair makes of their results.
+func rt_concurrently[A, B, C any](a IO[A], b IO[B], pair func(A, B) C) C {
+	var x A
+	var y B
+	rt_together(false, 2, func(i int) {
+		if i == 0 {
+			x = rt_run(a)
+		} else {
+			y = rt_run(b)
+		}
+	})
+	return pair(x, y)
+}
+
+func rt_race[A, B, C any](a IO[A], b IO[B], left func(A) C, right func(B) C) C {
+	var x A
+	var y B
+	if rt_together(true, 2, func(i int) {
+		if i == 0 {
+			x = rt_run(a)
+		} else {
+			y = rt_run(b)
+		}
+	}) == 0 {
+		return left(x)
+	}
+	return right(y)
+}
+
+func rt_mapConcurrently[A, B any](f func(A) IO[B], xs List[A]) List[B] {
+	in := rt_vecFromList(xs)
+	out := make([]B, len(in))
+	rt_together(false, len(in), func(i int) { out[i] = rt_run(f(in[i])) })
+	return rt_vecToList(out)
+}
+
+// Runs act(0), ..., act(n-1) at the same time, each a thread (the last is
+// this one), and returns when all have ended. The first to fail, and in a
+// race the first to end, settles it: the rest are cancelled, and what they
+// do then is dropped, but for an exit, which is this thread's. Gives which
+// one won the race; the failure that settled it is this thread's.
+func rt_together(race bool, n int, act func(int)) int {
+	if n == 0 {
+		return -1
+	}
+	outer := rt_outer()
+	g := &rt_group{race: race, act: act, winner: -1}
+	g.s.under(outer)
+	g.ended.L = &g.mu
+	g.running.Store(int64(n - 1))
+	for i := range n - 1 {
+		go rt_runThread(func() {
+			g.run(i)
+			if g.running.Add(-1) == 0 {
+				g.mu.Lock()
+				g.ended.Signal()
+				g.mu.Unlock()
+			}
+		})
+	}
+	g.run(n - 1)
+	outer.enter()
+	g.mu.Lock()
+	for g.running.Load() > 0 {
+		g.ended.Wait()
+	}
+	g.mu.Unlock()
+	g.s.end()
+	switch {
+	case g.failure != nil:
+		panic(g.failure)
+	case g.stopped && g.winner < 0: // by the end of outer
+		panic(rt_cancelled{})
+	}
+	return g.winner
+}
+
+// What those threads share.
+type rt_group struct {
+	race    bool
+	act     func(int)
+	s       rt_scope
+	running rt_atomic.Int64 // on goroutines of their own
+	mu      rt_sync.Mutex
+	ended   rt_sync.Cond // not a WaitGroup, which is slow when many wait at once
+	winner  int          // the one that settled it, or -1
+	failure any          // and its failure, if it did not win
+	stopped bool         // whether one was cancelled
+}
+
+func (g *rt_group) run(i int) {
+	defer func() {
+		r := recover()
+		if r == nil && !g.race {
+			return
+		}
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if _, ok := r.(rt_cancelled); ok {
+			g.stopped = true
+			return
+		}
+		if _, exit := r.(rt_exit); exit || g.winner < 0 {
+			g.winner, g.failure = i, rt_placed(r)
+			g.s.end()
+		}
+	}()
+	g.s.enter()
+	g.act(i)
+}
+
+// Standard input, for what reads it through rt_stdin, one at a time: a
+// read cannot be stopped, so one under a context is made on a goroutine, and
+// if the thread stops first, what it gives is for the next read.
+type rt_stdinReader struct {
+	reading chan rt_stdinRead
+	rest    []byte
+}
+
+type rt_stdinRead struct {
+	b   []byte
+	err error
+}
+
+var rt_stdinFile = &rt_stdinReader{}
+
+func (r *rt_stdinReader) Read(p []byte) (int, error) {
+	if len(r.rest) > 0 {
+		n := copy(p, r.rest)
+		r.rest = r.rest[n:]
+		return n, nil
+	}
+	s := rt_listen()
+	if r.reading == nil {
+		if s == nil {
+			return rt_os.Stdin.Read(p)
+		}
+		c := make(chan rt_stdinRead, 1)
+		r.reading = c
+		size := len(p)
+		go func() {
+			b := make([]byte, size)
+			n, err := rt_os.Stdin.Read(b)
+			c <- rt_stdinRead{b[:n], err}
+		}()
+	}
+	var got rt_stdinRead
+	if s == nil {
+		got = <-r.reading
+	} else {
+		select {
+		case got = <-r.reading:
+		case <-s.Done():
+			s.stop()
+			got = <-r.reading
+		}
+	}
+	r.reading = nil
+	n := copy(p, got.b)
+	r.rest = got.b[n:]
+	return n, got.err
+}
 
 func rt_numCapabilities() int { return rt_runtime.GOMAXPROCS(0) }
 
@@ -174,11 +760,46 @@ func rt_newMVar[T any](v T) *rt_MVar[T] {
 	return m
 }
 
+// Waits until the box changes, holding its lock; under a context, until it is
+// full, or is not.
+func (m *rt_MVar[T]) wait(full bool) {
+	if !rt_cancels || rt_current() == nil {
+		m.changed.Wait()
+		return
+	}
+	m.waitUnder(full)
+}
+
+// The end of the context wakes the box too.
+func (m *rt_MVar[T]) waitUnder(full bool) {
+	s := rt_listen()
+	if s == nil {
+		return
+	}
+	n := &rt_told{who: m}
+	s.add(n)
+	defer s.drop(n)
+	// if it ended before it had the box, nothing would wake it
+	for m.full != full && !s.ended.Load() {
+		m.changed.Wait()
+	}
+}
+
+func (m *rt_MVar[T]) tell() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.changed.Broadcast()
+}
+
+// Taking and reading stop a cancelled thread though there is a value, so
+// that a loop of them ends; putting only does if it has to wait, so that a
+// value taken can be put back.
 func rt_takeMVar[T any](m *rt_MVar[T]) T {
+	rt_listen()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for !m.full {
-		m.changed.Wait()
+		m.wait(true)
 	}
 	return m.empty()
 }
@@ -196,19 +817,35 @@ func rt_putMVar[T any](m *rt_MVar[T], v T) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for m.full {
-		m.changed.Wait()
+		m.wait(false)
 	}
 	m.v, m.full = v, true
 	m.changed.Broadcast()
 }
 
 func rt_readMVar[T any](m *rt_MVar[T]) T {
+	rt_listen()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for !m.full {
-		m.changed.Wait()
+		m.wait(true)
 	}
 	return m.v
+}
+
+// Takes the value for the action, which puts another one when it ends. If
+// it fails or is cancelled, the value goes back, for the other threads.
+func rt_holdingMVar[T, A any](m *rt_MVar[T], f func(T) IO[A]) A {
+	v := rt_takeMVar(m)
+	ended := false
+	defer func() {
+		if !ended {
+			rt_tryPutMVar(m, v)
+		}
+	}()
+	a := rt_run(f(v))
+	ended = true
+	return a
 }
 
 var rt_emptyMVar = rt_fmt.Errorf("empty")
@@ -257,6 +894,20 @@ func rt_newChannel[T any](size int) rt_Channel[T] {
 
 func rt_send[T any](c rt_Channel[T], v T) {
 	defer rt_onClosed("send on a closed channel")
+	if s := rt_listen(); s != nil {
+		// first alone, which is faster when nobody has to wait
+		select {
+		case c <- v:
+			return
+		default:
+		}
+		select {
+		case c <- v:
+			return
+		case <-s.Done():
+			s.stop()
+		}
+	}
 	c <- v
 }
 
@@ -268,6 +919,9 @@ func rt_close[T any](c rt_Channel[T]) {
 // Go's own message names a "closed channel" too, but as a runtime error.
 func rt_onClosed(msg string) {
 	if r := recover(); r != nil {
+		if _, ok := r.(rt_cancelled); ok {
+			panic(r)
+		}
 		panic(msg)
 	}
 }
@@ -275,11 +929,35 @@ func rt_onClosed(msg string) {
 var rt_closedChannel = rt_fmt.Errorf("closed")
 
 func rt_receive[T any](c rt_Channel[T]) (T, error) {
-	v, ok := <-c
+	var v T
+	var ok bool
+	if rt_cancels && rt_current() != nil {
+		v, ok = rt_receiveUnder(c)
+	} else {
+		v, ok = <-c
+	}
 	if !ok {
 		return v, rt_closedChannel
 	}
 	return v, nil
+}
+
+func rt_receiveUnder[T any](c rt_Channel[T]) (v T, ok bool) {
+	if s := rt_listen(); s != nil {
+		select {
+		case v, ok = <-c:
+			return v, ok
+		default:
+		}
+		select {
+		case v, ok = <-c:
+			return v, ok
+		case <-s.Done():
+			s.stop()
+		}
+	}
+	v, ok = <-c
+	return v, ok
 }
 
 // One case of a select: a channel to receive from or send to, or a timer,
@@ -309,7 +987,7 @@ func rt_onSend[B, A any](c rt_Channel[B], v B, sent IO[A]) rt_Case[A] {
 }
 
 func rt_after[A any](micros int, then IO[A]) rt_Case[A] {
-	timer := rt_time.After(rt_time.Duration(micros) * rt_time.Microsecond)
+	timer := rt_time.After(rt_micros(micros))
 	return rt_Case[A]{
 		rt_reflect.SelectCase{Dir: rt_reflect.SelectRecv, Chan: rt_reflect.ValueOf(timer)},
 		func(rt_reflect.Value, bool) IO[A] { return then },
@@ -332,7 +1010,15 @@ func rt_select[A any](cases List[rt_Case[A]]) IO[A] {
 		sel[i] = c.c
 	}
 	defer rt_onClosed("send on a closed channel")
+	s := rt_listen()
+	if s != nil {
+		sel = append(sel, rt_reflect.SelectCase{Dir: rt_reflect.SelectRecv, Chan: rt_reflect.ValueOf(s.Done())})
+	}
 	i, v, ok := rt_reflect.Select(sel)
+	if i == len(cs) {
+		s.stop()
+		i, v, ok = rt_reflect.Select(sel[:i])
+	}
 	return cs[i].then(v, ok)
 }
 
@@ -354,6 +1040,7 @@ func rt_parMap[A, B any](f func(A) B, xs List[A]) List[B] {
 	for range workers {
 		go func() {
 			defer wg.Done()
+			rt_shield()
 			defer func() {
 				if r := recover(); r != nil {
 					failure.CompareAndSwap(nil, &r)

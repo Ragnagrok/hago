@@ -19,6 +19,8 @@ data Seq a
 instance Each (Seq a) (Seq b) a b  -- in Control.Lens
 instance Ixed (Seq a) Int a  -- in Control.Lens
 instance TraversableWithIndex Int Seq  -- in Control.Lens
+instance FromJson a => FromJson (Seq a)  -- in Data.Json
+instance ToJson a => ToJson (Seq a)  -- in Data.Json
 instance Eq a => Eq (Seq a)
 instance Foldable Seq
 instance Functor Seq

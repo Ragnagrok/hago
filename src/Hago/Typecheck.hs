@@ -25,6 +25,7 @@ import Hago.Core
 import Hago.Exhaustive (Witness (..), guardsTotal, showWitness, uncovered)
 import Hago.Syntax
 import Hago.TcMonad
+import Hago.Via
 
 -- Primitives -------------------------------------------------------------------
 
@@ -83,24 +84,15 @@ builtinTypes = M.fromList
 
 builtinCons :: M.Map Name ConInfo
 builtinCons = M.fromList
-  [ ("[]", ConInfo "[]" ["a"] [] 0 [] [])
-  , (":", ConInfo "[]" ["a"] [(False, TVar "a"), (True, tList (TVar "a"))] 1 [] [])
-  , ("()", ConInfo "()" [] [] 0 [] [])
-  , ("False", ConInfo "Bool" [] [] 0 [] [])
-  , ("True", ConInfo "Bool" [] [] 1 [] [])
+  [ ("[]", ConInfo "[]" ["a"] [] 0 [] [] ["a"])
+  , (":", ConInfo "[]" ["a"] [(False, TVar "a"), (True, tList (TVar "a"))] 1 [] [] ["a"])
+  , ("()", ConInfo "()" [] [] 0 [] [] [])
+  , ("False", ConInfo "Bool" [] [] 0 [] [] [])
+  , ("True", ConInfo "Bool" [] [] 1 [] [] [])
   ]
-    `M.union` M.fromList [(k, ConInfo k vs [(False, TVar v) | v <- vs] 0 [] []) | n <- [2 .. maxTuple], let k = tupleCon n, let vs = ["t" ++ show i | i <- [1 .. n]]]
+    `M.union` M.fromList [(k, ConInfo k vs [(False, TVar v) | v <- vs] 0 [] [] vs) | n <- [2 .. maxTuple], let k = tupleCon n, let vs = ["t" ++ show i | i <- [1 .. n]]]
 
 -- Types written by the programmer -----------------------------------------------
-
-stypeVars :: SType -> [Name]
-stypeVars = nub . go
-  where
-    go (STVar v) = [v]
-    go (STCon _ ts) = concatMap go ts
-    go (STFun a b) = go a ++ go b
-    go (STApp h ts) = go h ++ concatMap go ts
-    go (STForall vs _ t) = filter (`notElem` vs) (go t)
 
 -- | How many arguments each type variable takes: those it is applied to, or
 -- those that the parameter of the data type it is given to takes.
@@ -128,9 +120,13 @@ dataKinds known datas = if grown == known then known else dataKinds grown datas
 -- | A type constructor where a type goes, or the other way round: Fix Int,
 -- [Maybe], or a variable used as both.
 kindError :: Env -> SType -> Maybe String
-kindError env whole = go whole
+kindError = kindErrorWith M.empty
+
+-- | The same, where how many types some variables take is known.
+kindErrorWith :: M.Map Name Int -> Env -> SType -> Maybe String
+kindErrorWith known env whole = go whole
   where
-    vars = stypeArities (envKinds env) whole
+    vars = M.union known (stypeArities (envKinds env) whole)
     go t = case t of
       STCon c ts -> firstJust (zipWith (at (Just c)) (M.findWithDefault [] c (envKinds env) ++ repeat 0) ts ++ map go ts)
       -- what a variable takes is not known: the m of t m a is a constructor
@@ -215,6 +211,13 @@ contextPreds env vars ctx = forM ctx $ \(c, sts) -> case M.lookup c (envClasses 
 
 classArity :: Name -> ClassInfo -> Int -> String
 classArity c ci n = "the class " ++ c ++ " takes " ++ show (length (clsVars ci)) ++ " type(s), and is given " ++ show n
+
+-- | Refuses a type variable that a signature's forall leaves out, unless it
+-- is one of those around it.
+forallNames :: [Name] -> Context -> SType -> TC ()
+forallNames around ctx st = case splitForall st of
+  (Just vs, t) -> forM_ (take 1 (filter (`notElem` vs ++ around) (signatureVars ctx t))) (throw . unnamedByForall)
+  _ -> pure ()
 
 -- | The type variables a context mentions.
 contextVars :: Context -> [Name]
@@ -443,7 +446,8 @@ extend env bs = env
   { envVars = foldr (\(n, t) -> M.insert n (Forall [] [] t, False)) (envVars env) bs
   , envLocal = foldr (S.insert . fst) (envLocal env) bs
   , envMono = map snd bs ++ envMono env
-  , envCalls = foldr (M.delete . fst) (envCalls env) bs }
+  , envCalls = foldr (M.delete . fst) (envCalls env) bs
+  , envLocalSigs = foldr (M.delete . fst) (envLocalSigs env) bs }
 
 litType :: Lit -> Type
 litType (LInt _) = tInt
@@ -452,11 +456,59 @@ litType (LChar _) = tChar
 litType (LStr _) = tString
 
 inferVarRaw :: Env -> Name -> TC (CExpr, Type)
-inferVarRaw env x
+inferVarRaw env x = inferVarAt env x []
+
+-- | The type variables of a name's signature, in its order, with what each
+-- is in the name's scheme; Nothing if it has no signature. Those of a method
+-- are its class's and then its own, as in its scheme.
+typeVariables :: Env -> Name -> Scheme -> Maybe [(Name, Type)]
+typeVariables env x (Forall vs _ _)
+  | Just order <- M.lookup x (envLocalSigs env) = Just order
+  | S.member x (envLocal env) || M.member x (envCalls env) || S.member x (envUnsigned env) = Nothing
+  | otherwise = Just [(v, TVar v) | v <- vs]
+
+-- | A type argument, for a variable v of a name that takes k types: its type,
+-- each _ in it a type to infer, or Nothing if it is only a _.
+typeArgument :: Env -> String -> Name -> Int -> SType -> TC (Maybe Type)
+typeArgument _ _ _ _ (STVar "_") = pure Nothing
+typeArgument env name v k st0 = do
+  st <- numbered st0
+  open <- M.fromList <$> mapM (\w -> (,) w <$> fresh) [w | w@('?' : _) <- stypeVars st]
+  t <- fromSType env (M.union open (envSigVars env)) st
+  let have = case st of
+        STCon d ts -> Just (M.findWithDefault 0 d (envTypes env) - length ts)
+        STVar w -> Just (kindOf w)
+        STApp (STVar w) ts | M.notMember w open -> Just (kindOf w - length ts)
+        STApp _ _ -> Nothing
+        _ -> Just 0
+      kindOf w = M.findWithDefault 0 w (envSigKinds env)
+      count n = show n ++ (if n == 1 then " type" else " types")
+  forM_ have $ \h -> when (h /= k) $ throw $
+    "the type variable " ++ v ++ " of " ++ name ++ (if k == 0 then " is a type" else " takes " ++ count k ++ ", as " ++ (if k == 1 then "Maybe" else "Either") ++ " does")
+      ++ ", and " ++ prettyAtom t ++ (if h == 0 then " is a type" else if h < 0 then " is given too many" else " still takes " ++ count h)
+  maybe (pure (Just t)) throw (kindErrorWith (envSigKinds env) env st)
+  where
+    numbered = \case
+      STVar "_" -> STVar . ('?' :) . show <$> next
+      STCon c ts -> STCon c <$> mapM numbered ts
+      STFun a b -> STFun <$> numbered a <*> numbered b
+      STApp h ts -> STApp <$> numbered h <*> mapM numbered ts
+      t -> pure t
+
+-- | What a type argument is given to, and the arguments, in order: f @a @b.
+typeArgs :: Expr -> (Expr, [(Loc, SType)])
+typeArgs = \case
+  ELoc _ e | ETypeApp {} <- unLoc e -> typeArgs e
+  ETypeApp e l t -> let (f, ts) = typeArgs e in (f, ts ++ [(l, t)])
+  e -> (e, [])
+
+-- | A name with type arguments, if it has any.
+inferVarAt :: Env -> Name -> [(Loc, SType)] -> TC (CExpr, Type)
+inferVarAt env x _
   | x == runSTName, not (S.member x (envLocal env)) =
       throw "runST must be applied to its argument, as in runST (do ...) or runST $ do ...: \
             \Haskell gives it the type (forall s. ST s a) -> a, which no variable can have here"
-inferVarRaw env x = case M.lookup x (envVars env) of
+inferVarAt env x tyArgs = case M.lookup x (envVars env) of
   -- a hole: its type is what the code around it says, reported once the
   -- definition it is in is checked (see reportHoles)
   Nothing | isHole x -> do
@@ -474,7 +526,12 @@ inferVarRaw env x = case M.lookup x (envVars env) of
     -- the function's type
     let needs = "\n\n" ++ unqual x ++ " needs it:\n\n    " ++ unqual x ++ " :: " ++ prettyScheme (envClasses env) sc
         fieldsNeeded = not (S.member x (envLocal env)) && '%' `notElem` x && any (\(IsIn c _) -> isJust (fieldOf c)) ps
-    (t, targs, ds) <- (if fieldsNeeded then withArg (Just needs) else id) (instantiate sc)
+    (t, targs, ds) <- (if fieldsNeeded then withArg (Just needs) else id) $ case (typeVariables env x sc, tyArgs) of
+      (Just order, _) -> instantiateAt env (asWritten x) order tyArgs (typeArgument env (asWritten x)) sc
+      (Nothing, (l, _) : _) -> withLoc l $ throw
+        (asWritten x ++ " has no signature, and a type argument is for a type variable of one: give " ++ asWritten x
+          ++ " a signature, or write the type with ::")
+      (Nothing, []) -> instantiate sc
     case M.lookup x (envCalls env) of
       -- a local function moved to the top, called with the variables it uses
       Just (lifted, passed) ->
@@ -483,33 +540,42 @@ inferVarRaw env x = case M.lookup x (envVars env) of
          in pure (if null passed then f else CApp f [CVar a (Inst [] []) at | (a, at) <- passed], t)
       Nothing -> pure (CVar x (if self then SelfGroup else Inst targs ds) t, t)
 
+-- | A name as it is written before its arguments: (+) for an operator.
+asWritten :: Name -> String
+asWritten x
+  | not (null n), all (`elem` ("!#$%&*+./<=>?@\\^|-~:" :: String)) n = "(" ++ n ++ ")"
+  | otherwise = n
+  where n = unqual x
+
+-- | A constructor, with type arguments if it has any.
+inferConAt :: Env -> Name -> [(Loc, SType)] -> TC (CExpr, Type)
+inferConAt env k tyArgs = do
+  ci <- lookupCon env k
+  let vs = ciParams ci ++ ciExists ci
+      (fs, r) = conSig ci (map TVar vs)
+      sc = Forall vs (ciContext ci) (foldr TFun r fs)
+  -- what a constructor says of the types it hides must hold where a value
+  -- is made; nothing is kept in the value, since every type the program
+  -- hides there is known when it is compiled (see Hago.Specialize)
+  (t, targs, _) <- instantiateAt env (asWritten k) [(v, TVar v) | v <- ciOrder ci] tyArgs (typeArgument env (asWritten k)) sc
+  pure (CCon k targs t, t)
+
 infer :: Env -> Expr -> TC (CExpr, Type)
 infer env e = case e of
   ELoc l x -> withLoc l (infer env x)
-  EVar x -> do
-    (c, t) <- inferVarRaw env x
-    zonkT t >>= \case
-      TCon "Lazy" [i] -> pure (CForce c, i)
-      _ -> pure (c, t)
-  ECon k -> do
-    ci <- lookupCon env k
-    targs <- mapM (const fresh) (ciParams ci ++ ciExists ci)
-    let (fs, r) = conSig ci targs
-        t = foldr TFun r fs
-        s = M.fromList (zip (ciParams ci ++ ciExists ci) targs)
-    -- what a constructor says of the types it hides must hold where a value
-    -- is made; nothing is kept in the value, since every type the program
-    -- hides there is known when it is compiled (see Hago.Specialize)
-    forM_ (ciContext ci) $ \(IsIn c ts) -> newHole (IsIn c (map (substT s) ts))
-    pure (CCon k targs t, t)
+  ETypeApp {} -> case typeArgs e of
+    (f, args) | EVar x <- unLoc f -> atLoc (firstLoc f) (inferVarAt env x args) >>= forced
+              | ECon k <- unLoc f -> atLoc (firstLoc f) (inferConAt env k args)
+    (f, (l, _) : _) | EApp {} <- unLoc f -> withLoc l $ throw
+      "a type argument goes right after the name it is for, before the other arguments, as in f @Int x"
+    (_, args) -> atLoc (fst <$> listToMaybe args) $ throw
+      "a type argument is for a name that has a signature, or a constructor, as in read @Int; write the type of something else with ::"
+  EVar x -> inferVarRaw env x >>= forced
+  ECon k -> inferConAt env k []
   ELit (LInt n) -> do
     t <- fresh
     d <- newHole (IsIn "Num" [t])
-    -- one too big for an Int must turn out to be of another type (see
-    -- 'bigLiterals')
-    when (n > toInteger (maxBound :: Int) || n < toInteger (minBound :: Int)) $ do
-      l <- gets stLoc
-      modify (\s -> s {stBigLiterals = (l, t, n) : stBigLiterals s})
+    bigLiteral n t
     pure (CNum n t d, t)
   ELit (LDouble x) -> do
     t <- fresh
@@ -536,6 +602,27 @@ infer env e = case e of
     t <- fresh
     c <- check env e t
     pure (c, t)
+  where
+    forced (c, t) = zonkT t >>= \case
+      TCon "Lazy" [i] -> pure (CForce c, i)
+      _ -> pure (c, t)
+
+-- | An integer literal too big for an Int must turn out to be of a type that
+-- holds it: kept to be looked at once the types are known.
+bigLiteral :: Integer -> Type -> TC ()
+bigLiteral n t = when (n > toInteger (maxBound :: Int) || n < toInteger (minBound :: Int)) $ do
+  l <- gets stLoc
+  modify (\s -> s {stBigLiterals = (l, t, n) : stBigLiterals s})
+
+-- | The integer types of a fixed size, with the least and the greatest of
+-- each.
+sizedRanges :: [(Name, (Integer, Integer))]
+sizedRanges = ("Int", signed 64) : ("Data.Word.Word", unsigned 64)
+    : concat [[("Data.Int.Int" ++ show b, signed b), ("Data.Word.Word" ++ show b, unsigned b)] | b <- [8, 16, 32, 64]]
+  where
+    signed b = (-(2 ^ (b - 1)), 2 ^ (b - 1) - 1)
+    unsigned b = (0, 2 ^ b - 1)
+    signed, unsigned :: Int -> (Integer, Integer)
 
 -- | An application, and the type expected of it when it is known: the
 -- result is unified with it before the lambda arguments are checked, so
@@ -563,6 +650,11 @@ inferApp env expected e = do
       (c, t) <- atLoc (firstLoc f) $ withArg (Just note) (inferRunST env a) `catchError` \(TcErr l cs m) ->
         throwError (TcErr l cs (if "type mismatch" `L.isPrefixOf` m then inArgument note m else m))
       if null rest then pure (c, t) else applyTo c t rest
+    -- error, todo and runST with the type of their result: error @Int "..."
+    (ETypeApp g l st, a : rest) | EVar n <- unLoc g, n `elem` ["error", todoName, runSTName], not (S.member n (envLocal env)) -> do
+      (c, t) <- inferApp env Nothing (EApp g a)
+      withLoc l (typeArgument env (unqual n) "a" 0 st >>= mapM_ (unify t))
+      if null rest then pure (c, t) else applyTo c t rest
     _ -> do
       (cf, tf) <- infer env f
       applyTo cf tf args
@@ -582,8 +674,12 @@ inferApp env expected e = do
     -- (and so does a constraint that arises in it and cannot hold, though it
     -- is solved later: see withArg)
     argument :: Int -> TC a -> TC a
-    argument i act = case unLoc (fst (spine e)) of
-      EVar n | not (S.member n (envLocal env)), '%' `notElem` n, Just (sc, _) <- M.lookup n (envVars env) ->
+    argument i act = case unLoc (fst (typeArgs (fst (spine e)))) of
+      EVar n | not (S.member n (envLocal env)), '%' `notElem` n, Just (sc0, _) <- M.lookup n (envVars env) -> do
+        -- of one being inferred, what is known by now
+        sc <- case sc0 of
+          Forall [] [] known -> Forall [] [] <$> zonkT known
+          _ -> pure sc0
         let name = unqual n
             operator = not (null name) && all (`elem` ("!#$%&*+./<=>?@\\^|-~:" :: String)) name
             which
@@ -591,16 +687,9 @@ inferApp env expected e = do
               | otherwise = "the " ++ ordinal i ++ " argument of " ++ name
             note = "\n\nThis is " ++ which ++ ":\n\n    " ++ (if operator then "(" ++ name ++ ")" else name)
               ++ " :: " ++ prettyScheme (envClasses env) sc
-         in withArg (Just note) act `catchError` \(TcErr l cs m) ->
+        withArg (Just note) act `catchError` \(TcErr l cs m) ->
               throwError (TcErr l cs (if "type mismatch" `L.isPrefixOf` m then inArgument note m else m))
       _ -> withArg Nothing act
-    ordinal i = case i of
-      0 -> "first"
-      1 -> "second"
-      2 -> "third"
-      3 -> "fourth"
-      4 -> "fifth"
-      _ -> show (i + 1) ++ "th"
     spine (EApp g a) = let (h, as) = spine g in (h, as ++ [a])
     spine x = (x, [])
     -- A lambda argument is checked after the other arguments, so in
@@ -662,30 +751,6 @@ reportHoles env defining = do
     here <- gets stLoc
     let report = TcErr (maybe here Just l) within ("hole: " ++ x ++ " :: " ++ pretty (named t') ++ inScope ++ fitting)
     modify (\s -> s {stReports = report : stReports s})
-
--- | The types left unknown in some types, and the type variables the
--- compiler names, as type variables a, b, c... apart from those written.
-nameMetas :: [Type] -> Type -> Type
-nameMetas ts = go
-  where
-    internal v = "_" `L.isPrefixOf` v || '#' `elem` v
-    used = S.fromList (filter (not . internal) (concatMap tyVarsOf ts))
-    pool = [v | v <- map pure ['a' .. 'z'] ++ ["t" ++ show i | i <- [1 :: Int ..]], not (S.member v used)]
-    names = M.fromList (zip (L.nub (concatMap unknowns ts)) pool)
-    unknowns = \case
-      TMeta m -> [Left m]
-      TVar v | internal v -> [Right v]
-      TCon _ as -> concatMap unknowns as
-      TFun a b -> unknowns a ++ unknowns b
-      TApp f a -> unknowns f ++ unknowns a
-      _ -> []
-    go = \case
-      TMeta m -> maybe (TMeta m) TVar (M.lookup (Left m) names)
-      TVar v | internal v -> maybe (TVar v) TVar (M.lookup (Right v) names)
-      TCon c as -> TCon c (map go as)
-      TFun a b -> TFun (go a) (go b)
-      TApp f a -> TApp (go f) (go a)
-      other -> other
 
 -- | What has a hole's type: local variables, then the definitions of the
 -- module and of the Prelude that can be written as they are, the shortest
@@ -865,6 +930,9 @@ check env e expected = do
       -- (see 'checkRhs')
       let several = length alts > 1 && and [isJust (firstLoc p) | Alt p _ <- alts]
       (cs, ts) <- infer env s
+      case alts of
+        [_, Alt PWild _] -> sameAsBefore (firstLoc s) [("", ts)]
+        _ -> pure ()
       rows <- forM alts $ \(Alt p r) -> do
         ((cp, _), (binds, guards)) <- withHidden env (checkPat env p ts) (\env' (_, bs) -> checkRhs several (extend env' bs) r ex) ex
         pure (CRow [cp] binds guards)
@@ -888,11 +956,36 @@ check env e expected = do
       pure (CMatch [cs] rows ex)
     (ELet ds b, _) -> do
       (env', binds) <- localBinds env ds
+      sameAsBefore (firstLoc ds) [(n, t) | CBind n t _ _ <- binds]
       cb <- check env' b ex
       pure (CLet binds cb ex)
     _ -> do
       (c, t) <- infer env e
       adapt c t ex
+
+-- | The qualifiers of a guard are in the program twice, in its condition and
+-- around its body (see guardOf in Hago.Parser), and are checked twice, but
+-- are the same: what the types of one leave open the other fixes, so that n
+-- in | Just n <- read s = n has the body's type, and one that only a
+-- condition after it uses has the condition's. Given where a qualifier is,
+-- and the types of what it matches or defines. The types a constructor's
+-- pattern hides are new each time, so a part that is one is left alone.
+sameAsBefore :: Maybe Loc -> [(Name, Type)] -> TC ()
+sameAsBefore at ts = forM_ at $ \l -> do
+  before <- gets (M.lookup l . stQualifiers)
+  case before of
+    Nothing -> modify (\s -> s {stQualifiers = M.insert l ts (stQualifiers s)})
+    Just us -> forM_ [(t, u) | (n, t) <- ts, Just u <- [lookup n us]] (uncurry same)
+  where
+    same t0 u0 = do
+      t <- zonkT t0
+      u <- zonkT u0
+      case (t, u) of
+        _ | not (any isHiddenVar (concatMap tyVarsOf [t, u])) -> unify t u
+        (TCon _ xs, TCon _ ys) -> zipWithM_ same xs ys
+        (TFun a b, TFun c d) -> same a c >> same b d
+        (TApp f x, TApp g y) -> same f g >> same x y
+        _ -> pure ()
 
 -- | The monad of a known type m a.
 monadOf :: Type -> Maybe Type
@@ -1009,7 +1102,12 @@ checkPat env p t = do
     (PLit (LInt n), _) -> do
       dEq <- newHole (IsIn "Eq" [t'])
       dNum <- newHole (IsIn "Num" [t'])
+      bigLiteral n t'
       pure (CPNum n t' dEq dNum, [])
+    (PLit (LDouble x), _) -> do
+      dEq <- newHole (IsIn "Eq" [t'])
+      dFrac <- literalHole (IsIn "Fractional" [t'])
+      pure (CPFrac x t' dEq dFrac, [])
     (PLit l, _) -> unify t' (litType l) >> pure (CPLit l, [])
     (PCon k ps, _) -> do
       ci <- lookupCon env k
@@ -1137,10 +1235,13 @@ marked e cs = maybe cs (\l -> lineMark l : cs) (firstLoc e)
 -- generalised and moved to the top (Go function literals cannot be
 -- generic): the local variables it uses become its first parameters, and
 -- each use passes them. Constraints on its own type variables become its
--- constraints. It stays local and monomorphic when it is a value, when it
--- has constraints on the types of the function around it (their
--- dictionaries belong to that function), or when it binds its own name
--- again inside.
+-- constraints; those on the types of the function around it are left to that
+-- function, whose dictionaries each use passes too, if the group has
+-- signatures. It stays local and monomorphic when it is a value, when one
+-- constraint is on both, when it has constraints on the types around it and
+-- no signature (it may be a loop that uses others, which as parameters would
+-- be calls through closures, and be used at one type), or when it binds its
+-- own name again inside.
 -- | Refuses a signature without a definition next to it.
 lonelySignatures :: M.Map Name (Loc, a, b) -> [Name] -> TC ()
 lonelySignatures sigs names = case [(n, l) | (n, (l, _, _)) <- M.toList sigs, n `notElem` names] of
@@ -1225,6 +1326,13 @@ checkSigVars env what before vs ctx = unless (null vs) $ do
       put saved
       pure r
 
+-- | Inside a definition with a signature: its type variables, and how many
+-- types each takes, on top of those of the signatures around.
+withSigVars :: M.Map Name Type -> M.Map Name Int -> Env -> Env
+withSigVars vs kinds env = env
+  { envSigVars = M.union vs (envSigVars env)
+  , envSigKinds = M.union (M.union kinds (M.map (const 0) vs)) (envSigKinds env) }
+
 localBinds :: Env -> [Decl] -> TC (Env, [CBind])
 localBinds env0 ds = do
   let sigs = M.fromList [(n, (l, ctx, t)) | DSig l ns ctx t <- ds, n <- ns]
@@ -1241,40 +1349,63 @@ localBinds env0 ds = do
         -- a local signature's variables are unification variables while its
         -- definition is checked, and then it must be as general as it says
         -- (checkSigVars)
-        Just (l, ctx, st) -> withLoc l $ withCtx n $ do
-          preds <- contextPreds env (M.fromList [(v, TVar v) | v <- stypeVars st ++ contextVars ctx]) ctx
-          vs <- mapM (\v -> (,) v <$> fresh) (stypeVars st)
-          t <- valueType env (M.fromList vs) ctx st
-          pure (t, Just (l, vs, preds))
+        Just (l, ctx, st0) -> withLoc l $ withCtx n $ do
+          let (explicit, st) = splitForall st0
+              rigidly = M.fromList [(v, TVar v) | v <- stypeVars st ++ contextVars ctx]
+          -- with a forall, the variables it does not name are those around
+          forallNames (M.keys (envSigVars env)) ctx st0
+          let outer = maybe M.empty (foldr M.delete (envSigVars env)) explicit
+          preds <- map (\(IsIn c ts) -> IsIn c (map (substT outer) ts)) <$> contextPreds env rigidly ctx
+          vs <- mapM (\v -> (,) v <$> fresh) (fromMaybe (filter (`elem` stypeVars st) (signatureVars ctx st)) explicit)
+          t <- valueType env (M.union (M.fromList vs) outer) ctx st
+          kinds <- schemeKinds env . Forall [] preds <$> fromSType env rigidly st
+          pure (t, Just (l, vs, preds, (kinds, isJust explicit)))
         Nothing -> (\t -> (t, Nothing)) <$> fresh
       let tys = map fst signed
-          envG = extend env (zip ns tys)
+          envE = extend env (zip ns tys)
+          envG = envE {envLocalSigs = M.union (M.fromList [(n, vs) | (n, (_, Just (_, vs, _, _))) <- zip ns signed]) (envLocalSigs envE)}
       before <- waitingHoles
       results <- forM (zip members signed) $ \((n, cs), (t, sig)) -> withCtx n $
-        tcClauses envG {envSigVars = M.union (maybe M.empty (\(_, vs, _) -> M.fromList vs) sig) (envSigVars env)} cs t
+        tcClauses (maybe envG (\(_, vs, _, (kinds, _)) -> withSigVars (M.fromList vs) kinds envG) sig) cs t
       -- what the dependencies fix is known before deciding what to
       -- generalise: the p of PrimMonad p (StateT Int (ST s)) is s
       improve env
-      forM_ (zip ns signed) $ \(n, (_, sig)) -> forM_ sig $ \(l, vs, preds) ->
-        withLoc l $ withCtx n $ checkSigVars env ("the signature of " ++ n) before vs preds
+      forM_ (zip ns signed) $ \(n, (_, sig)) -> forM_ sig $ \(l, vs, preds, (_, explicit)) ->
+        withLoc l $ withCtx n $ checkSigVars (if explicit then env {envSigVars = foldr (M.delete . fst) (envSigVars env) vs} else env) ("the signature of " ++ n) before vs preds
       (wantedNew, wantedOld) <- gets (L.partition (\(h, _, _) -> not (S.member h before)) . stWanted)
       let wanted = [p | (_, p, _) <- wantedNew]
       zts <- mapM zonkT tys
       noValueCycles env members results zts
         [n | (n, (_, ctx, _)) <- M.toList sigs, not (null ctx)]
       envTs <- mapM zonkT (envMono env)
+      -- a variable only its forall names is one too, for a type argument
+      named <- mapM zonkT [t | (_, Just (_, vs, _, (_, True))) <- signed, (_, t) <- vs]
       newPreds <- mapM (\(IsIn c ts) -> IsIn c <$> mapM zonkT ts) wanted
       let bodies = map snd results
           envMetas = S.fromList (concatMap metas envTs)
-          gen = nub [m | t <- zts, m <- metas t, not (S.member m envMetas)]
-          ownOnly (IsIn _ ts) = all (\t -> all (`elem` gen) (metas t) && null (tyVarsOf t)) ts
+          gen = nub [m | t <- zts ++ named, m <- metas t, not (S.member m envMetas)]
+          -- what a dependency ties to those is the group's too: the s of
+          -- MonadState s m, with m
+          grow ms =
+            let ms' = nub (ms ++ [m | p <- newPreds, not (null (metas (keyOf env p))), all (`elem` ms) (metas (keyOf env p))
+                                    , t <- dependents env p, m <- metas t, not (S.member m envMetas)])
+             in if length ms' == length ms then ms else grow ms'
+          grown = grow gen
+          -- the constraints on none of its types are of the function around
+          -- it, where they are solved: what is moved to the top is given
+          -- their dictionaries too (see withLifted)
+          (ownNew, aroundNew) = L.partition (any (`elem` grown) . predMetas . snd) (zip wantedNew newPreds)
+          predMetas (IsIn _ ts) = concatMap metas ts
+          -- one on both stays with the function around
+          ownOnly among p@(IsIn _ ts) = all (`elem` among) (predMetas p) && all (null . tyVarsOf) ts
+          hasSignature = all (`M.member` sigs) ns
           -- a value without parameters is generalised only if its signature
           -- asks for it, as Haskell's monomorphism restriction says
           -- inside a match of a constructor that hides types, a function that
           -- mentions them stays where it is: its copies are made with the
           -- match's (see Hago.Specialize)
           hiddenHere = any (any isHiddenVar . tyVarsOf) (zts ++ envTs)
-          liftable = not (null gen) && and [ar > 0 || M.member n sigs | ((n, _), (ar, _)) <- zip members results] && all ownOnly newPreds
+          liftable = not (null gen) && and [ar > 0 || M.member n sigs | ((n, _), (ar, _)) <- zip members results] && (if hasSignature then all (ownOnly grown . snd) ownNew else all (ownOnly gen) newPreds)
             && not (any (`elem` ns) (coreBinders bodies)) && not hiddenHere
           local = (envG, acc ++ [CBind n t ar body | ((n, t), (ar, body)) <- zip (zip ns tys) results])
       if not liftable then pure local else do
@@ -1286,9 +1417,9 @@ localBinds env0 ds = do
         vs0 <- mapM (const (uniq "l")) gen
         -- the group's own constraints, solved apart from those of the
         -- function around it
-        modify (\st -> st {stWanted = wantedNew})
+        modify (\st -> st {stWanted = map fst ownNew})
         (preds, extra) <- withCtx (unwords ns) (solveGen env (M.fromList (zip gen vs0)))
-        modify (\st -> st {stWanted = wantedOld ++ stWanted st})
+        modify (\st -> st {stWanted = wantedOld ++ map fst aroundNew ++ stWanted st})
         let vs = vs0 ++ map snd extra
         -- solving may have joined a variable to another (an instance's
         -- fresh one), so the one to bind is what it stands for now
@@ -1316,13 +1447,14 @@ localBinds env0 ds = do
             rewrite = everywhere $ \case
               CVar n (Inst [] []) t | n `elem` ns -> selfCall n t
               e -> e
-        forM_ (zip4 lifted zts' results members) $ \(ln, t, (ar, body), (_, cs)) -> do
+        forM_ (zip4 lifted zts' results members) $ \(ln, t, (_, body), (_, cs)) -> do
           let ft = foldr (TFun . snd) t passed
-              body' = case rewrite body of
-                CLam ps r inner -> CLam (passed ++ ps) r inner
+              (ar, body') = case rewrite body of
+                -- go = \case ... too, which has no clause with arguments
+                CLam ps r inner -> (length ps, CLam (passed ++ ps) r inner)
                 -- a value with a signature, given the variables it uses
-                other | not (null passed) -> CLam passed t other
-                other -> other
+                other | not (null passed) -> (0, CLam passed t other)
+                other -> (0, other)
           -- located where it is written, for the //line of the Go
           here' <- gets stLoc
           modify (\st -> st {stLifted = (TopBind ln vs [(dictName p, p) | p <- preds] ft (length passed + ar) body' False (maybe here' Just (firstLoc cs)), vs) : stLifted st})
@@ -1330,11 +1462,15 @@ localBinds env0 ds = do
         aliases <- forM passed $ \(x, xt) -> do
           a <- uniq "cap"
           pure ((a, xt), CBind a xt 0 (CVar x (Inst [] []) xt))
+        -- what the variables of each signature are in the scheme
+        sigVars <- forM [(n, vs') | (n, (_, Just (_, vs', _, _))) <- zip ns signed] $ \(n, vs') ->
+          (,) n <$> mapM (\(v, t) -> (,) v <$> zonkT t) vs'
         let withAliases = extend env (map fst aliases)
             env' = withAliases
               { envVars = foldr (\(n, t) -> M.insert n (Forall vs preds t, False)) (envVars withAliases) (zip ns zts')
               , envCalls = foldr (\(n, ln) -> M.insert n (ln, map fst aliases)) (envCalls env) (zip ns lifted)
-              , envMono = zts' ++ map (snd . fst) aliases ++ envMono env }
+              , envMono = zts' ++ map (snd . fst) aliases ++ envMono env
+              , envLocalSigs = M.union (M.fromList sigVars) (foldr M.delete (envLocalSigs withAliases) ns) }
         pure (env', acc ++ map snd aliases)
 
 -- | Local values that may need each other to be computed are refused: a
@@ -1480,6 +1616,7 @@ data Checked = Checked
   , ckInstInfos :: [InstInfo]
   , ckBinds :: [TopBind]
   , ckDebug :: [(Loc, Name)]              -- ^ where Debug.Trace is used, to warn that it is left
+  , ckUnsigned :: S.Set Name              -- ^ the top-level definitions without a signature, which take no type arguments
   }
   deriving (Show, Data)
 
@@ -1496,10 +1633,11 @@ instance Semigroup Checked where
     , ckInstInfos = ckInstInfos a ++ ckInstInfos b
     , ckBinds = ckBinds a ++ ckBinds b
     , ckDebug = ckDebug a ++ ckDebug b
+    , ckUnsigned = S.union (ckUnsigned a) (ckUnsigned b)
     }
 
 instance Monoid Checked where
-  mempty = Checked M.empty M.empty M.empty M.empty M.empty M.empty M.empty M.empty [] [] []
+  mempty = Checked M.empty M.empty M.empty M.empty M.empty M.empty M.empty M.empty [] [] [] S.empty
 
 -- | Checks one module against what the modules before it give (its imports
 -- among them). Errors without a location of their own are reported against
@@ -1514,9 +1652,12 @@ instance Monoid Checked where
 -- | A module of the file; with marks, its bodies have the marks of their
 -- lines (see 'markedAt'), which only the program's own files need: a
 -- failure is not reported at a line of the library.
-typecheckModule :: Bool -> FilePath -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> Checked -> [Decl] -> Either String Checked
-typecheckModule marks file m spelt visible before ds =
-  case runStateT (tcModule (file == "<interactive>") m before' (ds ++ fieldInstances ds)) (initialSt marks m spelt visible) of
+--
+-- The types before whose constructors their modules export (opened) are
+-- those deriving via can look into.
+typecheckModule :: Bool -> FilePath -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> S.Set Name -> Checked -> [Decl] -> Either String Checked
+typecheckModule marks file m spelt visible opened before ds =
+  case runStateT (tcModule (file == "<interactive>") m opened before' (ds ++ fieldInstances ds)) (initialSt marks m spelt visible) of
     Left e -> Left (formatErr file e)
     Right (ck, st) -> case L.sortOn (\(TcErr l _ _) -> fmap (\(_, line, col) -> (line, col)) l) (stReports st) of
       [] -> Right ck {ckDebug = reverse (stDebug st), ckClasses = M.union (ckClasses ck) made, ckVars = M.union (ckVars ck) methods}
@@ -1639,13 +1780,13 @@ isKey env givens = \case
 -- | At hago repl's prompt (the first argument) the expression typed, it, is
 -- generalised even when it is a plain value, so that :type shows its
 -- constraints; printing it defaults them.
-tcModule :: Bool -> Name -> Checked -> [Decl] -> TC Checked
-tcModule interactive modName' before ds = do
+tcModule :: Bool -> Name -> S.Set Name -> Checked -> [Decl] -> TC Checked
+tcModule interactive modName' opened before ds = do
   let datas = [d | DData d <- ds]
       ownTypes = M.fromList [(ddName d, length (ddParams d)) | d <- datas]
       types = M.unions [builtinTypes, ckTypes before, ownTypes]
       kinds = dataKinds (M.fromList [(n, diKinds di) | (n, di) <- M.toList (ckData before), any (> 0) (diKinds di)]) [d | DData d <- ds]
-      envD = Env M.empty (M.union builtinCons (ckCons before)) types kinds M.empty M.empty [] (ckRecords before) S.empty [] M.empty M.empty
+      envD = Env M.empty (M.union builtinCons (ckCons before)) types kinds M.empty M.empty [] (ckRecords before) S.empty [] M.empty M.empty M.empty S.empty M.empty
   -- data types
   checked <- forM datas $ \d -> atLoc (Just (ddLoc d)) $ withCtx (ddName d) $ do
     let n = ddName d
@@ -1664,7 +1805,7 @@ tcModule interactive modName' before ds = do
       mapM_ throw (kindError envD (foldr (STFun . snd) (STCon n (map STVar ps)) fields))
       fts <- mapM (\(lz, st) -> (,) lz <$> fromSType envD vars st) fields
       preds <- forM hctx $ \(c, sts) -> IsIn c <$> mapM (fromSType envD vars) sts
-      pure (k, ConInfo n ps fts i hidden preds, labels)
+      pure (k, ConInfo n ps fts i hidden preds (fromMaybe ps (lookup k (ddOrder d))), labels)
     -- a field in several constructors must be the same in all of them
     let uses = M.fromListWith (flip (++)) [(l, [(k, j, f)]) | (k, ci, ls) <- cs, (j, l, f) <- zip3 [0 ..] ls (ciFields ci)]
     fields <- forM (M.toList uses) $ \(l, us) -> case nub [f | (_, _, f) <- us] of
@@ -1727,10 +1868,15 @@ tcModule interactive modName' before ds = do
         _ -> throw "a superclass must constrain the class variables"
     let supNames = [s | IsIn s _ <- supers]
     forM_ (take 1 (supNames \\ nub supNames)) $ \n -> throw ("the superclass " ++ n ++ " appears twice")
-    methods <- fmap concat . forM [(l, ns, ctx, st) | DSig l ns ctx st <- body] $ \(l, ns, ctx, st) -> withLoc l $ withCtx (unwords ns) $ do
-      let own = filter (`notElem` vs) (stypeVars st)
-      t <- valueType envK (rigid st) ctx st
-      mpreds <- contextPreds envK (rigid st) ctx
+    methods <- fmap concat . forM [(l, ns, ctx, st) | DSig l ns ctx st <- body] $ \(l, ns, ctx, st0) -> withLoc l $ withCtx (unwords ns) $ do
+      forallNames vs ctx st0
+      let (explicit, st) = splitForall st0
+          own = fromMaybe (filter (\v -> v `notElem` vs && v `elem` stypeVars st) (signatureVars ctx st)) explicit
+          rigidly = M.union (rigid st) (M.fromList [(v, TVar v) | v <- own])
+      forM_ [v | v <- own, v `elem` vs] $ \v ->
+        throw ("the forall of " ++ unwords (map unqual ns) ++ " names " ++ v ++ ", which is the class's: a forall names only the method's own type variables")
+      t <- valueType envK rigidly ctx st
+      mpreds <- contextPreds envK rigidly ctx
       when (any (\(IsIn _ pts) -> any (`elem` map TVar vs) pts) mpreds) (throw "a method cannot constrain the class variable again")
       pure [(n, Forall (vs ++ own) (IsIn c (map TVar vs) : mpreds) t) | n <- ns]
     let defaults = [n | DBind n _ <- body]
@@ -1738,8 +1884,32 @@ tcModule interactive modName' before ds = do
     let uses = [(n, nub (filter (`elem` map fst methods) (clausesRefs cs))) | DBind n cs <- body]
     pure (c, ClassInfo vs ownKinds key supers methods defaults uses)
   let envCl = envK {envClasses = M.union (ckClasses before) classes}
+  -- the instances of deriving newtype and via: their types, and the one
+  -- whose instance each takes
+  let shapes = shapesOf (S.union opened (S.fromList (map ddName datas))) cons
+  derived <- forM [(l, ctx, c, sts, via) | DVia l ctx c sts via <- ds] $ \(l, ctx, c, sts, via) -> atLoc (Just l) $ withCtx ("deriving " ++ unqual c) $ do
+    ci <- maybe (throw ("unknown class: " ++ c)) pure (M.lookup c (envClasses envCl))
+    unless (length sts == length (clsVars ci)) (throw (classArity c ci (length sts)))
+    -- a clause has the class without its last type, which is the one declared
+    when (isNothing ctx && clsKey ci /= length sts - 1) $
+      throw ("the type that chooses an instance of " ++ unqual c ++ " is not its last one, so say where the new type goes: deriving "
+        ++ (if isNothing via then "newtype" else "via ...") ++ " instance " ++ unqual c ++ " ...")
+    let kind = clsKinds ci !! clsKey ci
+    (n, args) <- case sts !! clsKey ci of
+      STCon n args -> pure (n, if isNothing ctx then take (length args - kind) args else args)
+      _ -> throw "an instance type must be a type constructor applied to types"
+    let sts' = [if i == clsKey ci then STCon n args else st | (i, st) <- zip [0 ..] sts]
+        vars = M.fromList [(v, TVar v) | st <- sts', v <- stypeVars st]
+    from <- case via of
+      Nothing -> mapM (fromSType envCl vars) args >>= wrappedType shapes n
+      Just st -> fromSType envCl vars st
+    forM_ (takesMore envCl from) $ \k -> when (k /= kind) $
+      throw ("the class " ++ unqual c ++ " is over types that still take " ++ show kind ++ " argument(s), and " ++ pretty from ++ " takes " ++ show k)
+    head' <- fromSType envCl vars (STCon n args)
+    when (from == head') $ throw ("the instance of " ++ pretty from ++ " would be taken from itself")
+    pure ((Just l, fromMaybe [] ctx, c, sts', []), (from, isNothing ctx))
   -- instance heads
-  instDecls <- forM [(l, ctx, c, sts, body) | DInstance l ctx c sts body <- ds] $ \(l, ctx, c, sts, body) -> atLoc l $ withCtx ("instance " ++ unqual c) $ do
+  writtenInsts <- forM ([(l, ctx, c, sts, body) | DInstance l ctx c sts body <- ds] ++ map fst derived) $ \(l, ctx, c, sts, body) -> atLoc l $ withCtx ("instance " ++ unqual c) $ do
     ci <- maybe (throw ("unknown class: " ++ c)) pure (M.lookup c (envClasses envCl))
     -- a Go map compares its keys with ==, which is identity for the types
     -- kept as pointers, so the keys are the types the library chose, and
@@ -1776,17 +1946,25 @@ tcModule interactive modName' before ds = do
           | flexible = (k ++ " " ++ unwords (map prettyAtom args), "inst_" ++ c ++ "_" ++ tyconId k ++ concatMap (("_" ++) . typeTag) args)
           | otherwise = (k, "inst_" ++ c ++ "_" ++ tyconId k)
     pure ((c, key), InstHead ident (vs ++ rest) preds ts, ts, (l, body))
-  case [key | (key, n) <- M.toList (M.fromListWith (+) ([(key, 1 :: Int) | (key, _, _, _) <- instDecls] ++ [(key, 1) | key <- M.keys (ckInsts before)])), n > 1] of
+  case [key | (key, n) <- M.toList (M.fromListWith (+) ([(key, 1 :: Int) | (key, _, _, _) <- writtenInsts] ++ [(key, 1) | key <- M.keys (ckInsts before)])), n > 1] of
     ((c, k) : _) -> throw ("duplicate instance " ++ c ++ " " ++ k)
     [] -> pure ()
   -- two instances a constraint could both be: there is no choosing between
   -- them (no OverlappingInstances), so the second is refused
-  let allHeads = [(c, ih) | ((c, _), ih) <- M.toList (ckInsts before)] ++ [(c, ih) | ((c, _), ih, _, _) <- instDecls]
-  forM_ instDecls $ \((c, _), ih, _, (l, _)) ->
+  let allHeads = [(c, ih) | ((c, _), ih) <- M.toList (ckInsts before)] ++ [(c, ih) | ((c, _), ih, _, _) <- writtenInsts]
+  forM_ writtenInsts $ \((c, _), ih, _, (l, _)) ->
     case [ih' | (c', ih') <- allHeads, c' == c, ihId ih' /= ihId ih, overlappingHeads (keyPos envCl c) ih ih'] of
       ih' : _ -> atLoc l $ throw ("the instance " ++ instanceText c ih ++ " overlaps " ++ instanceText c ih'
         ++ ": a constraint could be either, and Hago does not choose between instances")
       [] -> pure ()
+  -- a deriving clause does not write its instance's context
+  let ofDerived = zip (drop (length writtenInsts - length derived) writtenInsts) (map snd derived)
+      vias = M.fromList [(ihId ih, from) | ((_, ih, _, _), (from, _)) <- ofDerived]
+      envW = envCl {envInsts = M.union (ckInsts before) (M.fromList [(key, ih) | (key, ih, _, _) <- writtenInsts])}
+  contexts <- inferContexts envW
+    [ (ihId ih, l, IsIn c [if i == keyPos envCl c then from else t | (i, t) <- zip [0 ..] (ihHead ih)], drop 1 (map fst (withSupers envW [(IsIn c (ihHead ih), DParam "")])), instanceText c ih)
+    | (((c, _), ih, _, (l, _)), (from, True)) <- ofDerived ]
+  let instDecls = [(key, maybe ih (\ctx -> ih {ihCtx = ctx}) (M.lookup (ihId ih) contexts), ts, b) | (key, ih, ts, b) <- writtenInsts]
   let ownInsts = M.fromList [(key, ih) | (key, ih, _, _) <- instDecls]
       env0 = envCl {envInsts = M.union (ckInsts before) ownInsts}
   -- a type that wraps another is a key when what it wraps is one, given
@@ -1811,7 +1989,17 @@ tcModule interactive modName' before ds = do
   -- foreign imports, signatures and bindings
   foreigns <- forM [(q, s, n, st) | DForeign q s n st <- ds] $ \(q, s, n, st) -> withCtx n $ do
     t <- fromSType env0 (rigid st) st
-    pure (n, (Forall (stypeVars st) [] t, Foreign s (stypeVars st) t (arrows t) q))
+    pure (n, (Forall (stypeVars st) [] t, Foreign s (stypeVars st) t (arrows t) q Nothing))
+  embeds <- forM [(l, p, n, st) | DEmbed l p n st <- ds] $ \(l, p, n, st) -> withLoc l $ withCtx n $ do
+    t <- fromSType env0 (rigid st) st
+    let contents = (`elem` [TCon "String" [], TCon "Data.ByteString.ByteString" []])
+    case t of
+      TCon "[]" [TCon "(,)" [TCon "String" [], c]] | contents c -> pure ()
+      _ | contents t -> pure ()
+      _ -> throw ("what a file embeds as cannot be " ++ pretty t
+        ++ "\n\nA file is a String or Data.ByteString's ByteString; the files of a directory, or that match a pattern, are a list of \
+           \each one's path and contents, [(String, String)] or [(String, ByteString)].")
+    pure (n, (Forall [] [] t, Foreign "" [] t 0 False (Just (Embed l p []))))
   let sigs = M.fromList [(n, (l, ctx, st)) | DSig l ns ctx st <- ds, n <- ns]
       binds = [(n, cs) | DBind n cs <- ds]
       names = map fst binds
@@ -1822,10 +2010,12 @@ tcModule interactive modName' before ds = do
     [] -> pure ()
   modify (\st -> st {stTaken = S.fromList names})
   lonelySignatures sigs names
-  sigSchemes <- forM (M.toList sigs) $ \(n, (l, ctx, st)) -> withLoc l $ withCtx n $ do
+  sigSchemes <- forM (M.toList sigs) $ \(n, (l, ctx, st0)) -> withLoc l $ withCtx n $ do
+    forallNames [] ctx st0
     -- a variable only in the context is fixed by a dependency, as s in
     -- MonadState s m => m ()
-    let vs = nub (stypeVars st ++ contextVars ctx)
+    let vs = signatureVars ctx st0
+        st = snd (splitForall st0)
         vars = M.fromList [(v, TVar v) | v <- vs]
     t <- valueType env0 vars ctx st
     preds <- contextPreds env0 vars ctx
@@ -1833,19 +2023,21 @@ tcModule interactive modName' before ds = do
   let env1 = env0
         { envVars = M.fromList ([(n, (sc, False)) | (n, sc) <- M.toList primSchemes]
             ++ beforeVars
-            ++ [(n, (sc, False)) | (n, (sc, _)) <- foreigns]
+            ++ [(n, (sc, False)) | (n, (sc, _)) <- foreigns ++ embeds]
             ++ [(n, (sc, False)) | (n, sc) <- sigSchemes]
-            ++ [(n, (sc, False)) | (n, sc) <- methodSchemes]) }
+            ++ [(n, (sc, False)) | (n, sc) <- methodSchemes])
+        , envUnsigned = S.union (ckUnsigned before) (S.fromList unsignedNames) }
       unsigned = [b | b@(n, _) <- binds, n `M.notMember` sigs]
       unsignedNames = map fst unsigned
       sccs = stronglyConnComp [(b, n, filter (`elem` unsignedNames) (clausesRefs cs)) | b@(n, cs) <- unsigned]
   (env2, groupBinds) <- foldM tcGroup (env1, []) (zip [1 :: Int ..] sccs)
   -- bindings with signatures
   signedBinds <- forM [b | b@(n, _) <- binds, n `M.member` sigs] $ \(n, cs) -> withCtx n $ do
-    let (_, _, st) = sigs M.! n
+    let (_, _, st0) = sigs M.! n
+        st = snd (splitForall st0)
         Forall vs preds _ = M.fromList sigSchemes M.! n
     t <- fromSType env0 (rigid st) st
-    let envG = (withGivens env2 preds) {envSigVars = M.fromList [(v, TVar v) | v <- vs]}
+    let envG = withSigVars (M.fromList [(v, TVar v) | v <- vs]) (schemeKinds env0 (Forall vs preds t)) (withGivens env2 preds)
     (ar, body) <- tcClauses envG cs t
     reportHoles envG [n]
     _ <- solve envG M.empty
@@ -1855,7 +2047,7 @@ tcModule interactive modName' before ds = do
     let ci = classes M.! c
     forM [(m, cs) | DBind m cs <- body] $ \(m, cs) -> withCtx (c ++ "." ++ m) $ do
       let Forall vs preds t = M.fromList (clsMethods ci) M.! m
-          envG = (withGivens env2 preds) {envSigVars = M.fromList [(v, TVar v) | v <- vs]}
+          envG = withSigVars (M.fromList [(v, TVar v) | v <- vs]) (schemeKinds env0 (Forall vs preds t)) (withGivens env2 preds)
       body' <- tcClauses envG cs t >>= etaTo t
       reportHoles envG []
       _ <- solve envG M.empty
@@ -1866,11 +2058,14 @@ tcModule interactive modName' before ds = do
         headMap = M.fromList (zip (clsVars ci) heads)
         defined = M.fromListWith (flip (++)) [(m, cs) | DBind m cs <- body]
         self = DInst (ihId ih) (map TVar (ihVars ih)) (map (DParam . dictName) (ihCtx ih))
+        signatures = M.fromList [(m, (sl, ctx, st)) | DSig sl ms ctx st <- body, m <- ms]
     forM_ (M.keys defined) $ \m -> unless (m `elem` map fst (clsMethods ci)) (throw (m ++ " is not a method of " ++ c ++ notMethodHint c m))
+    lonelySignatures signatures (M.keys defined)
     -- a method it does not define has to have a default, and the defaults
     -- used cannot only use each other (== and /=, show and showsPrec): that
     -- would fail, or never end, when the method is called
-    let missing = [m | (m, _) <- clsMethods ci, not (M.member m defined)]
+    let via = M.lookup (ihId ih) vias
+        missing = [m | isNothing via, (m, _) <- clsMethods ci, not (M.member m defined)]
         noDefault = filter (`notElem` clsDefaults ci) missing
         -- of two or more: a default that only calls itself, as one that
         -- recurses on a list, ends on its own
@@ -1891,19 +2086,23 @@ tcModule interactive modName' before ds = do
     forM_ (take 1 loops) $ \ms ->
       throw ("this instance defines none of " ++ joinAnd (shown ms) ++ ", whose defaults use each other: \
              \it has to define at least one of them" ++ atTop ms)
-    methods <- forM [(m, written, methodFor (ihVars ih) (length (clsVars ci)) sc) | (m, sc@(Forall written _ _)) <- clsMethods ci] $ \(m, written, Forall mvs mps mt) -> withCtx m $ do
+    methods <- flip fromMaybe (viaMethods shapes env2 ci ih c <$> via) $ forM [(m, written, methodFor (ihVars ih) (length (clsVars ci)) sc) | (m, sc@(Forall written _ _)) <- clsMethods ci] $ \(m, written, Forall mvs mps mt) -> withCtx m $ do
       let own = drop (length (clsVars ci)) mvs
           mpreds = drop 1 mps
           t = norm (substT headMap mt)
-          envG = (withGivens env2 (ihCtx ih ++ mpreds)) {envSigVars = scope}
+          envG = withSigVars scope scopeKinds (withGivens env2 (ihCtx ih ++ mpreds))
           -- the instance's type variables, and the method's, as its class
           -- names them
           scope = M.union (M.fromList [(v, TVar v) | v <- ihVars ih]) (M.fromList (drop (length (clsVars ci)) (zip written (map TVar mvs))))
+          scopeKinds = schemeKinds env0 (Forall [] (IsIn c heads : ihCtx ih ++ mpreds) t) `kindsOf` scope
+          kindsOf ks = M.mapMaybe (\case { TVar v -> M.lookup v ks; _ -> Nothing })
       case M.lookup m defined of
         Just cs -> do
-          body' <- tcClauses envG cs t >>= etaTo t
-          reportHoles envG []
-          _ <- solve envG M.empty
+          named <- maybe (pure M.empty) (\(sl, ctx, st) -> withLoc sl (instanceSig envG m t ctx st)) (M.lookup m signatures)
+          let envS = withSigVars named (schemeKinds env0 (Forall [] (IsIn c heads : ihCtx ih ++ mpreds) t) `kindsOf` named) envG
+          body' <- tcClauses envS cs t >>= etaTo t
+          reportHoles envS []
+          _ <- solve envS M.empty
           pure (m, Just body')
         Nothing
           | m `elem` clsDefaults ci -> do
@@ -1944,12 +2143,21 @@ tcModule interactive modName' before ds = do
   st <- get
   -- an integer literal too big for an Int, once its type is known: Go
   -- would refuse the constant, so Hago says so first
-  forM_ (reverse (stBigLiterals st)) $ \(l, t, n) -> case zonk (stSub st) t of
-    TCon c [] | c /= "Int" -> pure ()
-    TCon _ (_ : _) -> pure ()
-    _ -> atLoc l $ throw ("the literal " ++ show n ++ " does not fit in an Int, which goes from "
-      ++ show (minBound :: Int) ++ " to " ++ show (maxBound :: Int) ++ ": give it the type Integer, as in ("
-      ++ show n ++ " :: Integer)")
+  forM_ (reverse (stBigLiterals st)) $ \(l, t, n) -> do
+    let t' = zonk (stSub st) t
+        range = case t' of
+          TCon c [] -> lookup c sizedRanges
+          _ -> Nothing
+        doesNotFit lo hi = "the literal " ++ show n ++ " does not fit in a" ++ ['n' | take 1 (pretty t') == "I"] ++ " " ++ pretty t' ++ ", which goes from " ++ show lo ++ " to " ++ show hi
+    case range of
+      _ | t' `elem` [TCon "Integer" [], tDouble, TCon "Float" []] -> pure ()
+      Just (lo, hi)
+        | n >= toInteger (minBound :: Int), n <= hi -> pure ()
+        | otherwise -> atLoc l . throw $ doesNotFit lo hi
+            ++ (if t' == tInt then ": give it the type Integer, as in (" ++ show n ++ " :: Integer)" else "")
+      Nothing -> atLoc l . throw $
+        "the literal " ++ show n ++ " does not fit in an Int, which is what fromInteger takes to make " ++ (case t' of { TVar _ -> "any"; _ -> "a" })
+          ++ " " ++ pretty t' ++ " of it"
   -- Values are computed in order when the program starts, so values whose
   -- computations need each other cannot be. A function-typed value is
   -- exempt: it starts as a function that computes it on its first call.
@@ -1993,10 +2201,10 @@ tcModule interactive modName' before ds = do
           ++ "; a value can only refer to itself under a lambda, in a lazy field or argument, \
              \in a branch of an if or a case, or if it is a function"
       [] -> pure ()
-  let prog = withLifted (stSub st) (reverse (stLifted st)) Program
+  let prog = withLifted (M.union classes (ckClasses before)) (reverse (stLifted st)) Program
         { progData = dataInfos
         , progCons = M.fromList userCons
-        , progForeign = M.fromList [(n, f) | (n, (_, f)) <- foreigns]
+        , progForeign = M.fromList [(n, f) | (n, (_, f)) <- foreigns ++ embeds]
         , progClasses = classes
         , progInsts = insts
         , progBinds = map (located . (byName M.!)) (order ++ defaults)
@@ -2017,6 +2225,7 @@ tcModule interactive modName' before ds = do
     , ckInstInfos = progInsts prog
     , ckBinds = progBinds prog
     , ckDebug = []
+    , ckUnsigned = S.fromList unsignedNames
     }
   where
     isTVar (TVar _) = True
@@ -2049,24 +2258,73 @@ tcModule interactive modName' before ds = do
       let env' = env {envVars = foldr (\((n, _), t) -> M.insert n (Forall vs' preds t, False)) (envVars env) (zip members zts')}
       pure (env', acc ++ [topBind n vs' preds t ar body | (((n, _), t), (ar, body)) <- zip (zip members zts') results])
 
--- | Adds the local functions moved to the top. Each also takes the type
--- variables of the functions around it that it mentions, or that the lifted
--- functions it calls need; every call passes them as they are.
-withLifted :: Subst -> [(TopBind, [Name])] -> Program -> Program
-withLifted sub lifted prog = everywhere passExtras prog {progBinds = progBinds prog ++ map complete lifted}
+-- | What the type variables of a method's signature in an instance are,
+-- given the method's type there, which the signature must be, or a more
+-- general one, asking nothing the instance and the class do not give.
+instanceSig :: Env -> Name -> Type -> Context -> SType -> TC (M.Map Name Type)
+instanceSig env m t ctx st0 = do
+  forallNames (M.keys (envSigVars env)) ctx st0
+  let (explicit, st) = splitForall st0
+      outer = maybe M.empty (foldr M.delete (envSigVars env)) explicit
+  vs <- M.fromList <$> mapM (\v -> (,) v <$> fresh) (filter (`M.notMember` outer) (signatureVars ctx st0))
+  ts <- valueType env (M.union vs outer) ctx st
+  before <- get
+  unify ts t `catchError` \_ -> do
+    put before
+    throw ("the signature of " ++ asWritten m ++ " is not the type it has in this instance:\n\n    " ++ asWritten m ++ " :: " ++ pretty t)
+  named <- mapM zonkT vs
+  asked <- contextPreds env (M.fromList [(v, TVar v) | v <- signatureVars ctx st0]) ctx
+  forM_ asked $ \(IsIn c pts) -> do
+    p <- IsIn c <$> mapM zonkT (map (substT (M.union named outer)) pts)
+    when (any (isVar . keyOf env) [p] && p `notElem` map fst (envGivens env)) $
+      throw ("the signature of " ++ asWritten m ++ " asks for " ++ showPred p ++ ", which neither the class nor the instance's context gives")
+  pure named
   where
+    isVar = \case
+      TVar _ -> True
+      _ -> False
+
+-- | Adds the local functions moved to the top. Each also takes the type
+-- variables and the dictionaries of the functions around it that it
+-- mentions, or that the lifted functions it calls need; every call passes
+-- them as they are.
+withLifted :: M.Map Name ClassInfo -> [(TopBind, [Name])] -> Program -> Program
+withLifted classes lifted prog = everywhere passExtras prog {progBinds = progBinds prog ++ map complete lifted}
+  where
+    sub = progSubst prog
     own = M.fromList [(tbName b, vs) | (b, vs) <- lifted]
     direct = M.fromList
-      [ (tbName b, nub (tyVarsOf (zonk sub (tbType b)) ++ concatMap (tyVarsOf . zonk sub) (everything (tbBody b) :: [Type])))
+      [ (tbName b, nub (tyVarsOf (zonk sub (tbType b)) ++ concatMap (tyVarsOf . zonk sub) (everything (tbBody b) :: [Type])
+            ++ concat [tyVarsOf t | IsIn _ ts <- map snd (tbDicts b) ++ dictExtras M.! tbName b, t <- ts]))
       | (b, _) <- lifted ]
     calls = M.fromList [(tbName b, nub [x | CVar x _ _ <- everything (tbBody b), M.member x own]) | (b, _) <- lifted]
-    extras = fixpoint (M.map (const []) own)
-    fixpoint cur =
-      let next' = M.mapWithKey (\n _ -> nub (direct M.! n ++ concat [cur M.! g | g <- calls M.! n]) \\ (own M.! n)) cur
-       in if next' == cur then cur else fixpoint next'
-    complete (b, vs) = b {tbParams = vs ++ extras M.! tbName b}
+    -- the state of a runST around is not one: it becomes () (see eraseSkolems)
+    extras = fixpoint (\n vs -> filter ('#' `notElem`) vs \\ (own M.! n)) direct
+    -- what each needs of its own, or the functions it calls need
+    fixpoint :: Eq a => (Name -> [a] -> [a]) -> M.Map Name [a] -> M.Map Name [a]
+    fixpoint without needs = go (M.map (const []) needs)
+      where
+        go cur =
+          let next' = M.mapWithKey (\n xs -> without n (nub (xs ++ concat [cur M.! g | g <- calls M.! n]))) needs
+           in if next' == cur then cur else go next'
+    -- the dictionaries it uses that are not its parameters, by the
+    -- constraint each is of
+    dictExtras = fixpoint (\n ps -> [p | p <- ps, dictName p `notElem` ownDicts M.! n]) (M.fromList
+      [ (tbName b, [p | d <- nub (concatMap dictParams (everything (tbBody b))), d `notElem` map fst (tbDicts b), Just p <- [M.lookup d around]])
+      | (b, _) <- lifted ])
+    ownDicts = M.fromList [(tbName b, map fst (tbDicts b)) | (b, _) <- lifted]
+    dictParams = \case
+      DParam d -> [d]
+      DHole h -> maybe [] dictParams (IM.lookup h (progSolved prog))
+      DInst _ _ ds -> concatMap dictParams ds
+      DSuper d _ -> dictParams d
+    -- every constraint a definition of the module is given, by its dictionary
+    around = M.fromList ([d | b <- progBinds prog ++ map fst lifted, d <- tbDicts b]
+      ++ [ (dictName p, p) | inst <- progInsts prog, Just ci <- [M.lookup (instClass inst) classes], (_, sc) <- clsMethods ci
+         , let Forall _ ps _ = methodFor (instVars inst) (length (clsVars ci)) sc, p <- instCtx inst ++ drop 1 ps ])
+    complete (b, vs) = b {tbParams = vs ++ extras M.! tbName b, tbDicts = tbDicts b ++ [(dictName p, p) | p <- dictExtras M.! tbName b]}
     passExtras = \case
-      CVar x (Inst ts ds) t | Just ex <- M.lookup x extras -> CVar x (Inst (ts ++ map TVar ex) ds) t
+      CVar x (Inst ts ds) t | Just ex <- M.lookup x extras -> CVar x (Inst (ts ++ map TVar ex) (ds ++ map (DParam . dictName) (dictExtras M.! x))) t
       e -> e
 
 topBind :: Name -> [Name] -> [Pred] -> Type -> Int -> CExpr -> TopBind
@@ -2155,6 +2413,7 @@ exprRefs = \case
   EDo ss -> concatMap stmtRefs ss
   EOpSeq e0 rest -> exprRefs e0 ++ concat [op : exprRefs x | ((op, _), x) <- rest]
   EAnn x _ -> exprRefs x
+  ETypeApp x _ _ -> exprRefs x
   EField x _ _ -> exprRefs x
   ERecCon _ fs -> concatMap (exprRefs . snd) fs
   ERecUpd x fs _ -> exprRefs x ++ concatMap (exprRefs . snd) fs

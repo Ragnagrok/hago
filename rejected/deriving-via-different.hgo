@@ -1,0 +1,8 @@
+-- expects: and Score and Sum Double do not wrap the same type
+import Data.Monoid (Sum (..))
+
+newtype Score = Score Int
+  deriving (Semigroup) via (Sum Double)
+
+main :: IO ()
+main = pure ()

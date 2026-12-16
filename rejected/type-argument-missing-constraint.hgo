@@ -1,0 +1,7 @@
+-- expects: missing-constraint.hgo:4:20: in text: no instance for (Show a): add it to the type signature
+-- A type variable of the signature around, which says nothing of it.
+text :: a -> String
+text x = id (show @a x)
+
+main :: IO ()
+main = putStrLn (text 1)

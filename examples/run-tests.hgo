@@ -1,12 +1,36 @@
 -- A property is computed when its test runs: one that fails with an error
--- does not hold, and the program goes on to the next.
+-- does not hold, and the program goes on to the next. One without arguments
+-- is tested once; ioProperty makes one of an action, which runs again for
+-- each test and each smaller argument.
+import Control.Exception (try)
+import Data.IORef
 import Test.QuickCheck
 
 half :: Int -> Int
 half n = if even n then div n 2 else error "odd"
 
+-- Whether what is written in a reference is read back; and it fails with an
+-- error from 5 on.
+written :: IORef Int -> Int -> Property
+written runs n = ioProperty $ do
+  modifyIORef runs (+ 1)
+  ref <- newIORef 0
+  writeIORef ref n
+  got <- readIORef ref
+  if got >= 5 then error "five" else pure (got === n)
+
 main :: IO ()
 main = do
   r <- quickCheckWithResult stdArgs { replay = Just 1 } (property (half 3 === 1))
   print (isSuccess r)
-  runTests [("half", property (half 4 === 2))]
+  runs <- newIORef 0
+  io <- quickCheckWithResult stdArgs { replay = Just 1, chatty = False } (written runs)
+  putStrLn io.output
+  ran <- readIORef runs
+  print (io.numTests, ran)
+  -- once, since there is nothing random in it; but forAll is
+  once <- quickCheckWithResult stdArgs { chatty = False } (3 > (2 :: Int) ==> True)
+  many <- quickCheckWithResult stdArgs { chatty = False } (forAll (choose (1, 6)) (\n -> n < (7 :: Int)))
+  never <- quickCheckWithResult stdArgs { chatty = False } (2 > (3 :: Int) ==> True)
+  mapM_ print [once, many, never]
+  runTests [("half", property (half 4 === 2)), ("action", ioProperty (fmap (=== Left "odd") (try (print (half 5)))))]

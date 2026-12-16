@@ -8,6 +8,7 @@ module Gen (program) where
 
 import Control.Monad
 import Data.Bits
+import Data.Char (isUpper)
 import Data.List
 import qualified Data.Map as M
 import Data.Maybe
@@ -84,6 +85,7 @@ data Env = Env
   , eGiven :: [(String, Ty)]
   , eVars :: [(E, Ty)]                                    -- ^ local variables, and calls that count as one
   , eTvs :: [(String, Bool)]
+  , eBare :: [String]                                     -- ^ functions that take no type arguments
   }
 
 supers :: String -> [String]
@@ -183,12 +185,22 @@ genE env n t = spend >> (if n <= 0 then firstOf 8 (map pure vars) `orElse` small
         pure (M.insert x y s)) s0 (tvs u)
       unless (all (\(c, x) -> has env (c, apply s (apply ren x))) ctx) none
       as <- mapM (sub . apply s) (take k (fst (args u)))
-      let e = if k == 0 then E t (nodeOf f) else E t (App (nodeT f (apply s u)) as)
+      -- sometimes with its type arguments, in the order of its signature or,
+      -- for a constructor, of its type's parameters; those with a variable
+      -- of the function around are left to infer, as GHC has it in scope
+      -- only with a forall
+      typed <- chance (if nameOf f `elem` eBare env then 0 else 15)
+      let order = if any isUpper (take 1 (nameOf f)) then tvs (snd (args u0)) else nub (concatMap (tvs . snd) ctx ++ tvs u0)
+          given = [maybe "_" (\a -> if closed a then showTy a else "_") (M.lookup (x ++ tag) s) | x <- order]
+          f' = if typed && not (null order) then retag (\x -> "(" ++ unwords (x : map ('@' :) given) ++ ")") f else f
+          e = if k == 0 then E t (nodeOf f') else E t (App (nodeT f' (apply s u)) as)
           loose = any (`notElem` concatMap tvs (take k (fst (args u)))) (tvs u)
       -- nothing but what is around it says its type, which may not
       when (loose && not (closed t) && not (null ctx)) none
       pure (if loose then ann e else e)
     nodeOf (E _ x) = x
+    nameOf e = case nodeOf e of { Var x -> x; _ -> "" }
+    retag g e@(E u x) = case x of { Var y -> E u (Var (g y)); _ -> e }
     nodeT (E _ x) u = E u x
     -- the type's own shape
     small = case t of
@@ -444,7 +456,7 @@ genFun env = do
   if kind < 5
     then do
       b <- retry 3 (withFuel 500 (genE envB 5 r))
-      pure (env {eFuns = (f, Sch ctx' t) : eFuns env}, [DFun f (if signed then Just (Sch ctx' t) else Nothing) xs b])
+      pure (env {eFuns = (f, Sch ctx' t) : eFuns env, eBare = [f | not signed] ++ eBare env}, [DFun f (if signed then Just (Sch ctx' t) else Nothing) xs b])
     else if kind < 8
       then do
         -- counts down; the calls to itself are at one less
@@ -547,11 +559,16 @@ prelude =
     c = V "c"
     f = V "f"
 
+-- | Those whose type is not the one above, for GHC or for Hago: they are over
+-- any Foldable or Monoid, so they have another type variable.
+bare :: [String]
+bare = ["mapM", "foldMap", "elem", "concatMap"]
+
 program :: Int -> [D]
 program seed = fromMaybe [] (snd (runG go (St (fromIntegral seed * 7919 + 1) 0 400)))
   where
     go = do
-      let env0 = Env M.empty prelude [] [] [] [] []
+      let env0 = Env M.empty prelude [] [] [] [] [] bare
       (env1, d1) <- several 1 4 (fmap one . genData) env0
       (env2, d2) <- kits env1
       (env3, d3) <- several 0 2 (fmap one . genClass) env2

@@ -63,6 +63,8 @@ data Ctx = Ctx
   , cxLine :: Maybe (Int, FilePath)
     -- ^ the line the Go being made is at: its definition's, or the mark's
     -- it is under (see 'atMark')
+  , cxEmbeds :: M.Map Loc String
+    -- ^ the Go for what each import of files embeds, by where it is declared
   }
 
 -- | gsLoop: a self tail call went round the loop; gsJumped: the tail calls
@@ -159,10 +161,11 @@ breakPlace at =
 noLines :: Lines
 noLines = Lines (const Nothing) Nothing
 
--- | The Go program.
-generate :: Bool -> Runtime -> Lines -> Program -> String
-generate optimise runtime lns prog =
-  unlines (header ++ [rtCore runtime concurrent] ++ map rpSource parts ++ tupleDecls ++ dataDecls ++ hkDecls ++ foreignUses
+-- | The Go program, but for the contents of the files it embeds: the names
+-- of the variables they go in, and where they are (see 'Hago.Files.appendFiles').
+generate :: Bool -> Runtime -> Lines -> Program -> (String, [(String, FilePath)])
+generate optimise runtime lns prog = flip (,) [(v, f) | (f, v) <- M.toList fileVars] $
+  unlines (header ++ concurrentConsts ++ [rtCore runtime concurrent] ++ map rpSource parts ++ tupleDecls ++ dataDecls ++ hkDecls ++ foreignUses ++ filter (not . null) fileLists
     ++ zipWith (\b t -> located (tbLoc b) t) topBinds tops ++ loopFns ++ initBlock ++ mainFn)
   where
     -- every line of a definition's Go is at the definition in the source:
@@ -186,7 +189,7 @@ generate optimise runtime lns prog =
           | otherwise = ((if first then "/*line " ++ file ++ ":" else "/*line :") ++ show line ++ ":1*/" ++ x) : go file line False rest
     usedForeign = S.fromList (concatMap (coreRefs . tbBody) (progBinds prog))
     used = [f | (n, f) <- M.toList (progForeign prog), S.member n usedForeign]
-    concurrent = any (\f -> fSymbol f `elem` rtConcurrentSymbols runtime || startsGoroutines f) used
+    concurrent = any (\f -> fSymbol f `elem` rtConcurrentSymbols runtime || startsGoroutines f) used || cancels
     -- a part whose function is called, or whose type the Go writes: one in a
     -- definition, or in a data type (System.IO's Handle holds an
     -- *rt_fileHandle). A type that a module imported only names, as
@@ -199,8 +202,14 @@ generate optimise runtime lns prog =
       TFun a b -> typeCons a ++ typeCons b
       TApp f x -> typeCons f ++ typeCons x
       _ -> []
-    parts = [p | p <- rtParts runtime, any ((`elem` rpSymbols p) . fSymbol) used || any (`elem` rpSymbols p) foreignTypes]
-    coreImports = map (takeWhile (/= ' ')) baseImports
+    parts = [p | p <- rtParts runtime, any ((`elem` rpSymbols p) . fSymbol) used || any (`elem` rpSymbols p) foreignTypes
+      || any (`elem` rpSymbols p) ["rt_bytesOfString" | (t, _) <- embeds, "Data.ByteString.ByteString" `elem` typeCons t]]
+    -- what the concurrent runtime is told of the program: see concurrent.go
+    concurrentConsts = if concurrent then [goConst "rt_cancels" cancels, goConst "rt_calledByGo" (any startsGoroutines used)] else []
+    goConst n b = "const " ++ n ++ " = " ++ (if b then "true" else "false")
+    cancels = any ((`elem` words "rt_start rt_concurrently rt_race rt_mapConcurrently rt_timeout rt_withContext rt_httpServe") . fSymbol) used
+    concurrentImports = if concurrent then ["rt_context \"context\"", "rt_reflect \"reflect\""] else []
+    coreImports = map (takeWhile (/= ' ')) (baseImports ++ concurrentImports)
     partImports = nub [i | p <- parts, i <- rpImports p, takeWhile (/= ' ') i `notElem` coreImports]
     -- those something names: a use of foreignUses, or the program's own
     foreignPkgs = nub (mapMaybe symbolPackage
@@ -214,7 +223,7 @@ generate optimise runtime lns prog =
       , "package main"
       , "import (" ]
         ++ baseImports
-        ++ (if concurrent then ["rt_reflect \"reflect\""] else [])
+        ++ concurrentImports
         ++ partImports
         ++ [show p | p <- foreignPkgs]
         ++ [")"]
@@ -248,6 +257,20 @@ generate optimise runtime lns prog =
       , let (pkg, short) = splitSymbol (fSymbol f), pkg /= "" ]
         ++ [ "var _ " ++ goTypeSymbol s ++ (if null (diParams di) then "" else "[" ++ commas (map (const "any") (diParams di)) ++ "]")
            | di <- M.elems (progData prog), Just s <- [diForeign di], '.' `elem` s ]
+    -- a file embedded twice is in the program once; a ByteString shares the
+    -- memory of the literal, which nothing can write on
+    embeds = [(fType f, e) | f <- used, Just e <- [fEmbed f]]
+    fileVars = M.fromList (zip (S.toList (S.fromList [file | (_, e) <- embeds, (_, file) <- emFiles e])) ["rt_file" ++ show i | i <- [1 :: Int ..]])
+    contents t file = case (t, fileVars M.! file) of
+      (TCon "String" [], v) -> v
+      (_, v) -> "rt_bytesOfString(" ++ v ++ ")"
+    (fileLists, embedded) = unzip
+      [ case (t, emFiles e) of
+          (TCon "[]" [pair@(TCon _ [_, c])], files) ->
+            ( "var " ++ v ++ " = rt_vecToList([]" ++ goTy ctx0 pair ++ "{" ++ commas ["{" ++ genLit (LStr path) ++ ", " ++ contents c file ++ "}" | (path, file) <- files] ++ "})"
+            , (emLoc e, v) )
+          (_, files) -> ("", (emLoc e, concat [contents t file | (_, file) <- files]))
+      | ((t, e), i) <- zip embeds [1 :: Int ..], let v = "rt_files" ++ show i ]
     ctx0 = Ctx
       { cxVars = M.unions
           [ M.fromList [(tbName b, VKTop (tbArity b) (tbParams b) (tbShared b)) | b <- progBinds prog]
@@ -267,6 +290,7 @@ generate optimise runtime lns prog =
       , cxLazy = lazyValues
       , cxLine = Nothing
       , cxOptimise = optimise
+      , cxEmbeds = M.fromList embedded
       }
     -- a struct for each size of tuple the program uses
     tupleDecls =
@@ -580,7 +604,7 @@ genHkData prog (c, canon) =
     s = M.fromList (zip hkParams canon)
     name = instName c canon
     marker = "is" ++ name
-    ctx = Ctx M.empty Nothing [] params prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty True Nothing
+    ctx = Ctx M.empty Nothing [] params prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty True Nothing M.empty
     recv k = name ++ "_" ++ suffix k ++ (if null params then "" else "[" ++ commas (map tyVar params) ++ "]")
     suffix = conSuffix
     con k =
@@ -702,7 +726,7 @@ genData prog unboxed (n, DataInfo ps _ ks _ _)
           | old `isPrefixOf` str, not (isAlphaNum before || before == '_') = new ++ go '[' (drop (length old) str)
           | otherwise = ch : go ch rest
     recv k = conStruct prog k ++ (if null ps then "" else "[" ++ commas (map tyVar ps) ++ "]")
-    ctx = Ctx M.empty Nothing [] ps prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty True Nothing
+    ctx = Ctx M.empty Nothing [] ps prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty True Nothing M.empty
     con k =
       let ci = progCons prog M.! k
           fields = [ "F" ++ show i ++ " " ++ goTy ctx (if lz then tLazy t else t) | (i, (lz, t)) <- zip [0 :: Int ..] (ciFields ci)]
@@ -1086,6 +1110,9 @@ genPats ctx ((s, p) : rest) k = case p of
     let test = s ++ " == " ++ numLit ctx n t
     body <- genPats ctx rest k
     pure (["if " ++ test ++ " {"] ++ body ++ ["}"])
+  CPFrac x t _ _ -> do
+    body <- genPats ctx rest k
+    pure (["if " ++ s ++ " == " ++ fracLit (zonk (progSubst (cxProg ctx)) t) x ++ " {"] ++ body ++ ["}"])
   CPEq f v -> do
     f' <- genExpr ctx f
     v' <- genExpr ctx v
@@ -1356,11 +1383,7 @@ genExpr ctx e = case e of
       pure ("rt_lazy(func() " ++ goTy ctx t ++ " {\n" ++ unlines ls ++ "})")
   CForce inner -> (++ ".force()") <$> genExpr ctx inner
   CDo _ _ r stmts -> genDo ctx r stmts
-  CFrac x t _ -> pure $ case zonk (progSubst (cxProg ctx)) t of
-    TCon "Double" [] -> show x
-    -- typed, as an untyped Go constant on its own would be a float64
-    TCon "Float" [] -> "float32(" ++ show x ++ ")"
-    _ -> error "codegen: a decimal literal at a type other than Double or Float"
+  CFrac x t _ -> pure (fracLit (zonk (progSubst (cxProg ctx)) t) x)
   CMatch _ _ t -> iife t
   CLet bs body _ | Just _ <- lineOfMark bs -> genExpr ctx body
   CLet _ _ t -> iife t
@@ -1466,31 +1489,57 @@ isCell ctx k args = case M.lookup k (progCons (cxProg ctx)) of
 -- make it, and its value. Where it is returned, those statements are the
 -- function's own; in the middle of an expression, a function called on the
 -- spot, which Go copies in but which made map's step a seventh slower.
+-- A list whose elements are values already is made from a slice of them
+-- (rt_listOf in runtime.go), and a cell inside another, computed now too, by
+-- statements before the other's, not by a function inside the other's: Go
+-- took a time that grew with the cube of how deep those were, ten seconds
+-- for a table of eighty constants.
 genCell :: Ctx -> Name -> [Type] -> [CExpr] -> Gen ([String], String)
-genCell ctx k targs args = do
+genCell = genCellAs "hg_c"
+
+genCellAs :: String -> Ctx -> Name -> [Type] -> [CExpr] -> Gen ([String], String)
+genCellAs _ ctx ":" [el] args
+  | (xs@(_ : _ : _ : _ : _), end) <- valuesOf args = do
+      vs <- mapM (genExpr ctx) xs
+      rest <- maybe (pure ("rt_nilTail[" ++ goTy ctx el ++ "]()")) (\(ty, e) -> (\v -> "rt_ready[" ++ goTy ctx ty ++ "](" ++ v ++ ")") <$> genExpr ctx e) end
+      pure ([], "rt_listOf([]" ++ goTy ctx el ++ "{" ++ commas vs ++ "}, " ++ rest ++ ")")
+  where
+    -- the elements until a tail that is not a cell known now, which is none
+    -- if the list ends there
+    valuesOf = \case
+      [x, CDelay ty inner]
+        | CCon "[]" _ _ <- inner -> ([x], Nothing)
+        | CApp (CCon ":" _ _) more@[y, CDelay {}] <- inner, valueNow ctx y, (_ : _, _) <- valuesOf more -> let (ys, end) = valuesOf more in (x : ys, end)
+        | valueNow ctx inner -> ([x], Just (ty, inner))
+      _ -> ([], Nothing)
+genCellAs name ctx k targs args = do
   parts <- forM (zip [0 :: Int ..] args) $ \case
     (i, CDelay ty inner) | Just v <- nilTailOf ctx ty inner -> pure (Left (i, v))
     (i, CDelay ty inner) -> do
-      th <- thunkValue ty inner
-      pure (Right (i, ty, th))
+      (before, th) <- thunkValue ty inner
+      pure (Right (i, ty, before, th))
     (i, a) -> Left . (,) i <$> genExpr ctx a
   let st = conRef ctx k targs
-      thunks = [(i, ty, th) | Right (i, ty, th) <- parts]
+      thunks = [(i, ty, th) | Right (i, ty, _, th) <- parts]
   pure $ if null thunks then ([], conValue ctx k targs [v | Left (_, v) <- parts]) else
-    ( [ "hg_c := &struct{ c " ++ st ++ concat ["; t" ++ show i ++ " rt_thunk[" ++ goTy ctx ty ++ "]" | (i, ty, _) <- thunks] ++ " }{"
+    ( concat [before | Right (_, _, before, _) <- parts]
+        ++ [ name ++ " := &struct{ c " ++ st ++ concat ["; t" ++ show i ++ " rt_thunk[" ++ goTy ctx ty ++ "]" | (i, ty, _) <- thunks] ++ " }{"
           ++ commas (("c: " ++ st ++ "{" ++ commas ["F" ++ show i ++ ": " ++ v | Left (i, v) <- parts] ++ "}") : ["t" ++ show i ++ ": " ++ th | (i, _, th) <- thunks])
           ++ "}" ]
-        ++ ["hg_c.c.F" ++ show i ++ " = &hg_c.t" ++ show i | (i, _, _) <- thunks]
-    , "&hg_c.c" )
+        ++ [name ++ ".c.F" ++ show i ++ " = &" ++ name ++ ".t" ++ show i | (i, _, _) <- thunks]
+    , "&" ++ name ++ ".c" )
   where
     -- a suspension as a thunk's value, to be kept inside another struct,
-    -- computed now when that does the same (see CDelay)
+    -- computed now when that does the same (see CDelay), and the statements
+    -- that go before
     thunkValue ty inner
-      | valueNow ctx inner = (\v -> "rt_thunk[" ++ goTy ctx ty ++ "]{v: " ++ v ++ ", state: 2}") <$> genExpr ctx inner
-      | Just (on, later) <- tailFrom ctx ty inner = ("rt_tailFrom(" ++) . (++ ")") <$> tailArgs ctx ty on later
+      | valueNow ctx inner = fmap (\v -> "rt_thunk[" ++ goTy ctx ty ++ "]{v: " ++ v ++ ", state: 2}") <$> case inner of
+          CApp (CCon k' targs' _) args' | isCell ctx k' args' -> freshName "c" >>= \n -> genCellAs n ctx k' targs' args'
+          _ -> (,) [] <$> genExpr ctx inner
+      | Just (on, later) <- tailFrom ctx ty inner = (,) [] . ("rt_tailFrom(" ++) . (++ ")") <$> tailArgs ctx ty on later
       | otherwise = do
           ls <- genStmts (noSelf ctx) inner
-          pure ("rt_thunk[" ++ goTy ctx ty ++ "]{f: func() " ++ goTy ctx ty ++ " {\n" ++ unlines ls ++ "}}")
+          pure . (,) [] $ ("rt_thunk[" ++ goTy ctx ty ++ "]{f: func() " ++ goTy ctx ty ++ " {\n" ++ unlines ls ++ "}}")
 
 -- | A head that takes n arguments directly: saturated calls go straight to
 -- it, partial ones go through a curried wrapper, extra arguments are applied
@@ -1707,7 +1756,8 @@ foreignParts ctx f targs adapted as0 = (declared, t, goCall, eitherBody)
     isIO = case r of TCon "IO" _ -> True; _ -> False
     -- arguments already made into what Go expects, or values to adapt
     as = if adapted then as0 else zipWith3 (callback ctx (isRuntimeSymbol f)) (fst (splitFun (fArity f) (fType f))) params as0
-    sym = snd (splitSymbol (fSymbol f)) ++ (if length targs == length (fVars f) then typeArgs ctx targs else "")
+    sym | Just e <- fEmbed f = cxEmbeds ctx M.! emLoc e
+        | otherwise = snd (splitSymbol (fSymbol f)) ++ (if length targs == length (fVars f) then typeArgs ctx targs else "")
     goCall = case (fSymbol f, as) of
       -- ".Body.Close()": a selector on the first argument, a field or a method
       ('.' : _, recv : rest) -> "(" ++ recv ++ ")" ++ fSymbol f ++ (if null rest then "" else "(" ++ commas rest ++ ")")
@@ -3201,6 +3251,7 @@ strictStepOf ctx k = case lam2 k of
           CPVar _ pt -> Just pt
           CPAs _ pt _ -> Just pt
           CPNum _ pt _ _ -> Just pt
+          CPFrac _ pt _ _ -> Just pt
           CPLit (LInt _) -> Just tInt
           CPLit (LChar _) -> Just tChar
           CPLit (LStr _) -> Just tString
@@ -3490,10 +3541,23 @@ fuseFoldrState ctx0 t k0 xs0 s0 = do
 
 -- Literals ---------------------------------------------------------------------------
 
+-- | A decimal or hexadecimal literal at Double or Float. One too big for the
+-- type is its infinity, as in GHC, which no constant of Go's is.
+fracLit :: Type -> Double -> String
+fracLit t x = case t of
+  TCon "Double" [] -> if isInfinite x then infinity "float64" else show x
+  -- typed, as an untyped Go constant on its own would be a float64; and
+  -- rounded here, as Go would round the text of the Double, and not it
+  TCon "Float" [] -> if isInfinite f then infinity "float32" else "float32(" ++ show f ++ ")"
+  _ -> error "codegen: a decimal literal at a type other than Double or Float"
+  where
+    f = fromRational (toRational x) :: Float
+    infinity goT = "func() " ++ goT ++ " { zero := " ++ goT ++ "(0); return 1 / zero }()"
+
 genLit :: Lit -> String
 genLit = \case
   LInt n -> show n
-  LDouble d -> show d
+  LDouble d -> fracLit tDouble d
   LChar c
     | c == '\'' -> "'\\''"
     | c == '\\' -> "'\\\\'"

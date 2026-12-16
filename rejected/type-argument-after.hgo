@@ -1,0 +1,5 @@
+-- expects: after.hgo:5:30: in main: a type argument goes right after the name it is for, before the other arguments, as in f @Int x
+-- A type argument after a value: Hago has no types with a forall in the
+-- middle, which would give it a variable.
+main :: IO ()
+main = print (maybe 0 (+ 1) @Int (Just 1))

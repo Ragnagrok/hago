@@ -1,0 +1,11 @@
+Left "the client is gone"
+Right 500
+20
+True
+the program ends by itself
+status 0
+  at examples/http-leaving.hgo:41
+  at examples/http-leaving.hgo:42
+error: POST /say, writing to the client of GET /events: the client is gone
+error: a thread ended, and the program goes on: the client is gone
+error: a thread ended, and the program goes on: the client is gone

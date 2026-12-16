@@ -39,23 +39,26 @@ every name each one exports, with its type and what it does:
 | `Text.Pretty` | Wadler's pretty printer: `text`, `line`, `nest`, `group`, `<+>`, `vsep`, `sep`, `punctuate`, `parens`; `render` puts on one line each group that fits in the width |
 | `Text.Regex` | Go's `regexp` (RE2, linear time): `compile`, `matches`, `find`, `findAll`, `groups`, `replaceAll` (with `$1`), `replaceAllWith`, `split`; import it qualified |
 | `Data.Time` | Go's `time.Time`: `getCurrentTime`, `diffSeconds`, `addSeconds`, `format` and `parse` with Go's layouts, `year`, `month`, `day`... |
-| `Crypto.Hash`, `Data.Encoding` | `sha1`, `sha256`, `sha512` in hexadecimal; `base64Encode`, `base64Decode`, `hexEncode`, `hexDecode`; all of a `String`, and with `Bytes` at the end of the name (`sha256Bytes`), of a `ByteString` |
+| `Crypto.Hash`, `Data.Encoding` | `sha1`, `sha256`, `sha512` in hexadecimal; `base64Encode`, `base64Decode`, `hexEncode`, `hexDecode`; all of a `String`, and with `Bytes` at the end of the name (`sha256Bytes`), of a `ByteString`; and `escapeHtml` |
+| `Data.Json` | JSON written from Hago's types and read into them, with `deriving (ToJson, FromJson)` or a decoder by hand, and errors that say where: see [JSON](#json) |
+| `Data.Csv` | CSV over Go's `encoding/csv`: `decode`, `encode`, `named` (rows by the names of their columns), other separators, and `withFile` for a file too large for memory: see [CSV](#csv); import it qualified |
 | `System.Process` | `readProcess`: runs a program with arguments and input, and gives its output |
-| `Network.HTTP` | `get` and `post` with Go's `net/http`, giving a `Response` with its `status` and `body`; `postBytes` and `bodyBytes` for a body in bytes |
+| `Network.HTTP` | the client, over Go's `net/http`: `get` and `post`, giving a `Response` with its `status`, `headers` and `body`, and `send` for any other `Request` (`request`, `withHeader`, `withBody`); `postBytes` and `bodyBytes` for a body in bytes; import it qualified |
+| `Network.HTTP.Server` | a server, with Go's routes: `serve`, `route`, `files`, `text`, `json`, `stream`, `answer` for tests...: see [HTTP servers](17-http-servers.md) |
 | `System.Environment` | `getArgs`, `getProgName`, `lookupEnv` (with `Maybe`) |
 | `System.IO` | `stdin`, `stdout`, `stderr`, and files through a `Handle`: `withFile` (which always closes the file, and gives the error of opening, reading or writing it as a value), `openFile`, `hGetLine`, `hGetContents`, `hPutStrLn`, `hIsEOF`, `hClose`... |
 | `System.FilePath` | the names of files taken apart and put together, as Haskell's filepath: `</>`, `<.>`, `-<.>`, `takeFileName`, `takeDirectory`, `takeBaseName`, `takeExtension`, `splitExtension`, `splitPath`, `splitDirectories`, `normalise`, `makeRelative`, `isAbsolute`... The module says where Go's `path/filepath` does otherwise |
 | `System.Directory` | files and directories, with the names of Haskell's directory: `listDirectory`, `listFilesRecursive`, `createDirectoryIfMissing`, `doesFileExist`, `doesDirectoryExist`, `removeFile`, `removeDirectoryRecursive`, `renameFile`, `copyFile`, `getFileSize`, `getModificationTime`, `getCurrentDirectory`, `getHomeDirectory`, `canonicalizePath`... and `withSystemTempFile` and `withSystemTempDirectory`, which remove what they make |
 | `System.Exit` | `exitWith`, `exitSuccess`, `exitFailure`, actions of any type, which run the cleanups first |
-| `Numeric` | `showHex`, `showOct`, `showBin`, `showIntAtBase`, `showSigned`, `showFFloat`, `showEFloat`, `showGFloat` (what GHC gives, digit for digit), and `readHex`, `readOct`, `readDec`, `readSigned`, `readFloat`, which give a `Maybe` where Haskell gives a list |
+| `Numeric` | `showHex`, `showOct`, `showBin`, `showIntAtBase`, `showSigned`, `showFFloat`, `showEFloat`, `showGFloat`, `showHFloat` (what GHC gives, digit for digit), and `readHex`, `readOct`, `readDec`, `readSigned`, `readFloat`, which give a `Maybe` where Haskell gives a list |
 | `Control.Exception` | `try`, `evaluate`, `bracket`, `bracket_`, `finally`, `onException`: see [Failures and cleanup](13-failures-and-cleanup.md) |
 | `Debug.Trace` | `trace`, `traceShow`, `traceId`, `traceShowId`, `traceM`, `traceShowM`: a message on standard error when a value is computed, in the order of the code (Hago is strict, and the message comes before what its value computes); and `todo`, which type checks as anything and, reached, fails with `TODO:` and its place, as Elm's `Debug.todo`. `hago build`, `run` and `check` warn of each one left in the program |
 | `Debug.Profile` | `withCPUProfile`: an action, and a profile of where its time went, for `go tool pprof` and for `go build`: see [Performance](16-performance.md#profiles) |
-| `Test.QuickCheck` | properties tested on random values, as Haskell's QuickCheck: `quickCheck`, `quickCheckWith` (`replay` repeats a run), `Arbitrary` (`arbitrary`, `shrink`) for numbers, `Char`, `String`, lists, `Maybe`, `Either`, tuples; `Gen` (`choose`, `elements`, `oneof`, `frequency`, `listOf`, `sized`, `suchThat`), `forAll`, `==>`, `===`, `counterexample`. A failing argument is shrunk to a smaller one that still fails, and a property that fails with an error does not hold. `runTests` checks a list of named properties and ends with status 1 if one does not: a test suite is a program ([`examples/properties.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/properties.hgo)) |
+| `Test.QuickCheck` | properties tested on random values, as Haskell's QuickCheck: `quickCheck`, `quickCheckWith` (`replay` repeats a run), `Arbitrary` (`arbitrary`, `shrink`) for numbers, `Char`, `String`, lists, `Maybe`, `Either`, tuples; `Gen` (`choose`, `elements`, `oneof`, `frequency`, `listOf`, `sized`, `suchThat`), `forAll`, `==>`, `===`, `counterexample`, and `ioProperty` for a test that runs an action. A failing argument is shrunk to a smaller one that still fails, and a property that fails with an error does not hold; one without arguments is tested once. `hago test` finds a project's properties and runs them ([Tests](02-using-it.md#tests)); `runTests` checks a list of them by name, for a test suite that is a program ([`examples/properties.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/properties.hgo)) |
 | `System.Random` | `StdGen` (SplitMix64), `mkStdGen`, `randomR`, `random`, `randomRs`, `randoms`, `split`; in IO `newStdGen`, `randomRIO`, seeded by the clock or by `HAGO_RANDOM_SEED` |
 | `Control.Concurrent` | `forkIO`, `threadDelay`, `yield`, `getNumCapabilities`; `MVar` with `takeMVar`, `putMVar`, `readMVar`, the `try` versions, `modifyMVar_`, `modifyMVar`, `withMVar` |
 | `Control.Concurrent.Channel` | Go's channels: `newChannel` (with the size of its buffer), `send`, `receive` (`Nothing` once closed), `close`, `receiveAll`, and `select` over `onReceive`, `onSend` and `after` |
-| `Control.Concurrent.Async` | `async`, `wait`, `poll`, `concurrently`, `race`, `mapConcurrently`, `forConcurrently` and their `_` versions, and `Concurrently`, whose `<*>` runs both sides at once and `<\|>` races them |
+| `Control.Concurrent.Async` | `async`, `withAsync`, `wait`, `poll`, `cancel`, `concurrently`, `race`, `mapConcurrently`, `forConcurrently` and their `_` versions, and `Concurrently`, whose `<*>` runs both sides at once and `<\|>` races them |
 | `Control.Parallel` | `parMap`: `map` with the elements computed on every processor |
 | `Data.IORef` | `IORef`, a reference threads can share: `newIORef`, `readIORef`, `writeIORef`, `modifyIORef'` and `atomicModifyIORef'` (atomic) |
 | `Control.Monad.ST`, `Data.STRef` | `ST s`, `runST` (pure), `STRef` with `newSTRef`, `readSTRef`, `writeSTRef`, `modifySTRef'`; `PrimMonad`, the class of IO, `ST s` and the transformers over them |
@@ -103,3 +106,107 @@ MonadError String m)` and run on any stack that has them; and each transformer i
 over a monad that is, so a long loop runs in constant stack in any of them.
 [`examples/mtl.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/mtl.hgo) uses all of
 them.
+
+## JSON
+
+`Data.Json` writes a value as JSON and reads it back, as Haskell's aeson does, with instances
+that `deriving` writes:
+
+```haskell
+import Data.Json
+
+data Person = Person {name :: String, age :: Int, email :: Maybe String}
+  deriving (Show, ToJson, FromJson)
+
+main :: IO ()
+main = do
+  putStrLn (encode (Person "Ana" 36 Nothing))   -- {"name":"Ana","age":36,"email":null}
+  case decode "{\"name\": \"Bo\", \"age\": \"4\"}" of
+    Left err -> putStrLn err                    -- .age: expected a number, not a string
+    Right p -> putStrLn p.name
+```
+
+An error in the text says its line and its column; one in the shape, the path to the value as
+[jq](https://jqlang.org) writes it, `.users[3].age`. `encodePretty` writes each element on a line
+of its own, `decodeMany` reads documents that come one after another (JSON lines), and
+`encodeBytes` and `decodeBytes` work on a `ByteString`.
+
+There is one way of writing each shape of type, and no options:
+
+| Type | JSON |
+| --- | --- |
+| a record, `Person {name :: String, age :: Int}` | `{"name":"Ana","age":36}` |
+| constructors without fields, `Red \| Green` | `"Red"` |
+| one constructor with one field without a name, `newtype UserId = UserId Int` or `data` | what it wraps: `7` |
+| one constructor with several, `Point Double Double`, and a tuple | `[1,2.5]` |
+| several constructors, `Circle {radius :: Double} \| Square Double \| Empty` | `{"type":"Circle","radius":1.5}`, `{"type":"Square","value":2}`, `{"type":"Empty"}` |
+| `Maybe a` | `null`, or the value |
+| a list, `Vector`, `Seq`, `Set` | an array |
+| `Map String v` | an object |
+| `Time` | `"2026-12-16T09:30:00Z"` |
+
+The `"type"` is the tagged union that TypeScript and most web APIs use, and Hago's records cannot
+have a field with that name, since it is a keyword. When JSON has one (`"type"`, `"data"`,
+`"class"`), the field is written with a `'` after it: `data'` is `"data"`. A field that is
+missing is an error unless its type is a `Maybe`, and one the type does not have is ignored.
+
+For a format that someone else chose, the instances are written by hand. A `Decoder a` is put
+together as a parser is, with `<$>`, `<*>`, `<|>` and `do`:
+
+```haskell
+data Server = Server {host :: String, port :: Int, limit :: Limit}
+data Limit = Seconds Double | Never
+
+instance FromJson Server where
+  decoder = Server <$> field "host-name" <*> fieldOr "port" 8080 <*> fieldOr "limit" Never
+
+-- a number, or the word never
+instance FromJson Limit where
+  decoder = Seconds <$> decoder <|> (decoder >>= word)
+    where
+      word "never" = pure Never
+      word other = fail ("expected seconds or never, not " ++ other)
+
+instance ToJson Server where
+  toJson s = object ["host-name" .= s.host, "port" .= s.port]
+```
+
+`decodeWith (fieldWith "user" (field "name")) text` takes one thing out of a document without a
+type for it, and a `Json` is any document, as a data type to match on (`JObject`, `JArray`,
+`JString`, `JNumber`, `JBool`, `JNull`).
+
+Numbers are read from their text at the type asked for, never through a `Double`: an `Int` keeps
+its 64 bits and an `Integer` all its digits, and one that does not fit is an error. JSON has no
+`NaN` and no infinities, so they are written as `null`. What RFC 8259 leaves open, as a key that
+is there twice (the last one is read) or how deep arrays may go (10,000), is in
+[the module's page](../library/Data.Json.md).
+[`examples/json-values.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/json-values.hgo)
+goes through all of it, and
+[`examples/json-errors.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/json-errors.hgo)
+through the errors.
+
+## CSV
+
+`Data.Csv` reads a table as a list of rows, each a list of `String`s, and `named` takes the first
+row as the columns' names:
+
+```haskell
+import qualified Data.Csv as Csv
+import qualified Data.Iter as Iter
+import qualified Data.Map as Map
+
+main :: IO ()
+main = do
+  case Csv.decode "name,age\nAna,36\n\"Li, Bo\",41\n" >>= Csv.named of
+    Left err -> putStrLn err
+    Right people -> mapM_ (\p -> print (Map.lookup "name" p)) people   -- Just "Ana", Just "Li, Bo"
+  putStr (Csv.encode [["say \"hi\"", "1,5"]])                           -- "say ""hi""","1,5"
+  rows <- Csv.withFile "big.csv" Csv.Semicolon (\r -> pure (Iter.length r))
+  print rows                                                            -- Right 2000000
+```
+
+An error gives the line and the column. Rows may have different lengths, as the files people
+have do; `named` refuses them, since a field would be under the wrong name. `withFile` gives the
+rows as an [`Iter`](11-lists-iterators-and-vectors.md), read as they are asked for, so a file of
+any size is gone through in constant memory
+([`examples/csv.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/csv.hgo)).

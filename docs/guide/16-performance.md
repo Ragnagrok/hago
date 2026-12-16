@@ -28,6 +28,8 @@ the compiler of the tree or side by side with others (`bench/run.sh OLD_HAGO NEW
 | fifty million additions of a `newtype Meters = Meters Double` | 0.02 s | ~2 MB |
 | the same with `data Meters = Meters Double` | 0.02 s | ~2 MB |
 | parse and pretty print 3.7 MB of JSON with [`examples/json.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/json.hgo) (`jq .`: 0.09 s, 28 MB) | 0.19 s | ~90 MB |
+| the same with [`Data.Json`](09-the-standard-library.md#json) (Go's `encoding/json`: 0.07 s, 34 MB) | 0.03 s | ~45 MB |
+| read the same into records with `deriving (FromJson)` (`encoding/json` into structs: 0.03 s, 14 MB) | 0.03 s | ~34 MB |
 | `fib 32` sixteen times with `map` | 0.12 s | — |
 | the same with `parMap`, on 16 processors | 0.02 s | — |
 | a million `Data.Map` inserts, then half a million deletes with `foldl`, and lookups | 0.35 s | ~81 MB |

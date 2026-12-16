@@ -3,7 +3,10 @@
 // Thunks for a program that runs on one goroutine. See runtime.go.
 package main
 
-import rt_unsafe "unsafe"
+import (
+	rt_os "os"
+	rt_unsafe "unsafe"
+)
 
 // --- runtime ---
 
@@ -104,3 +107,17 @@ func rt_computeTail(t *rt_tail) {
 		*t.source() = s
 	}
 }
+
+// What concurrent.go has for the threads that can be cancelled, of which
+// this program has none.
+func rt_shield() *rt_cancelled { return nil }
+
+func rt_unshield(*rt_cancelled) {}
+
+func rt_scoped[C any](background C) C { return background }
+
+func rt_stopIfEnded(any) {}
+
+func rt_stopUnder(any) {}
+
+var rt_stdinFile = rt_os.Stdin

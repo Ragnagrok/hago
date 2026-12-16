@@ -7,7 +7,10 @@
 --
 -- try stops a failure and gives its message, for the edges of a program
 -- that must go on: a server, for each request; a game, for each frame. It
--- does not stop exitWith.
+-- does not stop exitWith, nor the end of a thread that was cancelled (see
+-- Control.Concurrent.Async): the cleanups of that thread run, and it ends.
+-- Nothing cancels a cleanup, so it can wait: for a lock, or to close a
+-- connection.
 --
 -- The actions are Lazy: in try (print (div 1 0)), the division happens
 -- inside try, not before it. A loop whose every round is inside one try
@@ -40,7 +43,8 @@ onException :: Lazy (IO a) -> Lazy (IO b) -> IO a
 onException action cleanup = goOnException action cleanup
 
 -- Acquires a resource, uses it, and releases it, whether the use ends,
--- fails or exits. If acquiring fails, there is nothing to release.
+-- fails or exits. If acquiring fails, there is nothing to release. A thread
+-- is cancelled only where it waits, so never between the two.
 --
 --   bracket (openConnection host) close (\c -> send c request)
 bracket :: IO a -> (a -> IO b) -> (a -> IO c) -> IO c

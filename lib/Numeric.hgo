@@ -14,7 +14,7 @@
 -- should have seen to its sign (showSigned does).
 module Numeric
   ( showSigned, showInt, showHex, showOct, showBin, showIntAtBase
-  , showEFloat, showFFloat, showGFloat, showFFloatAlt, showGFloatAlt, showFloat
+  , showEFloat, showFFloat, showGFloat, showFFloatAlt, showGFloatAlt, showFloat, showHFloat
   , readSigned, readInt, readDec, readOct, readHex, readBin, readFloat
   ) where
 
@@ -81,6 +81,16 @@ showGFloatAlt decs x = showString (formatFloat Generic decs True x)
 -- As show, without the parentheses of a negative number.
 showFloat :: RealFloat a => a -> ShowS
 showFloat x = showString (formatFloat Generic Nothing False x)
+
+-- In hexadecimal with an exponent of 2, exactly: showHFloat 12.5 "" is
+-- "0x1.9p3". Written in a program, it is the same number again.
+showHFloat :: RealFloat a => a -> ShowS
+showHFloat x
+  | isNaN x = showString "NaN"
+  | isInfinite x = showString (if x < 0 then "-Infinity" else "Infinity")
+  | otherwise = showString (goHex (toDouble x) (if floatDigits x <= 24 then 32 else 64))
+
+foreign import go "rt_floatHex" goHex :: Double -> Int -> String
 
 data Format = Exponent | Fixed | Generic
 

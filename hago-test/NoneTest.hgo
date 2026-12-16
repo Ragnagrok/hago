@@ -1,0 +1,4 @@
+module NoneTest where
+
+holds :: Int -> Bool
+holds n = n == n

@@ -145,7 +145,7 @@ withPacked packed prog = prog {progCons = tagged, progData = datas}
       cons
 
     packedCons = M.fromList
-      [ (packedName k i, ConInfo (ciType ci) (ciParams ci) [(lz, substTV s t) | (lz, t) <- ciFields ci] 0 [] [])
+      [ (packedName k i, ConInfo (ciType ci) (ciParams ci) [(lz, substTV s t) | (lz, t) <- ciFields ci] 0 [] [] [])
       | (k, packs) <- M.toList packed, Just ci <- [M.lookup k (progCons prog)]
       , (i, hs) <- zip [0 ..] packs, let s = M.fromList (zip (ciExists ci) hs) ]
     retag di
@@ -263,7 +263,8 @@ specializeWith seed prog = do
           t'@(TCon "Integer" [])
             | n > toInteger (maxBound :: Int) || n < toInteger (minBound :: Int) ->
                 pure (CApp (CVar "integerFromString" (Inst [] []) (TFun tString t')) [CLit (LStr (show n))])
-          _ -> rw rc (CApp (CVar "fromInteger" (Inst [t] [d]) (TFun tInt t)) [CLit (LInt n)])
+          -- the greater half of a Word64 is given as the Int with its bits
+          _ -> rw rc (CApp (CVar "fromInteger" (Inst [t] [d]) (TFun tInt t)) [CLit (LInt (if n > toInteger (maxBound :: Int) then n - 2 ^ (64 :: Int) else n))])
         CFrac x t d -> case ty rc t of
           t'@(TCon c []) | c `elem` ["Double", "Float"] -> pure (CFrac x t' (dict rc d))
           _ -> rw rc (CApp (CVar "fromDouble" (Inst [t] [d]) (TFun tDouble t)) [CLit (LDouble x)])
@@ -376,6 +377,10 @@ specializeWith seed prog = do
         CPNum n t a b -> case ty rc t of
           t'@(TCon c []) | c `elem` ["Int", "Double", "Float"] -> pure (CPNum n t' (dict rc a) (dict rc b))
           _ -> CPEq <$> rw rc (CVar "==" (Inst [t] [a]) (TFun t (TFun t tBool))) <*> rw rc (CNum n t b)
+        CPFrac x t a b -> case ty rc t of
+          TCon "Double" [] -> pure (CPLit (LDouble x))
+          t'@(TCon "Float" []) -> pure (CPFrac x t' (dict rc a) (dict rc b))
+          _ -> CPEq <$> rw rc (CVar "==" (Inst [t] [a]) (TFun t (TFun t tBool))) <*> rw rc (CFrac x t b)
         CPEq f v -> CPEq <$> rw rc f <*> rw rc v
         CPCon k ts ps -> CPCon k (conTypes rc k ts) <$> mapM (rwPat rc) ps
         CPForce p -> CPForce <$> rwPat rc p

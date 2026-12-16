@@ -1,0 +1,6 @@
+-- expects: rejected/embed-missing.hgo:3:25: in page: there is no file embed-files/pages/hom.html in the directory of embed-missing.hgo
+-- An embedded file that is not there, at its path; one with a similar name is suggested.
+foreign import go embed "embed-files/pages/hom.html" page :: String
+
+main :: IO ()
+main = print page

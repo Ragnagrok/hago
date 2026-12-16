@@ -1,0 +1,8 @@
+-- expects: rejected/deriving-newtype-state.hgo:5:50: type mismatch: expected Int, got String
+import Control.Monad.State
+
+newtype App a = App (StateT Int IO a)
+  deriving newtype (Functor, Applicative, Monad, MonadState String)
+
+main :: IO ()
+main = pure ()

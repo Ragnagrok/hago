@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE StrictData #-}
 
--- examples/json.hgo with Data.Json, Text.Parser and Text.Pretty, ported to
+-- examples/json.hgo with Text.Json, Text.Parser and Text.Pretty, ported to
 -- GHC as they are: the same combinators, the same reply, the same printer.
 -- Hago's String is Go's string, so Data.Text stands for it, and fields are
 -- strict (StrictData), as Hago's are. Two places differ because Go's
@@ -266,7 +266,7 @@ count n p = sequenceA (replicate n p)
 spaces :: Parser ()
 spaces = () <$ takeWhileP Nothing isSpace
 
--- Data.Json ----------------------------------------------------------------------
+-- Text.Json ----------------------------------------------------------------------
 
 data Json
   = JNull

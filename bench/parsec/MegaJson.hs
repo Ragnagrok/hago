@@ -1,6 +1,6 @@
 -- The JSON of bench/json-input.go parsed with megaparsec on Text, with
--- Data.Json's grammar (runs of plain characters with takeWhile1P, the
--- number's text with match, as Data.Json does), and its values counted.
+-- Text.Json's grammar (runs of plain characters with takeWhile1P, the
+-- number's text with match, as Text.Json does), and its values counted.
 import Data.Char (chr, isDigit, isHexDigit, digitToInt, isSpace)
 import Data.List (foldl')
 import qualified Data.Text as T

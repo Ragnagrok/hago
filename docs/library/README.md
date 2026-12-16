@@ -12,6 +12,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Control.Concurrent](Control.Concurrent.md) | Threads, and MVars to pass values between them. |
 | [Control.Concurrent.Async](Control.Concurrent.Async.md) | Running actions at the same time and waiting for their results, without handling threads: async starts one, wait gives its result. |
 | [Control.Concurrent.Channel](Control.Concurrent.Channel.md) | Go's channels. |
+| [Control.Concurrent.Context](Control.Concurrent.Context.md) | Go's context.Context, which tells Go code to stop: the one a thread runs under, to give a Go function that takes one, and running an action under one that Go gives, as net/http does with each request. |
 | [Control.Exception](Control.Exception.md) | Failures and cleanup. |
 | [Control.Lens](Control.Lens.md) | Lenses and the rest of the optics, as Haskell's lens library has them, by name (view, over, set), without its operators. |
 | [Control.Monad](Control.Monad.md) | Functions on monads beyond the Prelude's (which has when, unless, join, guard, forever, mapM_, forM_ and sequence, and which this module also exports, so that importing it works as it does in Haskell). |
@@ -30,7 +31,8 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Data.ByteString.Binary](Data.ByteString.Binary.md) | Integers as the bytes of a file's header or a network's message has them: the lowest byte first (le, little endian) or the highest (be, big endian, the order of most network protocols). |
 | [Data.Char](Data.Char.md) | Characters: what kind each is, and changing case. |
 | [Data.Complex](Data.Complex.md) | Complex numbers, as Haskell's Data.Complex: x :+ y is x + iy, of any RealFloat (Double or Float). |
-| [Data.Encoding](Data.Encoding.md) | Writing any bytes with a few safe characters, and back: base64 (RFC 4648, with padding) and hexadecimal. |
+| [Data.Csv](Data.Csv.md) | CSV (RFC 4180), the tables that spreadsheets and databases export, over Go's encoding/csv. |
+| [Data.Encoding](Data.Encoding.md) | Writing any bytes with a few safe characters, and back: base64 (RFC 4648, with padding) and hexadecimal; and any text in a page of HTML. |
 | [Data.Foldable](Data.Foldable.md) | Foldable and its functions, as Haskell's Data.Foldable: all of them are the Prelude's, so this module only gives them under that name, with foldl' (which is foldl: Hago computes as it goes). |
 | [Data.Functor.Const](Data.Functor.Const.md) | The functor that holds a value of another type and none of its own: fmap leaves it as it is. |
 | [Data.Functor.Identity](Data.Functor.Identity.md) | The identity monad, trampolined: it runs on the same machinery as IO, so a long chain of binds runs in constant stack, and so does every transformer over it (State s is StateT s Identity). |
@@ -41,6 +43,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Data.IntMap.Strict](Data.IntMap.Strict.md) | Data.IntMap, under the name of containers' strict maps: Hago's values are computed when they are put in a map anyway. |
 | [Data.Iter](Data.Iter.md) | Iterators: Go's iter.Seq. |
 | [Data.Ix](Data.Ix.md) | The types whose values can index an array, as Haskell's Data.Ix: a range (l, h) of them is laid out on 0, 1, ... |
+| [Data.Json](Data.Json.md) | JSON (RFC 8259): Hago values written as JSON, and read from it. |
 | [Data.List](Data.List.md) | More functions on lists than the Prelude has: sorting, grouping, sets kept as lists, searching, and the ways of cutting a list up. |
 | [Data.Map](Data.Map.md) | Finite maps from keys to values, kept as a balanced binary search tree, as in Haskell's containers: a tree whose subtrees' sizes never differ by more than a factor of three (Adams, "Efficient sets: a balancing act", 1993). |
 | [Data.Map.Strict](Data.Map.Strict.md) | Data.Map, under the name of containers' strict maps: Hago's values are computed when they are put in a map anyway. |
@@ -61,7 +64,8 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Data.Word](Data.Word.md) | Unsigned integers of fixed sizes, as Haskell's Data.Word: Go's uint8, uint16, uint32, uint64 and uint. |
 | [Debug.Profile](Debug.Profile.md) | Profiles: where a program spends its time, as Go's pprof reads it. |
 | [Debug.Trace](Debug.Trace.md) | Messages from pure code, to see what a program does while it runs: each is written on standard error when the value it is attached to is computed. |
-| [Network.HTTP](Network.HTTP.md) | Asking web servers for pages, with Go's net/http: get and post, with the whole answer read. |
+| [Network.HTTP](Network.HTTP.md) | Asking web servers for pages, with Go's net/http: get and post, and send for any other request, with the whole answer read. |
+| [Network.HTTP.Server](Network.HTTP.Server.md) | An HTTP server, over Go's net/http. |
 | [Numeric](Numeric.md) | Numbers as text in other bases and with a given number of decimals, and text read back as numbers: Haskell's Numeric. |
 | [System.Directory](System.Directory.md) | Files and directories: listing, making, moving, copying and removing them, as Haskell's directory package does, over Go's os. |
 | [System.Environment](System.Environment.md) | The command line and the environment. |
@@ -70,6 +74,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [System.IO](System.IO.md) | Handles: the standard ones, and files opened to be read a line at a time or written in pieces. |
 | [System.Process](System.Process.md) | Running other programs. |
 | [System.Random](System.Random.md) | Pseudo-random numbers. |
+| [System.Timeout](System.Timeout.md) | A limit of time for an action. |
 | [Test.QuickCheck](Test.QuickCheck.md) | Properties tested on random values, as Haskell's QuickCheck (Claessen and Hughes, "QuickCheck: a lightweight tool for random testing of Haskell programs", 2000). |
 | [Text.Parser](Text.Parser.md) | Parser combinators in the style of Parsec: a parser that fails after consuming input does not let <\|> try the next one, so a choice looks at one character and errors point at the place where the input went wrong. |
 | [Text.Pretty](Text.Pretty.md) | Wadler's pretty printer, in the form Lindig gave it for strict languages ("Strictly Pretty", 2000): a group is printed flat when it fits in what is left of the line, and the choice is made by measuring instead of by building both layouts lazily. |

@@ -1,0 +1,8 @@
+-- expects: deriving writes the instances of Eq, Show and the like, which take no types
+import Control.Monad.State
+
+newtype App a = App (StateT Int IO a)
+  deriving (Functor, MonadState Int)
+
+main :: IO ()
+main = pure ()

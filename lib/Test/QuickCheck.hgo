@@ -12,16 +12,21 @@
 -- A type gives its random values and how to shrink one with Arbitrary; a
 -- property can pick its own with forAll. A property that fails with an
 -- error, a division by zero or the like does not hold, and is shrunk too.
--- runTests checks a list of them by name and ends the program with status
--- 1 if one does not hold, so a test suite is a program.
+-- One without arguments is an example, and is tested once. One that has to
+-- run an action is made with ioProperty.
+--
+-- hago test finds the properties of a project, in the modules whose file is
+-- named as QueueTest.hgo, and runs them. runTests checks a list of them by
+-- name and ends the program with status 1 if one does not hold, for a test
+-- suite that is a program.
 --
 -- What is not here: CoArbitrary (random functions), labels and coverage,
--- and Template Haskell's quickCheckAll, which runTests stands for.
+-- and Template Haskell's quickCheckAll, which hago test stands for.
 module Test.QuickCheck
   ( Gen, generate, sample, choose, elements, oneof, frequency, sized, getSize, resize
   , listOf, listOf1, vectorOf, suchThat
   , Arbitrary (..), shrinkIntegral, shrinkList
-  , Property, Testable (..), forAll, forAllShrink, (==>), (===), counterexample
+  , Property, Testable (..), forAll, forAllShrink, (==>), (===), counterexample, ioProperty
   , Args (..), stdArgs, Result (..), isSuccess
   , quickCheck, quickCheckWith, quickCheckResult, quickCheckWithResult, runTests
   ) where
@@ -253,19 +258,20 @@ shrinkList shr xs = concat [removes k n xs | k <- takeWhile (> 0) (iterate (\i -
 
 data Verdict = Pass | Fail | Discard | Threw String
 
--- What a test found, with the arguments it was given and the notes added
--- by counterexample. Both are lazy: they are shown only for a test that
+-- What a test found, whether it was given random arguments (if not, testing
+-- again would find the same), those arguments, and the notes added by
+-- counterexample. The last two are lazy: they are shown only for a test that
 -- fails, so the others do not make them.
-data Outcome = Outcome Verdict (Lazy [String]) (Lazy [String])
+data Outcome = Outcome Verdict Bool (Lazy [String]) (Lazy [String])
 
 verdictOf :: Outcome -> Verdict
-verdictOf (Outcome v _ _) = v
+verdictOf (Outcome v _ _ _) = v
 
 argsOf :: Outcome -> [String]
-argsOf (Outcome _ as _) = as
+argsOf (Outcome _ _ as _) = as
 
 notesOf :: Outcome -> [String]
-notesOf (Outcome _ _ ns) = ns
+notesOf (Outcome _ _ _ ns) = ns
 
 -- A test, and the tests of the smaller arguments to try if it fails, made
 -- when they are looked at.
@@ -284,7 +290,7 @@ class Testable p where
   property :: Lazy p -> Property
 
 instance Testable Bool where
-  property b = Property (Gen (\_ _ -> Rose (Outcome (if b then Pass else Fail) [] []) []))
+  property b = Property (Gen (\_ _ -> Rose (Outcome (if b then Pass else Fail) False [] []) []))
 
 instance Testable Property where
   property p = Property (Gen (\n g -> runProperty p n g))
@@ -313,7 +319,7 @@ forAllShrink gen shr f = Property (Gen (\n g -> let (g1, g2) = split g in tree n
 protect :: Lazy Rose -> Rose
 protect r = case tryValue r of
   Right t -> t
-  Left e -> Rose (Outcome (Threw e) [] []) []
+  Left e -> Rose (Outcome (Threw e) False [] []) []
 
 rootOf :: Rose -> Outcome
 rootOf (Rose o _) = o
@@ -322,7 +328,7 @@ childrenOf :: Rose -> [Rose]
 childrenOf (Rose _ cs) = cs
 
 withArg :: Lazy String -> Outcome -> Outcome
-withArg a o = Outcome (verdictOf o) (a : argsOf o) (notesOf o)
+withArg a o = Outcome (verdictOf o) True (a : argsOf o) (notesOf o)
 
 -- The children are read inside Rose's lazy field, so that they are made
 -- only if they are looked at.
@@ -334,7 +340,7 @@ mapRose f t = Rose (f (rootOf t)) (map (mapRose f) (childrenOf t))
 -- second argument, so that it is not computed where the condition does not
 -- hold (y /= 0 ==> div x y > 0).
 (==>) :: Testable p => Bool -> Lazy p -> Property
-c ==> p = if c then property p else Property (pure (Rose (Outcome Discard [] []) []))
+c ==> p = if c then property p else Property (pure (Rose (Outcome Discard False [] []) []))
 
 -- Equal, and both shown if they are not.
 (===) :: (Eq a, Show a) => a -> a -> Property
@@ -342,25 +348,53 @@ x === y = counterexample (show x ++ (if x == y then " == " else " /= ") ++ show 
 
 -- The property, with a line to show when it fails.
 counterexample :: Testable p => Lazy String -> p -> Property
-counterexample note p = Property (fmap (mapRose (\o -> Outcome (verdictOf o) (argsOf o) (notesOf o ++ [note]))) g)
+counterexample note p = Property (fmap (mapRose (addNote note)) g)
   where
     Property g = property p
 
+addNote :: Lazy String -> Outcome -> Outcome
+addNote note (Outcome v varies as ns) = Outcome v varies as (ns ++ [note])
+
+-- What an action finds, for a test of a program's actions:
+--
+--   savedIsRead :: String -> Property
+--   savedIsRead s = ioProperty $ do
+--     got <- withSystemTempFile "notes" (\path h -> do
+--       hPutStr h s
+--       hClose h
+--       readFile path)
+--     pure (got === Right (Right s))
+--
+-- The action runs once for each test, and again for each smaller argument
+-- tried after a failure. If it fails, with an error, the property does not
+-- hold. The arguments of a property it gives are not shrunk, since the
+-- action would not run again for them: take them outside.
+ioProperty :: Testable p => Lazy (IO p) -> Property
+ioProperty action = Property (Gen (\n g -> Rose (rootOf (protect (runProperty (property (primRunIO action)) n g))) []))
+
 -- Running them ----------------------------------------------------------------------------
 
--- How many tests pass for a property to hold, the largest size, how many
--- smaller arguments to try at most, and a seed to repeat a run with (a run
--- that fails gives its seed).
-data Args = Args { maxSuccess :: Int, maxSize :: Int, maxShrinks :: Int, replay :: Maybe Int }
+-- How many tests pass for a property with arguments to hold, the largest
+-- size, how many smaller arguments to try at most, a seed to repeat a run
+-- with (a run that fails gives its seed), and whether to print what was
+-- found, which the Result has anyway.
+data Args = Args { maxSuccess :: Int, maxSize :: Int, maxShrinks :: Int, replay :: Maybe Int, chatty :: Bool }
 
 stdArgs :: Args
-stdArgs = Args { maxSuccess = 100, maxSize = 100, maxShrinks = 1000, replay = Nothing }
+stdArgs = Args { maxSuccess = 100, maxSize = 100, maxShrinks = 1000, replay = Nothing, chatty = True }
 
--- Held, gave up (too many tests discarded by ==>), or failed.
-data Result = Success | GaveUp | Failure deriving (Eq, Show)
+-- Held, gave up (too many tests discarded by ==>), or failed, with how many
+-- tests passed, or with the one that failed, and what quickCheck prints.
+data Result
+  = Success { numTests :: Int, output :: String }
+  | GaveUp { numTests :: Int, output :: String }
+  | Failure { numTests :: Int, output :: String }
+  deriving (Eq, Show)
 
 isSuccess :: Result -> Bool
-isSuccess r = r == Success
+isSuccess r = case r of
+  Success _ _ -> True
+  _ -> False
 
 quickCheck :: Testable p => p -> IO ()
 quickCheck p = quickCheckWith stdArgs p
@@ -375,8 +409,8 @@ quickCheckResult p = quickCheckWithResult stdArgs p
 
 quickCheckWithResult :: Testable p => Args -> p -> IO Result
 quickCheckWithResult args p = do
-  (r, report) <- check args (property p)
-  putStrLn report
+  r <- check args (property p)
+  when args.chatty (putStrLn r.output)
   pure r
 
 -- Each property, by name, and the program ends with status 1 if one of them
@@ -388,17 +422,17 @@ quickCheckWithResult args p = do
 runTests :: [(String, Property)] -> IO ()
 runTests tests = do
   results <- mapM (\(name, p) -> do
-    (r, report) <- check stdArgs p
-    putStrLn (name ++ ": " ++ report)
+    r <- check stdArgs p
+    putStrLn (name ++ ": " ++ r.output)
     pure r) tests
-  let failed = length (filter (\r -> r /= Success) results)
+  let failed = length (filter (\r -> not (isSuccess r)) results)
   if failed == 0
     then pure ()
     else do
       putStrLn (show failed ++ " of " ++ show (length tests) ++ " properties do not hold")
       exitFailure
 
-check :: Args -> Property -> IO (Result, String)
+check :: Args -> Property -> IO Result
 check args p = do
   seed <- case args.replay of
     Just s -> pure s
@@ -406,19 +440,23 @@ check args p = do
   pure (loop seed 0 0 (mkStdGen seed))
   where
     loop seed passed discarded g
-      | passed >= args.maxSuccess = (Success, "+++ OK, passed " ++ tests passed ++ discards discarded ++ ".")
-      | discarded >= 10 * args.maxSuccess =
-          (GaveUp, "*** Gave up! Passed only " ++ tests passed ++ "; " ++ show discarded ++ " discarded.")
+      | passed >= args.maxSuccess = held passed discarded
+      | discarded >= 10 * args.maxSuccess = gaveUp passed discarded
       | otherwise =
           let (g1, g2) = split g
               size = min args.maxSize (div (passed * args.maxSize) (max 1 args.maxSuccess) + div discarded 10)
               t = protect (runProperty p size g1)
            in case rootOf t of
-                Outcome Pass _ _ -> loop seed (passed + 1) discarded g2
-                Outcome Discard _ _ -> loop seed passed (discarded + 1) g2
+                Outcome Pass varies _ _ ->
+                  if varies then loop seed (passed + 1) discarded g2 else held (passed + 1) discarded
+                Outcome Discard varies _ _ ->
+                  if varies then loop seed passed (discarded + 1) g2 else gaveUp passed (discarded + 1)
                 _ ->
-                  let (shrinks, Outcome v as ns) = smallest args.maxShrinks 0 t
-                   in (Failure, unlines (failure v (passed + 1) shrinks : as ++ ns) ++ "(seed " ++ show seed ++ ")")
+                  let (shrinks, Outcome v _ as ns) = smallest args.maxShrinks 0 t
+                   in Failure (passed + 1) (unlines (failure v (passed + 1) shrinks : as ++ ns) ++ "(seed " ++ show seed ++ ")")
+    held passed discarded = Success passed ("+++ OK, passed " ++ tests passed ++ discards discarded ++ ".")
+    gaveUp passed discarded =
+      GaveUp passed ("*** Gave up! Passed only " ++ tests passed ++ "; " ++ show discarded ++ " discarded.")
     tests k = show k ++ (if k == 1 then " test" else " tests")
     discards d = if d == 0 then "" else "; " ++ show d ++ " discarded"
     failure v k shrinks =
@@ -440,7 +478,7 @@ smallest budget done t = case firstFailing budget (childrenOf t) of
       | otherwise = case cs of
         [] -> Nothing
         c : rest -> if fails (rootOf c) then Just (c, b - 1) else firstFailing (b - 1) rest
-    fails (Outcome v _ _) = case v of
+    fails o = case verdictOf o of
       Fail -> True
       Threw _ -> True
       _ -> False

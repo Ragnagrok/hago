@@ -1,37 +1,127 @@
-// An HTTP client, for Network.HTTP. A program gets this part of the runtime
-// only if it uses one of its functions; see runtime.go.
+// An HTTP client, for Network.HTTP, and what it and Network.HTTP.Server
+// share. A program gets this part of the runtime only if it uses one of its
+// functions; see runtime.go.
 package main
 
 import (
-	rt_bytes "bytes"
+	rt_context "context"
 	rt_io "io"
 	rt_http "net/http"
+	rt_slices "slices"
 	rt_strings "strings"
+	rt_sync "sync"
+	rt_time "time"
+	rt_unsafe "unsafe"
 )
 
 // --- runtime ---
 
-// What a server answered: its status and the whole body.
-type rt_HttpResponse struct {
-	Status int
-	Body   string
+// What a server knows of a Request besides what it holds: nil for one that
+// the program made. r is Go's, with the values of the route that took it; outer
+// is the same for the route that this one is inside of.
+type rt_httpOrigin struct {
+	r     *rt_http.Request
+	outer *rt_httpOrigin
 }
 
-func rt_httpResponse(r *rt_http.Response, err error) (rt_HttpResponse, error) {
+var rt_httpNowhere *rt_httpOrigin
+
+// One request being answered: see lib_http_server.go.
+type rt_httpExchange struct {
+	w        rt_http.ResponseWriter
+	r        *rt_http.Request
+	body     string
+	stopping rt_context.Context // ends when the server begins to stop
+	read     rt_time.Duration   // how long a client may take to send the body
+	slow     rt_time.Duration   // and to read some of the answer
+	picked   int                // the route that takes it, from 1 on
+	status   int                // that of a file, instead of 200
+	sent     int                // the status that was sent
+	started  bool
+	mu       rt_sync.Mutex // threads that write the same answer take turns
+	done     bool          // the handler has ended, so nothing writes any more
+	left     bool          // the client went away before that
+	until    rt_time.Time  // the deadline the connection has
+}
+
+func rt_httpText(b []byte) string { return rt_unsafe.String(rt_unsafe.SliceData(b), len(b)) }
+
+// Puts a list of headers in Go's. A line end in a value would begin another
+// header, which whoever the value comes from would have written: it is a
+// space, as net/http makes it.
+func rt_httpSetHeaders[P any](h rt_http.Header, l List[P], name, value func(P) string) {
+	for ; l != nil; l = l.F1.force() {
+		n := name(l.F0)
+		if !rt_httpIsToken(n) {
+			panic("not the name of a header: " + rt_showString(n))
+		}
+		v := value(l.F0)
+		if rt_strings.ContainsAny(v, "\r\n\x00") {
+			v = rt_strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\x00", " ").Replace(v)
+		}
+		n = rt_http.CanonicalHeaderKey(n)
+		h[n] = append(h[n], v)
+	}
+}
+
+func rt_httpIsToken(s string) bool {
+	for i := range len(s) {
+		c := s[i]
+		if c >= 0x7f || c <= ' ' || rt_strings.IndexByte("()<>@,;:\\\"/[]?={}", c) >= 0 {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// Go's headers as a list, by name; host is "" where there is none.
+func rt_httpHeaderList[P any](h rt_http.Header, host string, pair func(string, string) P) List[P] {
+	names := make([]string, 0, len(h)+1)
+	for n := range h {
+		names = append(names, n)
+	}
+	if host != "" {
+		names = append(names, "Host")
+	}
+	rt_slices.Sort(names)
+	var l List[P]
+	for i := len(names) - 1; i >= 0; i-- {
+		n := names[i]
+		vs := h[n]
+		if n == "Host" {
+			vs = []string{host}
+		}
+		for j := len(vs) - 1; j >= 0; j-- {
+			l = &Cons[P]{pair(n, vs[j]), rt_ready(l)}
+		}
+	}
+	return l
+}
+
+func rt_httpSameName(a, b string) bool { return rt_strings.EqualFold(a, b) }
+
+// A request, and what mk makes of its answer, with the whole body.
+func rt_httpDo[P, R any](method, url string, headers List[P], name, value func(P) string, body string, pair func(string, string) P, mk func(int, List[P], string) R) (R, error) {
+	ctx := rt_scoped(rt_context.Background())
+	var none R
+	q, err := rt_http.NewRequestWithContext(ctx, method, url, rt_strings.NewReader(body))
 	if err != nil {
-		return rt_HttpResponse{}, err
+		return none, err
+	}
+	rt_httpSetHeaders(q.Header, headers, name, value)
+	if host := q.Header.Get("Host"); host != "" {
+		q.Host = host
+	}
+	r, err := rt_http.DefaultClient.Do(q)
+	if err != nil {
+		rt_stopIfEnded(ctx)
+		return none, err
 	}
 	defer r.Body.Close()
 	b, err := rt_io.ReadAll(r.Body)
-	return rt_HttpResponse{r.StatusCode, string(b)}, err
-}
-
-func rt_httpGet(url string) (rt_HttpResponse, error) { return rt_httpResponse(rt_http.Get(url)) }
-
-func rt_httpPost(url, contentType, body string) (rt_HttpResponse, error) {
-	return rt_httpResponse(rt_http.Post(url, contentType, rt_strings.NewReader(body)))
-}
-
-func rt_httpPostBytes(url, contentType string, body []byte) (rt_HttpResponse, error) {
-	return rt_httpResponse(rt_http.Post(url, contentType, rt_bytes.NewReader(body)))
+	if err != nil {
+		rt_stopIfEnded(ctx)
+		return none, err
+	}
+	return mk(r.StatusCode, rt_httpHeaderList(r.Header, "", pair), rt_httpText(b)), nil
 }

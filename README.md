@@ -1,7 +1,9 @@
 # Hago
 
-A prototype compiler for a language that looks like Haskell 98 but evaluates like Go: strict by
-default, compiled to plain Go source, and able to call Go functions directly. The compiler is
+A prototype compiler for a language that looks like Haskell but evaluates like Go: strict by
+default, compiled to plain Go source, and able to call Go functions directly. It began with
+Haskell 98 and went on to what came after it, the 2010 Report, GHC2021 and GHC2024, taking what
+belongs in a strict language and [saying why](docs/compare.md) where it does not. The compiler is
 written in Haskell.
 
 ```haskell
@@ -44,12 +46,12 @@ here:
   [lists, iterators and vectors](docs/guide/11-lists-iterators-and-vectors.md),
   [calling Go](docs/guide/12-calling-go.md),
   [failures and cleanup](docs/guide/13-failures-and-cleanup.md),
-  [concurrency](docs/guide/14-concurrency.md), [mutable state](docs/guide/15-mutable-state.md)
-  and [performance](docs/guide/16-performance.md).
+  [concurrency](docs/guide/14-concurrency.md), [mutable state](docs/guide/15-mutable-state.md),
+  [performance](docs/guide/16-performance.md) and [HTTP servers](docs/guide/17-http-servers.md).
 - [The library's reference](docs/library/README.md), which `hago doc` makes.
 - [Status](docs/status.md): what there is, what is next, and what is left out on purpose.
-- [Hago, Haskell and Go](docs/compare.md): Hago beside Haskell 98 and 2010, Go, Elm and
-  PureScript.
+- [Hago, Haskell and Go](docs/compare.md): Hago beside Haskell 98, 2010 and what GHC added,
+  Go, Elm and PureScript.
 - [progress.md](progress.md): how each piece was done, and how to check it.
 
 ## Installing
@@ -62,6 +64,7 @@ cabal build
 cabal run -v0 hago -- run examples/lazy.hgo                 # compile and run
 cabal run -v0 hago -- build examples/lazy.hgo -o lazy.go    # just compile
 cabal run -v0 hago -- check examples/lazy.hgo              # just type check
+cabal run -v0 hago -- test                                  # run the tests under the current directory
 cabal run -v0 hago -- repl                                  # evaluate expressions as you type them
 cabal run -v0 hago -- fmt FILE...                           # lay out files, as gofmt does
 cabal run -v0 hago -- doc                                   # the library's reference, into docs/library
@@ -81,6 +84,7 @@ editor.
 | `src/Hago/Rename.hs` | modules: imports, exports and scopes, into qualified names |
 | `src/Hago/Expand.hs` | `type` synonyms, expanded away |
 | `src/Hago/Derive.hs` | `deriving (Eq, Ord, Show, Read, Enum, Bounded, Functor, Foldable, Traversable)` |
+| `src/Hago/Via.hs` | `deriving newtype` and `deriving via`: the methods of another type, wrapped and unwrapped |
 | `src/Hago/TcMonad.hs` | unification and the constraint solver (instances, defaulting) |
 | `src/Hago/Typecheck.hs` | inference and elaboration, where `Lazy` and dictionaries are inserted |
 | `src/Hago/Core.hs` | the typed core |
@@ -92,13 +96,15 @@ editor.
 | `src/Hago/CodeGen.hs` | Go generation |
 | `src/Hago/Cache.hs` | separate compilation: what each module gives, kept on disk |
 | `src/Hago/Driver.hs` | finding modules, compiling each, then the whole program |
+| `src/Hago/Files.hs` | `foreign import go embed`: which files a program has inside, and writing them in its Go |
 | `src/Hago/Doc.hs` | `hago doc`: the library's reference, from the type checker and the comments |
 | `src/Hago/Diff.hs` | `hago diff`: a package's API in two versions, compared, and the version it asks for |
+| `src/Hago/Test.hs` | `hago test`: finds the tests by their type, makes the program that runs them, and runs it |
 | `src/Hago/Format.hs` | `hago fmt`: lays code out as gofmt does, checked to keep the syntax tree and the comments |
 | `runtime/runtime.go` | lists and trampolined IO, copied into every program |
 | `runtime/thunk_sequential.go` | thunks for a program on one goroutine |
-| `runtime/concurrent.go` | thunks any goroutine can force, threads, MVars, channels, `select`, `parMap`, for a program that uses them |
-| `runtime/lib_*.go` | what files, bytes, hashes, encodings, processes, the HTTP client and the mutable structures need, copied only into a program that uses it, so that every program does not import `net/http` or `crypto` |
+| `runtime/concurrent.go` | thunks any goroutine can force, threads and their cancellation, MVars, channels, `select`, `parMap`, for a program that uses them |
+| `runtime/lib_*.go` | what files, bytes, hashes, encodings, processes, HTTP and the mutable structures need, copied only into a program that uses it, so that every program does not import `net/http` or `crypto` |
 | `prelude/Prelude.hgo` | the prelude, written in Hago |
 | `lib/` | the standard library (`Control.Monad.State` and friends), written in Hago |
 | `docs/guide/` | the guide, one page per topic, which the site shows |
@@ -108,8 +114,10 @@ editor.
 | `editors/vscode/` | the VS Code extension: the TextMate grammar, and `hago check` on save |
 | `search-path/` | a program whose modules are found through `-i` and `HAGO_PATH`, run in its own Go module |
 | `packages/` | a program that uses a package its `go.mod` requires (`app/`, `shapes/`), and three versions of another for `hago diff` (`diff/`) |
+| `hago-test/` | test files that fail in each way a test can, and what `hago test` says of them |
 | `bench/json-input.go` | writes the JSON of the benchmark in [Performance](docs/guide/16-performance.md) |
 | `bench/run.sh` | the programs of [Performance](docs/guide/16-performance.md), built and timed, with one compiler or several side by side |
+| `bench/http.sh` | requests per second of `Network.HTTP.Server` beside the same server in Go |
 | `bench/ghc/` | the same programs for GHC, and `run.sh`, which times them against Hago's |
 
 ## License

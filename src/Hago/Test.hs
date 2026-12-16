@@ -1,0 +1,446 @@
+{-# LANGUAGE LambdaCase #-}
+
+-- | hago test: the tests of the files named as QueueTest.hgo, found by their
+-- type, a Property of Test.QuickCheck or a function that ends in one, and
+-- run.
+--
+-- The test files of a directory are compiled as one program, whose Main is
+-- made here, since most of the time is Go's linker and the Prelude, the same
+-- for one file as for ten. Each file then runs as a process of its own, in
+-- the file's directory, as go test does. What keeps a failure in its place:
+--
+-- * the files that do not compile are said and left out;
+-- * if the program cannot be made of the others (two with the same instance),
+--   or fails before its first test (a value at the top of a module), its
+--   files are split in two programs, and so on down to the one at fault;
+-- * a test that ends the process (an exit, a stack that overflows, a thread
+--   that fails) is seen in a file where the program writes each test it
+--   starts and finishes, and the process is run again from the next one.
+module Hago.Test (Options (..), options, runTests, isTestFile) where
+
+import Control.Exception (finally)
+import Control.Monad (foldM)
+import Data.Char (isAlphaNum, isDigit)
+import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort, sortOn, stripPrefix)
+import qualified Data.Map as M
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
+import qualified Data.Set as S
+import GHC.Clock (getMonotonicTimeNSec)
+import Hago.Cache (Iface (..))
+import Hago.Core (Pred (..), Scheme (..), TopBind (..), Type (..), substTV)
+import Hago.Driver (GoSource (..), SearchPath (..), compileTests, moduleFile, moduleRoot, quoteSource, reportError, searchPath, testInterfaces, writeGo)
+import Hago.GoModule (goBuild, goModRoot, importsOutside, needsGoMod)
+import Hago.Parser (parseModule)
+import Hago.Rename (Renamed (..), Table (..))
+import Hago.Syntax (Import (..), Module (..), Name, showLoc, unqual)
+import Hago.TcMonad (InstHead (..), pretty, prettyAtom, prettyScheme)
+import Hago.Typecheck (Checked (..))
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, getTemporaryDirectory, listDirectory, makeAbsolute, pathIsSymbolicLink, removeDirectoryRecursive)
+import System.Exit (ExitCode (..), exitFailure)
+import System.FilePath (joinPath, makeRelative, normalise, splitDirectories, takeBaseName, takeDirectory, (</>))
+import System.IO
+import System.Process (CreateProcess (..), StdStream (..), createPipe, getCurrentPid, proc, readCreateProcessWithExitCode, waitForProcess, withCreateProcess)
+import Text.Read (readMaybe)
+
+data Options = Options
+  { optDirs :: [FilePath]        -- ^ of -i
+  , optRun :: Maybe String       -- ^ the expression the names must match
+  , optSeed :: Maybe Int
+  , optTests :: Maybe Int        -- ^ how many cases, if not a hundred
+  , optPaths :: [FilePath]
+  }
+
+-- | The command's arguments, or what is wrong with them.
+options :: [String] -> Either String Options
+options = go (Options [] Nothing Nothing Nothing [])
+  where
+    go o = \case
+      "-i" : dir : rest -> go o {optDirs = optDirs o ++ [dir]} rest
+      "-run" : e : rest -> go o {optRun = Just e} rest
+      "-seed" : n : rest -> number "-seed" n >>= \k -> go o {optSeed = Just k} rest
+      "-tests" : n : rest -> number "-tests" n >>= \k -> if k == 0 then Left "-tests takes a number of cases, at least 1" else go o {optTests = Just k} rest
+      [opt] | opt `elem` ["-i", "-run", "-seed", "-tests"] -> Left (opt ++ " takes an argument")
+      path : rest -> go o {optPaths = optPaths o ++ [path]} rest
+      [] -> Right o
+    number opt n
+      | not (null n), all isDigit n, length n < 19 = Right (read n)
+      | otherwise = Left (opt ++ " takes a number, not " ++ n)
+
+isTestFile :: FilePath -> Bool
+isTestFile = ("Test.hgo" `isSuffixOf`)
+
+-- | A test file: its path, its module, and the directory its imports are
+-- looked for from.
+data File = File {fiPath :: FilePath, fiModule :: Name, fiRoot :: FilePath}
+
+-- | A test, or a value of a test's type that cannot be one, with why.
+data Test = Test {teName :: Name, teAt :: String, teFile :: File, teProblem :: Maybe String}
+
+-- | How many tests passed and failed, and how many files could not be tested.
+data Tally = Tally Int Int Int
+
+instance Semigroup Tally where
+  Tally a b c <> Tally a' b' c' = Tally (a + a') (b + b') (c + c')
+
+instance Monoid Tally where
+  mempty = Tally 0 0 0
+
+-- | What every program of a run needs: its options, the temporary directory
+-- it is built in, and the seed of every test.
+data Run = Run {ruOptions :: Options, ruDir :: FilePath, ruSeed :: Int}
+
+-- | Finds the tests, runs them and says how each went. Fails if one fails,
+-- if a file cannot be tested, or if there are no test files.
+runTests :: Options -> IO ExitCode
+runTests opts = do
+  let paths = if null (optPaths opts) then ["."] else optPaths opts
+  found <- mapM testFilesIn paths
+  case ([p | (p, Nothing) <- zip paths found], nub (concat [fs | Just fs <- found])) of
+    (p : _, _) -> failWith (p ++ ": no such file or directory")
+    (_, []) -> failWith ("hago test: no test files in " ++ intercalate ", " paths ++ ": a test file is a module whose name ends in Test, as QueueTest.hgo")
+    (_, files) -> do
+      pid <- getCurrentPid
+      tmp <- (</> ("hago-test-" ++ show pid)) <$> getTemporaryDirectory
+      clock <- getMonotonicTimeNSec
+      let run = Run opts tmp (fromMaybe (fromIntegral (clock `mod` 1000000000)) (optSeed opts))
+      createDirectoryIfMissing True tmp
+      tally <- (do
+          headers <- mapM headerOf files
+          groups <- grouped [f | Right f <- headers]
+          (mconcat [t | Left t <- headers] <>) . mconcat <$> mapM (uncurry (runGroup run)) groups)
+        `finally` removeDirectoryRecursive tmp
+      summary tally
+  where
+    failWith msg = reportError msg >> pure (ExitFailure 1)
+    -- the files of each directory whose modules are looked for from the same
+    -- one, in the same Go module
+    grouped files = do
+      keyed <- mapM (\f -> (\r -> ((fiRoot f, r), f)) <$> (makeAbsolute (takeDirectory (fiPath f)) >>= goModRoot)) files
+      mapM (\k -> do
+        let fs = [f | (k', f) <- keyed, k' == k]
+        path <- searchPath (optDirs opts) (maybe "." (takeDirectory . fiPath) (listToMaybe fs))
+        pure (path {spDirs = fst k : spDirs path}, fs)) (nub (map fst keyed))
+    summary (Tally passed failed broken) = do
+      putStrLn . intercalate ", " $
+        [ if failed > 0 then show failed ++ " of " ++ show (passed + failed) ++ " failed"
+          else if passed > 0 then show passed ++ " passed"
+          else maybe "no tests" ("no tests match -run " ++) (optRun opts) ]
+        ++ [count broken "file" ++ " could not be tested" | broken > 0]
+      pure (if failed + broken > 0 then ExitFailure 1 else ExitSuccess)
+
+count :: Int -> String -> String
+count n thing = show n ++ " " ++ thing ++ (if n == 1 then "" else "s")
+
+-- | The test files a path stands for: itself, or those under a directory, in
+-- order, but for what go test ./... leaves out: the directories whose name
+-- starts with . or _, testdata, vendor, those with a go.mod of their own
+-- (another Go module), and links.
+testFilesIn :: FilePath -> IO (Maybe [FilePath])
+testFilesIn path = do
+  isFile <- doesFileExist path
+  isDir <- doesDirectoryExist path
+  if isFile then pure (Just [normalise path]) else if isDir then Just <$> under (if path == "." then "" else normalise path) else pure Nothing
+  where
+    under dir = do
+      names <- sort <$> listDirectory (if null dir then "." else dir)
+      concat <$> mapM (\n -> entry n (dir </> n)) names
+    entry n p = do
+      isDir <- doesDirectoryExist p
+      if not isDir then pure [p | isTestFile n] else do
+        skipped <- if take 1 n `elem` [".", "_"] || n `elem` ["testdata", "vendor"] then pure True
+          else (||) <$> pathIsSymbolicLink p <*> doesFileExist (p </> "go.mod")
+        if skipped then pure [] else under p
+
+-- | What a test file is, from its header; or that it cannot be tested,
+-- already said.
+headerOf :: FilePath -> IO (Either Tally File)
+headerOf path = do
+  src <- readFile path
+  here <- getCurrentDirectory
+  full <- makeAbsolute path
+  case parseModule path src of
+    Left e -> refused =<< quoteSource e
+    Right m
+      | name == "Main" -> refused (path ++ ": a test file is a module, so that hago test can import it: start it with\n  module " ++ takeBaseName path ++ " where\nand leave main out")
+      | here </> file /= here </> path, full /= above </> moduleFile name -> refused (path ++ ": declares module " ++ name ++ ", which is looked for in " ++ file)
+      | i : _ <- [i | i <- modImports m, impModule i == "Main"] ->
+          refused =<< quoteSource (showLoc (impLoc i) ++ ": a test cannot import a program's Main: hago test makes a program with a main of its own\n\nMove what it tests to a module, which the test and Main both import.")
+      | otherwise -> pure (Right (File file name root))
+      where
+        name = modName m
+        file = root </> moduleFile name
+        -- the directory above the current one that A.BTest's imports are
+        -- under, if hago runs in its A/
+        above = moduleRoot name full
+        depth = length (splitDirectories here) - length (splitDirectories above)
+        root
+          | depth > 0, above `isPrefixOf` here, full == above </> moduleFile name = joinPath (replicate depth "..")
+          -- "" for the current directory, so that errors name the files as
+          -- they were found
+          | otherwise = case moduleRoot name path of { "." -> ""; dir -> dir }
+  where
+    refused msg = Left <$> brokenFile path msg
+
+-- | A file that cannot be tested, and why.
+brokenFile :: FilePath -> String -> IO Tally
+brokenFile path msg = do
+  reportError msg
+  putStrLn ("FAIL " ++ path)
+  hFlush stdout
+  pure (Tally 0 0 1)
+
+-- | A module compiled, with what it needs: its name and what it gives.
+type Unit = (Name, Iface)
+
+-- | Tests the files that are looked for from one directory: those that do
+-- not compile are said, and the others make one program.
+runGroup :: Run -> SearchPath -> [File] -> IO Tally
+runGroup run path files = do
+  (broken, units) <- compileFiles path files
+  said <- mapM (\(f, e) -> quoteSource e >>= brokenFile (fiPath f)) broken
+  let good = [f | f <- files, fiPath f `notElem` map (fiPath . fst) broken]
+  ((mconcat said) <>) <$> if null good then pure mempty else runProgram run path good units
+
+-- | The files that do not compile, with their errors; and if all do, their
+-- modules and what they import.
+compileFiles :: SearchPath -> [File] -> IO ([(File, String)], Maybe [Unit])
+compileFiles path files =
+  testInterfaces path (map fiModule files ++ ["Test.QuickCheck", "System.Environment", "Data.Maybe"]) >>= \case
+    Right units -> pure ([], Just [(n, i) | (n, _, _, i) <- units])
+    Left e | [f] <- files -> pure ([(f, e)], Nothing)
+           | otherwise -> (\(a, _) (b, _) -> (a ++ b, Nothing)) <$> compileFiles path before <*> compileFiles path after
+  where
+    (before, after) = halves files
+
+halves :: [a] -> ([a], [a])
+halves xs = splitAt (length xs `div` 2) xs
+
+-- | Tests files that compile as one program, or if that cannot be, as two.
+runProgram :: Run -> SearchPath -> [File] -> Maybe [Unit] -> IO Tally
+runProgram run path files known = do
+  units <- maybe (fromMaybe [] . snd <$> compileFiles path files) pure known
+  built <- buildProgram run path files units
+  case (built, files) of
+    (Right (tests, selected), _) -> mconcat <$> mapM (\f -> runFile run f [(i, t) | (i, t) <- zip [0 ..] tests, fiPath (teFile t) == fiPath f] selected) files
+    (Left msg, [f]) -> brokenFile (fiPath f) msg
+    _ -> let (a, b) = halves files in (<>) <$> runProgram run path a Nothing <*> runProgram run path b Nothing
+
+-- | Builds the program of the tests of some files, and asks it which of them
+-- match -run, by number. The error, if it cannot, is ready to be shown.
+buildProgram :: Run -> SearchPath -> [File] -> [Unit] -> IO (Either String ([Test], S.Set Int))
+buildProgram run path files units
+  | null tests = pure (Right ([], S.empty))
+  | otherwise =
+      compileTests units (S.fromList (map teName tests)) (mainSource tests) >>= \case
+        Left e -> Left <$> quoteSource e
+        Right go -> build go >>= \case
+          Left e -> pure (Left e)
+          Right () -> fmap ((,) tests) <$> matching
+  where
+    everything = mconcat (map (ifChecked . snd) units)
+    tests = concat [testsOf everything i f | f <- files, Just i <- [lookup (fiModule f) units]]
+    exe = ruDir run </> "tests"
+    label = intercalate ", " (map fiPath files)
+    build go = case (spRoot path, importsOutside (goText go)) of
+      (Nothing, pkgs@(_ : _)) -> pure (Left (needsGoMod label (concatMap (takeDirectory . fiPath) (take 1 files)) pkgs))
+      (root, _) -> do
+        let file = ruDir run </> "main.go"
+        writeGo file go (pure ())
+        (code, out, err) <- goBuild root file exe [] >>= (`readCreateProcessWithExitCode` "")
+        pure $ case code of
+          ExitSuccess -> Right ()
+          ExitFailure _ -> Left (label ++ ": go build failed:\n" ++ strip (out ++ err))
+    matching = do
+      (code, out, err) <- readCreateProcessWithExitCode (proc exe ["-match", fromMaybe "" (optRun (ruOptions run))]) ""
+      case (code, words out) of
+        (ExitSuccess, is)
+          | all (all isDigit) is -> pure (Right (S.fromList (map read is)))
+          -- the expression is wrong, for every file
+          | otherwise -> reportError ("hago test: -run: " ++ strip out) >> exitFailure
+        _ -> pure (Left (label ++ ": failed before its tests could run:\n" ++ strip (unlines (withoutTrace id (lines err)))))
+    strip = reverse . dropWhile (`elem` "\n ") . reverse
+
+-- | The tests of a module, in the order of its source: what it defines and
+-- exports that gives a Property.
+testsOf :: Checked -> Iface -> File -> [Test]
+testsOf everything iface file = tests
+  where
+    tests =
+      [ Test n (at n) file (problem n s)
+      | n <- sortOn line exported, Just s@(Forall _ _ t) <- [M.lookup n (ckVars own)], TCon "Test.QuickCheck.Property" [] <- [snd (arguments t)] ]
+    own = ifChecked iface
+    exported = [n | Just t <- [M.lookup (fiModule file) (rnExports (ifRenamed iface))], (x, n) <- M.toList (tVals t), n == fiModule file ++ "." ++ x]
+    places = M.fromList [(tbName b, l) | b <- ckBinds own, Just l <- [tbLoc b]]
+    line n = (\(_, l, c) -> (l, c)) <$> M.lookup n places
+    at n = maybe (fiPath file) (\(p, l, _) -> p ++ ":" ++ show l) (M.lookup n places)
+    arguments = \case
+      TFun a b -> let (as, r) = arguments b in (a : as, r)
+      t -> ([], t)
+    -- why a value cannot be tested, and what to do
+    problem n s@(Forall vs _ t)
+      | not (null vs) = Just . unlines $
+          [ unqual n ++ " :: " ++ prettyScheme (ckClasses everything) s
+          , "It works at any type, so hago test does not know which values to give it. Write a"
+          , "signature with the types to test it at, as Int." ] ++ helper
+      | (a, p@(IsIn _ [t'])) : _ <- [(a, p) | a <- fst (arguments t), c <- [arbitrary, "Show"], Just p <- [missing (IsIn c [a])]] = Just . unlines $
+          (case t' of
+            TFun _ _ -> ["It takes a function, " ++ pretty t' ++ ", and there are no random functions. Test it with", "some by name, as examples."]
+            _ | isArbitrary p -> ["There is no instance " ++ textOf p ++ ", to make the " ++ pretty a ++ " it takes. Write", "it, or take the argument with forAll, from a generator (Gen) of its own."]
+              | otherwise -> ["There is no instance " ++ textOf p ++ ", to show the " ++ pretty a ++ " that makes it fail: add", "deriving Show to " ++ pretty t' ++ "."])
+            ++ helper
+      | otherwise = Nothing
+    helper = ["If it only helps the tests, leave it out of what the module exports:", "  module " ++ fiModule file ++ " (" ++ intercalate ", " ([exportedAs (unqual (teName t)) | t <- tests, not (isJust (teProblem t))] ++ ["..." | all (isJust . teProblem) tests]) ++ ") where"]
+    exportedAs x = if all (\c -> isAlphaNum c || c `elem` ("_'" :: String)) x then x else "(" ++ x ++ ")"
+    textOf (IsIn c ts) = unwords (unqual c : map prettyAtom ts)
+    isArbitrary (IsIn c _) = c == arbitrary
+    arbitrary = "Test.QuickCheck.Arbitrary"
+    -- the first instance missing for a constraint to hold, itself or one
+    -- that its instance asks for
+    missing p = case p of
+      IsIn c [t] -> case [(s, ih) | ((c', _), ih) <- M.toList (ckInsts everything), c' == c, [h] <- [ihHead ih], Just s <- [match M.empty (h, t)]] of
+        (s, ih) : _ -> listToMaybe [q | IsIn k ts <- ihCtx ih, Just q <- [missing (IsIn k (map (substTV s) ts))]]
+        [] -> Just p
+      _ -> Nothing
+    match s = \case
+      (TVar v, t) -> case M.lookup v s of
+        Just t' | t' /= t -> Nothing
+        _ -> Just (M.insert v t s)
+      (TCon a as, TCon b bs) | a == b, length as == length bs -> foldM match s (zip as bs)
+      (TFun a b, TFun c d) -> match s (a, c) >>= \s' -> match s' (b, d)
+      _ -> Nothing
+
+-- | The program's Main. With -match and an expression, it prints the numbers
+-- of the tests whose name matches. Otherwise its arguments are a file to
+-- write each test it starts and how it ended in, the seed, how many cases,
+-- the command that repeats a test, and the numbers of the tests to run.
+mainSource :: [Test] -> String
+mainSource tests = unlines $
+  [ "module Main where"
+  , "import Test.QuickCheck"
+  , "import System.Environment (getArgs)"
+  , "import Data.Maybe (mapMaybe)" ]
+  ++ ["import qualified " ++ m | m <- nub (map (fiModule . teFile) tests)]
+  ++
+  [ "foreign import go \"regexp.MatchString\" matches :: String -> String -> Either String Bool"
+  , "data Test = Test String String String String Property"
+  -- a function and not a list, whose cells Go takes long to compile
+  , "test :: Int -> Test"
+  , "test i = case i of" ]
+  ++ ["  " ++ show i ++ " -> " ++ unwords ["Test", show (teName t), show (padded tests t), show (teAt t), show (repeating t), if isJust (teProblem t) then "(property True)" else "(property (" ++ teName t ++ "))"] | (i, t) <- zip [0 :: Int ..] tests]
+  ++
+  [ "  _ -> error \"no such test\""
+  , "main :: IO ()"
+  , "main = getArgs >>= \\args -> case args of"
+  , "  [\"-match\", e] -> case matches e \"\" of"
+  , "    Left why -> putStrLn why"
+  , "    Right _ -> forM_ [0 .. " ++ show (length tests - 1) ++ "] (\\i -> let Test name _ _ _ _ = test i in when (matches e name == Right True) (print i))"
+  , "  events : seed : cases : command : chosen ->"
+  , "    forM_ (mapMaybe read chosen) (\\i -> run events (read seed) (fromMaybe 100 (read cases)) command i (test i))"
+  , "  _ -> pure ()"
+  , "run :: String -> Maybe Int -> Int -> String -> Int -> Test -> IO ()"
+  , "run events seed cases command i (Test _ name at again p) = do"
+  , "  _ <- appendFile events (\"\\n\" ++ show i)"
+  , "  r <- quickCheckWithResult stdArgs { maxSuccess = cases, replay = seed, chatty = False } p"
+  , "  if isSuccess r"
+  , "    then putStrLn (\"ok   \" ++ name ++ \"   \" ++ show r.numTests ++ (if r.numTests == 1 then \" test\" else \" tests\"))"
+  , "    else do"
+  , "      putStrLn (\"FAIL \" ++ name ++ \"   \" ++ at)"
+  , "      mapM_ (\\l -> putStrLn (\"     \" ++ l)) (filter (not . isSeed) (lines r.output) ++ [\"repeat it: \" ++ command ++ again])"
+  , "  _ <- appendFile events (if isSuccess r then \" ok\" else \" failed\")"
+  , "  pure ()"
+  , "  where"
+  , "    isSeed l = Just l == fmap (\\s -> \"(seed \" ++ show s ++ \")\") seed" ]
+
+-- | A test's name with spaces after it up to the longest.
+padded :: [Test] -> Test -> String
+padded tests t = take (maximum (map (length . teName) tests)) (teName t ++ repeat ' ')
+
+-- | The end of the command that repeats a test: its name and its file.
+repeating :: Test -> String
+repeating t = " -run " ++ quoted (concatMap escaped (teName t)) ++ " " ++ quoted (fiPath (teFile t))
+  where
+    escaped c = if c `elem` ("\\+*?()|[]{}^$" :: String) then ['\\', c] else [c]
+
+-- | An argument as a shell takes it.
+quoted :: String -> String
+quoted s
+  | not (null s), all (\c -> isAlphaNum c || c `elem` ("._-/:,+=@" :: String)) s = s
+  | otherwise = "'" ++ concatMap (\c -> if c == '\'' then "'\\''" else [c]) s ++ "'"
+
+-- | Runs a file's tests, those selected, in its directory, in a process, and
+-- in another from the next test each time one ends it.
+runFile :: Run -> File -> [(Int, Test)] -> S.Set Int -> IO Tally
+runFile run file tests selected
+  | null tests = mempty <$ say ("?    " ++ fiModule file ++ "   no tests: a test is a Property, or a function that gives one, that the module exports")
+  | otherwise = do
+      let (bad, good) = partition (isJust . teProblem . snd) [(i, t) | (i, t) <- tests, S.member i selected]
+      mapM_ (\(_, t) -> failed t (lines (fromMaybe "" (teProblem t)))) bad
+      (Tally 0 (length bad) 0 <>) <$> go good
+  where
+    opts = ruOptions run
+    events = ruDir run </> "events"
+    command = unwords (["hago test"] ++ concat [["-i", quoted d] | d <- optDirs opts] ++ maybe [] (\n -> ["-tests", show n]) (optTests opts) ++ ["-seed", show (ruSeed run)])
+    say l = putStrLn l >> hFlush stdout
+    failed t ls = do
+      say ("FAIL " ++ padded (map snd tests) t ++ "   " ++ teAt t)
+      mapM_ (say . ("     " ++)) ls
+    go [] = pure mempty
+    go ts = do
+      exe <- makeAbsolute (ruDir run </> "tests")
+      here <- getCurrentDirectory
+      writeFile events ""
+      code <- runThrough (makeRelative here . normalise . (takeDirectory (fiPath file) </>)) (proc exe ([events, show (ruSeed run), show (fromMaybe 100 (optTests opts)), command] ++ map (show . fst) ts))
+        {cwd = case takeDirectory (fiPath file) of { "" -> Nothing; d -> Just d }}
+      done <- map words . filter (not . null) . lines <$> readFile events
+      let passedN = length [() | [_, "ok"] <- done]
+          failedN = length [() | [_, "failed"] <- done]
+          after i = drop 1 (dropWhile ((/= i) . Just . fst) ts)
+          lastOne = case reverse done of { (i : _) : _ -> readMaybe i; _ -> Nothing } :: Maybe Int
+          ended = "It ended the program, " ++ (case code of { ExitSuccess -> "with status 0"; ExitFailure n | n < 0 -> "killed by signal " ++ show (negate n) | otherwise -> "with status " ++ show n }) ++ "."
+          tally = Tally passedN failedN 0
+      case [i | [i] <- done] of
+        -- the last one started did not finish
+        _ : _ | Just t <- lastOne >>= (`lookup` ts) -> do
+          failed t [ended, "repeat it: " ++ command ++ repeating t]
+          ((tally <> Tally 0 1 0) <>) <$> go (after lastOne)
+        -- what a test that had finished left running did
+        _ | code /= ExitSuccess -> do
+              say ("FAIL " ++ fiPath file)
+              say ("     Something its tests left running, as a thread, ended the program after " ++ maybe "they started" (maybe "one" teName . (`lookup` ts)) lastOne ++ ".")
+              ((tally <> Tally 0 1 0) <>) <$> go (if null done then [] else after lastOne)
+          | otherwise -> pure tally
+
+-- | Runs a process whose output and errors go to ours, line by line, but for
+-- Go's trace of a program it stops itself. The places of its failures are
+-- relative to where it runs, and shown as the function given makes them.
+runThrough :: (FilePath -> FilePath) -> CreateProcess -> IO ExitCode
+runThrough shown p = withFile "/dev/null" ReadMode $ \none -> do
+  (r, w) <- createPipe
+  -- bytes that are not UTF-8 go through as they are
+  enc <- mkTextEncoding "UTF-8//ROUNDTRIP"
+  ours <- hGetEncoding stdout
+  hSetEncoding r enc
+  hSetEncoding stdout enc
+  code <- withCreateProcess p {std_in = UseHandle none, std_out = UseHandle w, std_err = UseHandle w} $ \_ _ _ ph -> do
+    out <- hGetContents r
+    mapM_ (\l -> putStrLn l >> hFlush stdout) (withoutTrace shown (lines out))
+    waitForProcess ph
+  mapM_ (hSetEncoding stdout) ours
+  pure code
+
+-- | What a program printed, with the trace that follows one of Go's fatal
+-- errors (a stack that overflows, every thread waiting) cut to the first
+-- place in the program's source.
+withoutTrace :: (FilePath -> FilePath) -> [String] -> [String]
+withoutTrace shown = \case
+  l : rest
+    | any (`isPrefixOf` l) ["runtime: goroutine stack exceeds", "runtime: sp=0x", "stack=[0x"] -> withoutTrace shown rest
+    | "fatal error: " `isPrefixOf` l, (before, trace@(_ : _)) <- break isTrace rest, all null before -> l : take 1 (concatMap place trace)
+    | Just at <- stripPrefix "  at " l, ".hgo:" `isInfixOf` at -> ("  at " ++ shown at) : withoutTrace shown rest
+    | otherwise -> l : withoutTrace shown rest
+  [] -> []
+  where
+    isTrace l = "goroutine " `isPrefixOf` l || "runtime stack:" `isPrefixOf` l
+    place l
+      | ".hgo:" `isInfixOf` l, not ("<hago>" `isInfixOf` l) = ["  at " ++ shown (takeWhile (/= ' ') (dropWhile (`elem` " \t") l))]
+      | otherwise = []

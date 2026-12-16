@@ -26,7 +26,14 @@ module Geometry (module Geometry.Shapes, scale) where   -- re-exports Geometry.S
   Two different things with the same name in one export list are an error.
 - **Your own definitions shadow imported ones,** so a module can define its own `toList`. Two
   imports giving the same name a different meaning are ambiguous only where the name is used.
-- **Instances are global,** as in Haskell.
+- **Instances are global,** as in Haskell, so a program with the same one in two modules does
+  not compile. That is why an *orphan* instance, in a module that defines neither its class nor
+  any of its types, gets a warning from `hago build`, `run` and `check`: another package may
+  define it too, and no program could use both. Put it in the module of the class or of one of
+  the types, or make it for a newtype of your own (`newtype MyDay = MyDay Day`, and `instance
+  Pretty MyDay`), which can take the rest of its instances with [`deriving
+  newtype`](10-newtypes-synonyms-and-deriving.md#taking-another-types-instances). `Main` is not
+  warned, since no module imports it, nor are the library and the packages a program uses.
 
 A renaming pass resolves every name to an internal one qualified by its module
 (`Geometry.Shapes.area`), so modules never clash once compiled.
@@ -77,7 +84,9 @@ that names both, since which one a program gets should not depend on an order no
 package's modules need names of their own, as Go's packages have their paths, and starting them
 with the package's name (`Shapes`, `Shapes.Point`) is the simplest way. The program's own Go
 module is not a package: its modules are found next to the program. `hago run` builds in the
-program's Go module, so the package's Go code is found as the `go.mod` says.
+program's Go module, so the package's Go code is found as the `go.mod` says. The Go it
+generates is not written there: it stays in the system's temporary directory, and
+`go build -overlay` shows it to Go as a file of the module.
 [`packages/app/`](https://github.com/Ragnagrok/hago/tree/main/packages/app) uses
 [`packages/shapes/`](https://github.com/Ragnagrok/hago/tree/main/packages/shapes), through a
 `replace` directive to its directory, without the network.
@@ -108,6 +117,14 @@ modules call no Go: a `doc.go` at its root that says `package shapes` is enough.
 removes a package without one whatever the program does; hago says so when a program first uses
 it, and what to `go get` when it is gone, and `hago diff` tells the package's author.
 
+A package's tests are modules beside the others, in files whose names end in `Test.hgo`
+(`ShapesTest.hgo`, `Data/StackTest.hgo`), which `hago test`, run in the package's directory, finds
+([Tests](02-using-it.md#tests)). They are no part of its API: `hago diff` leaves them out, and a
+program that uses the package does not compile them. What they need, as another package, is in
+the package's own `go.mod`.
+[`packages/shapes/ShapesTest.hgo`](https://github.com/Ragnagrok/hago/blob/main/packages/shapes/ShapesTest.hgo)
+tests the package above.
+
 `hago diff` says what changed in a package's API between two versions, and which number of the
 version that asks to change, as `elm diff` does. Run in the package's directory, `hago diff
 v1.2.0` compares the working tree with the git tag `v1.2.0`, and `hago diff v1.2.0 v1.3.0` two
@@ -117,7 +134,9 @@ their methods, its functions and values with their types and fixities) and the i
 modules define, with the types the type checker gives them, as `hago doc` shows them. Two
 versions of a thing are the same when they are written the same once type variables are named
 in the order they come and every type with its module, so `push :: e -> Stack e -> Stack e` is
-`push :: a -> Stack a -> Stack a`, and `(Ord k, Show v)` is `(Show v, Ord k)`. A data type is
+`push :: a -> Stack a -> Stack a`, and `(Eq k, Show k)` is `(Show k, Eq k)`; but not `(Ord k,
+Show v)` and `(Show v, Ord k)`, which take their
+[type arguments](03-type-classes.md#type-arguments) in another order. A data type is
 one thing with its exported constructors, and a class with its methods, as in Elm: a
 constructor or a method added changes it. Something removed or changed is a major version, only
 additions a minor one, and nothing in the API a patch:
@@ -145,7 +164,7 @@ and programs get it with
 With two tags, it says whether the second is the version the changes ask for. It only reports,
 and exits with 0 whatever changed: the author tags. The modules of a package, for `hago diff`,
 are the `.hgo` files whose path from the root is their module's name, in directories whose names
-start with a capital letter: [`examples/`](https://github.com/Ragnagrok/hago/tree/main/examples)
+start with a capital letter, but for its tests (`*Test.hgo`): [`examples/`](https://github.com/Ragnagrok/hago/tree/main/examples)
 and a Go package's directory are not looked in, nor a directory with a `go.mod` of its own, and
 `Main.hgo` at the root is a program. A git tag is taken out with `git archive` and compiled with
 the packages its own `go.mod` requires. `check.sh` compares the three versions in

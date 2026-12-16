@@ -1,0 +1,6 @@
+-- expects: in page: there is no file that matches embed-files/*.html in the directory of
+-- A pattern that matches nothing: * stops at a /.
+foreign import go embed "embed-files/*.html" page :: [(String, String)]
+
+main :: IO ()
+main = print page

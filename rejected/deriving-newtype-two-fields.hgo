@@ -1,0 +1,6 @@
+-- expects: so Point must have one constructor with one field that is not Lazy, as a newtype or as data
+data Point = Point Int Int
+  deriving newtype (Num)
+
+main :: IO ()
+main = pure ()

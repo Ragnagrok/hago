@@ -1,0 +1,4 @@
+-- expects: kind.hgo:4:25: in main: the type variable t of traverse takes 1 type, as Maybe does, and Int is a type
+-- A type where a type constructor goes.
+main :: IO ()
+main = print (traverse @Int Just [1])

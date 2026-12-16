@@ -1,0 +1,6 @@
+-- expects: forall-unnamed.hgo:2:1: in constant: type variable not in scope: b: a forall names every type variable of its signature that nothing around it does
+constant :: forall a. a -> b -> a
+constant x _ = x
+
+main :: IO ()
+main = print (constant 1 2)

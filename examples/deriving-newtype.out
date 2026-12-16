@@ -1,0 +1,22 @@
+(4.0,"shape Square 2.0",Tile (Square 4.0),(Tile (Square 1.0),Tile (Square 1.0)),Just (Tile (Square 3.0)))
+(Right ('x',[Tile (Square 2.0)]),Tile (Square 2.0),3,Tile (Square 16.0))
+shape Square 2.0
+(Floor {tile = Tile (Square 2.0)},Just (Floor {tile = Tile (Square 2.0)}),Right (1,[Floor {tile = Tile (Square 2.0)}]))
+(Wrap [1,2,3],True,Wrap [True])
+5.0
+spent 3
+spent 4
+Right ((),7)
+spent 3
+Left "over the limit"
+Right ((),5000050001)
+in IO
+(12,13)
+<Red> <Green> <Blue>
+Flag True
+(4,False)
+12.
+(True,(3,4))
+7
+Just "one"
+[3,4]

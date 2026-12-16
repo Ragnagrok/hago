@@ -85,6 +85,13 @@ showFloat :: RealFloat a => a -> String -> String
 
 As show, without the parentheses of a negative number.
 
+```haskell
+showHFloat :: RealFloat a => a -> String -> String
+```
+
+In hexadecimal with an exponent of 2, exactly: showHFloat 12.5 "" is
+"0x1.9p3". Written in a program, it is the same number again.
+
 ## Reading
 
 ```haskell

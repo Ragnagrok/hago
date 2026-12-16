@@ -1,0 +1,7 @@
+-- It does not compile, and the others are tested.
+module BrokenTest where
+
+import Test.QuickCheck
+
+wrong :: Int -> Property
+wrong n = n === "n"

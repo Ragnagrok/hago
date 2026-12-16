@@ -10,8 +10,10 @@ purpose is on the [status](status.md) page.
 
 ## Summary
 
-- **Hago is Haskell 2010 in its syntax, not its semantics.** It follows the 2010 Report's
-  grammar and layout algorithm, but evaluates like Go: everything is strict except `Lazy a`
+- **Hago is Haskell in its syntax, not its semantics.** It began with Haskell 98 and went on to
+  all that came after it, asking of each thing whether it belongs in a strict language compiled
+  to Go: what was taken, changed or left out, and why, is on this page. It follows the 2010
+  Report's grammar and layout algorithm, but evaluates like Go: everything is strict except `Lazy a`
   fields and parameters. That makes parts of the Report irrelevant (`seq`, `$!`, `!` fields)
   and changes the meaning of others, such as `newtype`.
 - **Of the ten changes of 2010 it has nine.** Hierarchical modules, pattern guards, no n+k,
@@ -55,7 +57,7 @@ has it; **partly**: in part, or differently; **no**: it does not; **n/a**: it do
 | Monomorphism restriction | Yes, with `default` | The same | **yes**: without a `default` declaration; the default is `Int`, or `Double` | **n/a** | H98 defaults to `Integer`; Hago to `Int`, as Go does. |
 | Higher-kinded types (`f a`) | Yes, with inferred kinds | The same | **yes**: specialised, a copy per constructor used | **no**: there is no `F[_]` | The reason Hago specialises instead of passing dictionaries. |
 | Unconstrained generics | Parametric polymorphism | The same | **yes**: they become Go generics | **yes**: since 1.18; generic methods in 1.27, but not in interfaces | |
-| Local signatures | As general as they say; an inner `a` is never the outer one | The same | **more**: as in 2010, and a variable may also be the one of that name in the signature around, without `forall` | **n/a** | |
+| Local signatures | As general as they say; an inner `a` is never the outer one | The same | **more**: as in 2010, and a variable may also be the one of that name in the signature around, without `forall`; a signature that starts with `forall` makes new ones | **n/a** | |
 | Rank-N, existentials, GADTs | No | No | **partly**: existentials, with GADT syntax and without dictionaries; GADTs that refine types and rank-N, no, by decision. `runST` has a rule of its own | **no**: interfaces and `any` approximate existentials | Instead of GADTs, tagless final; instead of rank-N, methods with type variables of their own and the result as a parameter. See [What was left out](#what-was-left-out-of-2010-and-is-in-ghc2021-or-ghc2024). |
 | Type synonyms | `type` without `forall` | The same | **more**: also with `forall` and a context (`type Lens s t a b = forall f. Functor f => …`), only as a signature's whole type or what its arrows give | Aliases, `type A = B` | For lenses. The variable and the context go to the signature, so it is still rank 1. |
 | Sum types and pattern matching | Yes | Yes | **yes**: every match must cover every value | **no**: sealed interfaces and `switch` | Hago chooses the representation by shape: a struct by value, a struct with a tag, a pointer or an interface. |
@@ -70,11 +72,11 @@ has it; **partly**: in part, or differently; **no**: it does not; **n/a**: it do
 | Instance heads | `T a b` with distinct variables | The same | **yes**: H98's rule; also partial applications such as `Either e`; and `FlexibleInstances` (`instance C (T Int)`), without overlap | **n/a** | |
 | The Prelude's hierarchy | `Monad` without `Applicative`; `Num` requires `Eq` and `Show` | The same (the Prelude did not change) | **yes**: Functor ⇒ Applicative ⇒ Monad, Semigroup ⇒ Monoid, Foldable, Traversable, MonadFail, Alternative, MonadRec | **n/a** | What GHC changed in `base` between 2015 and 2018, never in a Report. |
 | Numeric tower | Num, Real, Integral, Fractional, Floating, RealFrac, RealFloat | The same | **yes**: `Num` is a ring; `Real` has `toDouble` instead of `toRational`; `RealFrac` and `RealFloat`; `floor` and the rest with Haskell's types | **n/a** | `abs` and `signum` out of `Num`, on purpose. |
-| `deriving` | Eq, Ord, Enum, Bounded, Show, Read (and Ix) | The same | **yes**: all of those, and Functor, Foldable, Traversable; `StandaloneDeriving` | **no**: only `go generate` | `deriving newtype` and `via` are missing. |
+| `deriving` | Eq, Ord, Enum, Bounded, Show, Read (and Ix) | The same | **yes**: all of those, and Functor, Foldable, Traversable, ToJson and FromJson; `StandaloneDeriving`; `deriving newtype` and `via` for any other class | **no**: only `go generate` | |
 | Show and Read | `showsPrec` with `ShowS`; a partial `read` | The same | **differs**: `showsPrec` gives a `String` (there are `ShowS` and `shows`); `read` gives a `Maybe`; Haskell's escapes, but what can be printed stays as it is (`"ñandú"`) | `fmt`, `strconv` | |
 | **Syntax and declarations** | | | | | |
 | Layout | Algorithm L with `parse-error(t)` | The same | **partly**: `parse-error(t)` approximated by the tokens that cannot continue a block | Automatic braces and `;` | |
-| Literals | Decimal, `0x`, `0o`; ASCII escapes; string gaps | The same | **more**: all of 2010's, and GHC 9.12's `0b`, `_` and `"""` strings | `0x`, `0o`, `0b`, `_`, hexadecimal floats | Only hexadecimal floats are missing. |
+| Literals | Decimal, `0x`, `0o`; ASCII escapes; string gaps | The same | **more**: all of 2010's, and GHC 9.12's `0b`, `_`, hexadecimal floats (`0x1.8p3`) and `"""` strings | `0x`, `0o`, `0b`, `_`, hexadecimal floats | |
 | Negation | Precedence 6; `a * -b` is an error | The same | **more**: `a * - b` is `a * (-b)` | An ordinary unary operator | What Haskell' proposals #135 and #138 asked for, never adopted. |
 | Patterns | Constructor, literal, `@`, `~p`, n+k, records | Without n+k | **partly**: no irrefutable `~p` and no n+k; matches must cover every value | **no** | In a strict language `~p` would mean suspending the match. |
 | Guards | One boolean expression | Pattern guards, with `<-` and `let` | **yes**: as in 2010 | **n/a** | |
@@ -88,13 +90,13 @@ has it; **partly**: in part, or differently; **no**: it does not; **n/a**: it do
 | Module names | One identifier | Hierarchical, `A.B`; no mapping to files | **yes**: `A/B.hgo`, next to the main file, `-i`, `HAGO_PATH`, the library, and the packages the `go.mod` requires | Packages by directory, modules with `go.mod` | |
 | Mutually recursive modules | Allowed in principle | The same | **no**: "import cycle" | **no**: forbidden | GHC allows them only with `.hs-boot` files. |
 | Separate compilation | Up to the implementation | The same | **partly**: type checking cached per module; Go for the whole program | Per package, with a cache | The limit that matters for large programs. |
-| Literate Haskell | `.lhs` | The same | **no** | **n/a** | Low priority. |
+| Literate Haskell | `.lhs` | The same | **no, decided** (2026-12-16) | **n/a** | A Markdown file whose code is checked, as the book's chapters are, is already a program inside its explanation. |
 | **Effects, errors and concurrency** | | | | | |
 | IO | An abstract monad; a lazy `getContents` | The same | **yes**: trampolined; `readFile` gives an `Either IOError`, with the error's kind; `getContents` reads everything | Direct | |
-| Exceptions | `catch` and `ioError` over `IOError` | The same, and `System.IO.Error` | **Go's way**: expected errors are values; a bug is a panic with a message that says where it happened; `bracket`, `finally`, `try`; `exitWith` cleans up | `panic`/`recover`, `error` values, `errors.AsType` (1.26) | No hierarchy of exceptions and no asynchronous exceptions, on purpose. |
-| Concurrency | No | No ("implementation-defined") | **more**: `forkIO`, MVars, Go's channels and `select`, `async`, `Concurrently`, `parMap` | Goroutines, channels, `select`, `sync`, `context` | No `killThread`: Go does not stop goroutines from outside. |
+| Exceptions | `catch` and `ioError` over `IOError` | The same, and `System.IO.Error` | **Go's way**: expected errors are values; a bug is a panic with a message that says where it happened; `bracket`, `finally`, `try`; `exitWith` cleans up | `panic`/`recover`, `error` values, `errors.AsType` (1.26) | No hierarchy of exceptions and no asynchronous exceptions, on purpose: a thread that is cancelled stops where it waits. |
+| Concurrency | No | No ("implementation-defined") | **more**: `forkIO`, MVars, Go's channels and `select`, `async`, `Concurrently`, `parMap`; `race`, `withAsync`, `cancel` and `timeout` cancel through `context` | Goroutines, channels, `select`, `sync`, `context` | No `killThread`: Go does not stop goroutines from outside. A thread is told, and stops where it waits. |
 | Mutable state | No (only an immutable `Array`) | No | **more**: `IORef`, `ST` with a pure `runST`, mutable vectors and hash tables | Everything is mutable | |
-| FFI | No (a 2003 addendum) | `foreign import ccall`, `Foreign.*` | **its own**: `foreign import go`, `go type`, `sequential`; `Either IOError` for a Go `error`; a failure in a callback reaches the Hago outside; no `export` | cgo | Simpler than C's: types cross without marshalling. |
+| FFI | No (a 2003 addendum) | `foreign import ccall`, `Foreign.*` | **its own**: `foreign import go`, `go type`, `sequential`, `embed`; `Either IOError` for a Go `error`; a failure in a callback reaches the Hago outside; no `export` | cgo | Simpler than C's: types cross without marshalling. |
 
 ## What Haskell 2010 brought, why, and what it means in Hago
 
@@ -279,23 +281,23 @@ incentives to spend time on standardisation".
 | --- | --- | --- | --- | --- |
 | **The type system** | | | | |
 | MultiParamTypeClasses and FunctionalDependencies | "The MPTC dilemma": FDs were "very, very tricky" | MPTC in 2021; FD not | **partly**: with one FD that chooses the instance | Solved for mtl. A class without an FD (`Convert a b`) would need to choose the instance by both types; with specialisation it costs nothing at run time. |
-| TypeFamilies | "Promising but unproven" | Rejected in 2021 and in 2024 | **no** | Compatible with specialising (they are resolved while compiling). Low priority while FDs cover mtl. |
+| TypeFamilies | "Promising but unproven" | Rejected in 2021 and in 2024 | **no, decided** (2026-12-16) | They could be specialised (they are resolved while compiling), but functional dependencies cover mtl, and two ways of saying the same, with errors among Haskell's hardest, are too many. |
 | RankNTypes | "Too complicated for Joe Programmer" | 2021 | **no, decided** (2026-12-10): `runST` has a rule of its own | Compiling a polymorphic field, even without a constraint, would take a copy for each type it is used at, which spreads to every generic function on the way, or Go's `any`, which boxes the values. What is done with rank-N is nearly always done with methods with type variables of their own, or with the result as a parameter (`newtype Church r a`). Lenses do not need it: they are of rank 1, and each function takes them at the functor it uses (`Getting`, `ASetter`, `ALens`), as `lens` does. |
 | ExistentialQuantification | "Tricky … without a common runtime representation" | 2021 | **yes**: `data Shape where Shape :: HasArea a => a -> Shape` | Done, and without the exception that was feared: the compiler sees the whole program, gathers the types each constructor is given, and makes a copy of the match for each. No dictionaries at run time. |
 | GADTs | "Relatively new … complex interactions with type classes" | 2024 | **no, decided** (2026-12-08): the syntax is there, not the refinement | Refining types would bring Haskell's hardest errors (`could not deduce a ~ Int`) to whoever is starting, and it is mostly for typed interpreters. Tagless final instead: under 0.01 s, against 0.19 s for the GADT interpreter in GHC. |
 | FlexibleInstances and FlexibleContexts | Termination of checking, context reduction | 2021 | **partly**: instances | Done for instances: `instance C (T Int)` is one more head to choose, and two that overlap are refused. `FlexibleContexts` (a constraint on `[a]`) is not. |
-| ScopedTypeVariables, KindSignatures, TypeApplications | "Many different forms … hard to reason about" | 2021 | **partly**: scoped variables, without `forall` | In a local signature, `a` can be the one of the signature around if the definition asks for it. The other two are not there. `TypeApplications` (`read @Int`) would fit an inference that already instantiates explicitly. |
+| ScopedTypeVariables, KindSignatures, TypeApplications | "Many different forms … hard to reason about" | 2021 | **partly**: scoped variables, with a `forall` or without, and type arguments | In a local signature, `a` can be the one of the signature around if the definition asks for it, and a new one if a `forall` at its start names it. `read @Int` takes the variables in GHC's order, for names with a signature and constructors, not in patterns; a name without a signature takes none, in GHC too. Kind signatures are not there. |
 | TemplateHaskell, QuasiQuotes | — | Neither | **no, decided** (2026-12-08) | Running code while compiling would make the compiler much larger. `deriving` and records read with a dot cover what is used most; the rest is written once, as with `go generate`. |
 | ConstraintKinds, PolyKinds, DataKinds | — | 2021 / 2024 | **no** | Programming at the type level. Far from Hago's focus. |
 | **Deriving and newtypes** | | | | |
 | DeriveFunctor, DeriveFoldable, DeriveTraversable | — | 2021 | **yes** | There. |
 | StandaloneDeriving | — | 2021 | **yes** | Also for a type of another module that exports its constructors, and for one type only (`Show (Pair Int)`). |
-| GeneralizedNewtypeDeriving, DerivingVia | "Needs a specification that does not reference the same representation" | GND in 2021; strategies in 2024 | **no** | In Hago it would not depend on the representation: the instance that wraps and unwraps can be generated, and specialisation erases it. It would work for a `data` of one field too. See [newtype](#does-hago-need-newtype). |
+| GeneralizedNewtypeDeriving, DerivingVia | "Needs a specification that does not reference the same representation" | GND in 2021; strategies in 2024 | **yes**: `deriving newtype`, `deriving ... via`, `deriving stock`, and their standalone forms | It does not depend on the representation: the compiler makes the instance that wraps and unwraps, and it is erased. For a `data` of one field too. Plain `deriving (Num)` is an error that suggests it. Not inside a type constructor a method leaves open (`traverse`), as in GHC. See [newtype](#does-hago-need-newtype). |
 | **Syntax** | | | | |
 | BangPatterns | "Probably in" in 2007; never completed | 2021 | **accepted** | Hago is strict, so `f !x` changes nothing, but it is accepted so that GHC's code compiles. The opposite, a lazy pattern `~p`, is not there. |
 | LambdaCase, MultiWayIf, TupleSections, EmptyCase | Asked for, never completed | TupleSections and EmptyCase in 2021, LambdaCase in 2024 | **yes** | With `BlockArguments` and `import M qualified as N`. A multiway `if` must cover every case, as any guards must. |
 | NamedFieldPuns, RecordWildCards | Record reforms never closed | Puns in 2021 | **partly**: puns, not `{..}` | `{..}` clashes with fields that are not functions; puns are enough. |
-| BinaryLiterals, NumericUnderscores, HexFloatLiterals | — | 2021 | **partly** | Binary and `_`, with H98's `0x` and `0o`; not hexadecimal floats. |
+| BinaryLiterals, NumericUnderscores, HexFloatLiterals | — | 2021 | **yes** | With H98's `0x` and `0o`. A literal goes through a `Double`, so a hexadecimal one is exact at `Rational` up to its 53 bits. |
 | OverloadedStrings | — | Rejected in 2021 | **n/a** | `String` is efficient text already. It would also save an `encodeUtf8` before each literal of a `ByteString`. |
 | NondecreasingIndentation, QualifiedOperators | On the list of July 2009; removed without a public reason | NDI only in the Haskell98 edition | — | Not worth it. |
 | **Libraries (changes to `base`, never to a Report)** | | | | |
@@ -310,13 +312,13 @@ In a strict language, `newtype` adds almost nothing that a compiler cannot get b
 | --- | --- | --- |
 | 1. Semantics | With lazy evaluation, `data T = T a` adds one more ⊥: `T ⊥` is not `⊥`, and matching on `T x` forces the value. A `newtype` is an exact isomorphism and its match is irrefutable (§4.2.3). | **Gone**: a field that is not `Lazy` is always evaluated, so building `T ⊥` already diverges. No program tells `data T = T a` from `newtype T = T a`. |
 | 2. Guaranteed zero cost | GHC cannot erase the constructor of a `data` without changing the semantics, so the promise has to come from the programmer. | **Yes, for both**: after specialisation both are replaced by the type they wrap. `newtype Meters = Meters Double` and `data Meters = Meters Double` are both a `float64` in the Go, and take the same time (0.02 s for fifty million additions). |
-| 3. The same representation | `coerce` (with roles), `GeneralizedNewtypeDeriving` and `DerivingVia` depend on the representation being identical. | **Not there**: Hago has no `coerce` and no GND. If they come, they can be generated by wrapping and unwrapping, which specialisation erases, for `data` too. |
+| 3. The same representation | `coerce` (with roles), `GeneralizedNewtypeDeriving` and `DerivingVia` depend on the representation being identical. | **Not needed**: `deriving newtype` and `via` make the instance that wraps and unwraps, which is erased, for `data` too. Hago has no `coerce` and no roles. |
 
 So Hago erases every `data` of one constructor with one strict field that does not contain
 itself, as it does a `newtype`: a `[Meters]` is a list of `float64` either way, and both may
 wrap a function that values defined in terms of each other share. `newtype` stays as a synonym
-of a `data` of that shape: it costs nothing, and code ported from Haskell needs no change. If
-`deriving newtype` or `via` come, they will be defined on that shape, not on the keyword.
+of a `data` of that shape: it costs nothing, and code ported from Haskell needs no change.
+`deriving newtype` and `via` are defined on that shape, not on the keyword.
 Removing the keyword would save little (the parser and one branch of the erasure) and make
 every port touch every `newtype`.
 
@@ -347,7 +349,7 @@ worth bringing from what Hago leaves out on purpose.
 | A `default (…)` declaration | **no**: a syntax error, with a message | Not needed: the fixed defaults, `Int` and `Double`, are enough. |
 | `seq`, `$!` | **yes** | There so that ported code compiles; in a strict language they change nothing. |
 | Mutually recursive modules | **no**: "import cycle" | No: compiling each module separately rules it out, as in Go. |
-| Literate Haskell (`.lhs`) | **no** | Low priority. |
+| Literate Haskell (`.lhs`) | **no, decided** (2026-12-16) | Markdown with checked blocks instead. |
 | **Types and classes** | | |
 | `Float` | **yes**: `float32`, with GHC's `show` | |
 | `Real`, `RealFrac`, `RealFloat`, `realToFrac` | **yes**: `Real` with `toDouble`; `floor x :: Integer` type checks | |
@@ -408,9 +410,9 @@ release notes and from `$GOROOT/api`; the newest was tested with a program on 1.
 
 | Feature | Version | For Hago |
 | --- | --- | --- |
-| `context` with causes | 1.20–1.21 | Cooperative cancellation. Hago cannot have `killThread`, but a `race` or a `withAsync` could tell the loser through a context, and the library's operations (`threadDelay`, channels, HTTP) stop there. |
+| `context` with causes | 1.20–1.21 | **Done**: cooperative cancellation. There is no `killThread`, but `race`, `timeout`, `withAsync` and `cancel` tell a thread through a context, and it stops where it waits (`threadDelay`, MVars, channels, HTTP, `readProcess`), with its cleanups. `Control.Concurrent.Context` gives it to Go functions, and takes one from them. |
 | `sync.WaitGroup.Go` | 1.25 | Structured fork and join for `mapConcurrently`. |
-| `testing/synctest` | Stable in 1.25; `Sleep` in 1.27 | Deterministic tests with a virtual clock. Not for `check.sh`, whose examples wait 0.2 s in all. For a program's own tests, a `hago test` could run each in a bubble, where `threadDelay` and `after` take no time; a bubble takes no network or files, and a thread left waiting for ever fails the test. |
+| `testing/synctest` | Stable in 1.25; `Sleep` in 1.27 | Deterministic tests with a virtual clock. Not for `check.sh`, whose examples wait 0.2 s in all. For a program's own tests, `hago test` could run one in a bubble, where `threadDelay` and `after` take no time; a bubble takes no network or files, and a thread left waiting for ever fails the test. |
 | `panic`/`recover`; `errors.AsType` | 1.21 (`panic(nil)` defined); 1.26 | **Done**: `Control.Exception` is built on them, Go's way: `bracket` and `finally` with `defer`, and `try` with `recover`, without types of exceptions. |
 | STM | **none** | It would have to be written in the runtime. MVars and channels cover nearly everything. |
 
@@ -419,9 +421,9 @@ release notes and from `$GOROOT/api`; the newest was tested with a program on 1.
 | Feature | Version | For Hago |
 | --- | --- | --- |
 | `//line file:line` directives | Always; relative paths in 1.27 | **Done**: every line of the Go says which definition it comes from, and each statement of a `do` its line. A failure says `at shop.hgo:12` (an `error`, with the column), and a `pprof` profile points at the `.hgo`. |
-| `//go:embed` | 1.16 | Files inside the binary. For Hög, images and sounds in one executable. A Hago `embedFile` would expose it. |
+| `//go:embed` | 1.16 | **Done**: `foreign import go embed "logo.png" logo :: ByteString`, or a `String`, or a list of paths and contents for a directory or a pattern, with Go's rules on which files. The contents go in the generated Go, so it stays one file. |
 | WebAssembly: `js/wasm`, `wasip1`, `go:wasmexport` | 1.11; 1.21; 1.24 | Hög in the browser (Ebitengine supports it), and Hago as a WebAssembly module that exports functions. |
-| 47 platforms with `GOOS`/`GOARCH` | — | Cross compiling as it is: a `hago build --target windows/amd64` would only pass the variables to `go build`. |
+| 47 platforms with `GOOS`/`GOARCH` | — | Cross compiling as it is: the variables, given to `go build` on the Go that `hago build` writes. A `--target` of `hago build` would add nothing (decided 2026-12-16). |
 | `go fix` with modernisers | 1.26 | Run on the generated Go, it points out old constructions (a lint of the generator). |
 | `tool` and `toolchain` directives in `go.mod` | 1.24; 1.21 | A Hago project with a `go.mod` could fix the version of Go and bring `hago` as a tool. |
 | `c-shared`, `c-archive` | — | A Hago library usable from C, if there were a `foreign export`. |
@@ -443,22 +445,22 @@ those.
 | Builders | `Text.Builder` | `strings.Builder` | **yes**: `Data.String.Builder` | — |
 | Formatting | `Text.Printf`, `Numeric` | `fmt`, `strconv` | **yes**: `Numeric` | A typed `printf` would need variadic classes; `showFFloat` and the rest are enough. |
 | Regular expressions | `regex-tdfa` | `regexp` (RE2) | **yes**: `Text.Regex` | The same semantics (no backreferences). |
-| JSON | `aeson` | `encoding/json`; `json/v2` and `jsontext` stable in 1.27 | **an example**: a parser in `examples/` | A `Data.Json` in the library over `jsontext` (streaming, fast), with `deriving` of `ToJSON` and `FromJSON` later. |
-| CSV, XML, binary | `cassava`, `xml-conduit`, `binary` | `encoding/csv`, `xml`, `binary` | **partly**: integers as bytes, in `Data.ByteString.Binary` | CSV is the most asked for and the easiest. |
+| JSON | `aeson` | `encoding/json`; `json/v2` and `jsontext` stable in 1.27 | **yes**: `Data.Json`, with `deriving (ToJson, FromJson)` in one fixed form, without aeson's options, and the path in each error | Reading a document too large for memory, over `jsontext`. |
+| CSV, XML, binary | `cassava`, `xml-conduit`, `binary` | `encoding/csv`, `xml`, `binary` | **partly**: CSV in `Data.Csv`, as rows of `String`s or by the columns' names; integers as bytes, in `Data.ByteString.Binary` | XML. |
 | Compression and archives | `zlib`, `zip-archive`, `tar` | `compress/*`, `archive/*` | **no** | Over `ByteString`. |
 | Numbers | `Integer`, `Rational`, `Data.Complex`, `Data.Bits` | `math/big` (`Int.Divide` in 1.27), `complex128`, `math/bits` | **yes**: with `Data.Complex` | `big.Int.Divide` gives `divMod` and `quotRem` in one call. |
 | Randomness | `random`, `splitmix` | `math/rand/v2` (PCG, ChaCha8), `crypto/rand` | **yes**: SplitMix of its own, which splits | Keep its own: PCG does not split. |
 | Time | `time` | `time` | **yes**: `Data.Time` | — |
 | Files and directories | `directory`, `filepath` | `os`, `io/fs`, `os.Root` (1.24), `path/filepath` | **yes**: `System.IO`, `System.Directory`, `System.FilePath` | `os.Root` for safe access under a directory. |
 | Processes | `process` | `os/exec` | **yes**: `readProcess` | — |
-| HTTP | `http-client`, `warp`, `servant` | `net/http` (routes with a method and wildcards, 1.22) | **client**: `Network.HTTP`; a server only in an example | A server module with 1.22's routes. |
+| HTTP | `http-client`, `warp`, `servant` | `net/http` (routes with a method and wildcards, 1.22) | **yes**: `Network.HTTP`, and `Network.HTTP.Server`, with 1.22's routes, handlers that are functions, limits by default and tests without a network | Routes are not checked by their types, as `servant`'s are. No WebSockets. |
 | Logging | `katip`, `co-log` | `log/slog` | **no** | A direct wrapper. |
 | Cryptography and hashes | `crypton`, `hashable` | `crypto/*`, `hash/*` | **partly**: SHA, base64, hex | HMAC and Ed25519 are direct wrappers. |
 | Identifiers | `uuid` | `uuid` (1.27) | **no** | A direct wrapper. |
 | Databases | `postgresql-simple`, HDBC | `database/sql` (drivers outside) | **no** | Possible through `foreign import go` and a `go.mod` that requires the driver. |
-| Testing | QuickCheck, hspec, criterion | `testing`, fuzzing, `B.Loop`, `synctest` | **yes**: `Test.QuickCheck`, with shrinking and `runTests` | The compiler is also tested with random programs (`fuzz/`), against itself without optimising and against GHC: they found eleven bugs. A `hago test` is missing. |
+| Testing | QuickCheck, hspec, criterion | `testing`, fuzzing, `B.Loop`, `synctest` | **yes**: `Test.QuickCheck`, with shrinking, and `hago test`, which finds the properties by their type | The compiler is also tested with random programs (`fuzz/`), against itself without optimising and against GHC: they found eleven bugs. `hago test` has no benchmarks, coverage or fuzzing. |
 | Lenses | `lens`, `microlens`, `optics` | **none** | **yes**: `Control.Lens` and `#field` | Every optic by name, without operators; `Data.Functor.Const`. `Map`, `Seq` and `Vector` are `Traversable`. |
-| Advanced concurrency | `async`, `stm` | `sync`, `context`; `errgroup` outside the standard library | **yes**: `async`, `Concurrently`, channels | Cancellation with `context`. |
+| Advanced concurrency | `async`, `stm` | `sync`, `context`; `errgroup` outside the standard library | **yes**: `async`, `Concurrently`, channels; cancellation with `context` | No STM. |
 
 ## Elm and PureScript: what to take
 
@@ -489,7 +491,7 @@ not worth it, nor dropping classes as Elm did.
 | A canonical format | `elm-format`, without options | `purs-tidy` | **yes**: `hago fmt`, in gofmt's way | **Done**. It lays out the code and keeps the author's comments and line breaks. |
 | **Records** | | | | |
 | Functions over any record with a field | Extensible records: `{ r \| name : String }` | Row polymorphism: `{ name :: String \| r }` | **yes**: `{ name :: String } r => r -> String` | **Done**. It is a class per field, which the compiler makes: it reads and updates, and it is specialised, so it costs nothing at run time. |
-| Anonymous records | `{ x = 1, y = 2 }` without declaring a type | Yes, they are JavaScript objects | **no**: every record is a `data` | **Later**: they fit Go's anonymous structs and JSON, but they need structural types. Large. |
+| Anonymous records | `{ x = 1, y = 2 }` without declaring a type | Yes, they are JavaScript objects | **no, decided** (2026-12-16): every record is a `data` | They fit Go's anonymous structs and JSON, but need types compared by their shape, which touches inference, errors, classes and the Go. Functions over every record with a field are there. |
 | **Packages and ecosystem** | | | | |
 | Packages with checked versions | `elm bump` and `elm diff` work out the semantic version from the API's change | A registry and Spago | **yes**: packages as Go modules; `hago diff` | **Done**. A package is a Go module with its `.hgo` files: `go get` brings it, and Go chooses the version and checks the checksum, with no registry of Hago's own. It is looked for after the standard library, and two packages with the same module are an error. `hago diff v1.1.0` compares the API with a tag and says whether the next version is major, minor or patch, as `elm diff` does, without enforcing it. |
 | Calling the platform | Ports: messages, no direct FFI | `foreign import` with a JavaScript file beside it | **yes**: `foreign import go`, and Go glue | There, on PureScript's side. Elm's ports would give safety at the cost of convenience: no. |
@@ -497,7 +499,7 @@ not worth it, nor dropping classes as Elm did.
 | No type classes | Yes (only `number`, `comparable`) | It has classes | **has classes** | **No**. Elm pays with repeated code (`List.map`, `Maybe.map`…). Hago chose classes and specialises them for free. |
 | A finer hierarchy | — | `Apply`, `Bind`, `Semigroupoid`… | **GHC's** | **No**. More classes to learn for little, and further from Haskell. |
 | Instance chains | — | `instance … else …` | **no**: no overlap | **No**. It brings back the order between instances that `FlexibleInstances` avoided on purpose. |
-| Forbidding orphan instances | — | Yes | **no** | **Maybe**: a warning, not an error. Checking for overlap when building the program gives coherence already, and forbidding them breaks ported Haskell code. |
+| Forbidding orphan instances | — | Yes | **a warning** | **Done**, as a warning and not an error. Checking for overlap when building the program gives coherence already, and forbidding them breaks ported Haskell code. |
 | `ado` (applicative do) | — | Yes | **no** | **No**. `Concurrently` covers the case that matters. |
 | Asynchronous effects (`Aff`) | `Task`, `Cmd` | `Aff` | **goroutines** | **No**. Go's goroutines are better than an asynchronous monad: blocking code is ordinary code. |
 

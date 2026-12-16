@@ -1,0 +1,8 @@
+-- expects: error: route "GET hello": at offset 4: host/path missing /
+-- at: 8
+-- A route that is not well written is said when the server starts.
+import Network.HTTP.Server
+
+main :: IO ()
+main = do
+  serve "127.0.0.1:0" [route "GET hello" (\_ -> pure (text "hello"))]

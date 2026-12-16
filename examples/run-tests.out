@@ -1,4 +1,12 @@
 *** Failed! Exception: odd (after 1 test):
 (seed 1)
 False
-half: +++ OK, passed 100 tests.
+*** Failed! Exception: five (after 12 tests and 1 shrink):
+5
+(seed 1)
+(12,18)
+Success {numTests = 1, output = "+++ OK, passed 1 test."}
+Success {numTests = 100, output = "+++ OK, passed 100 tests."}
+GaveUp {numTests = 0, output = "*** Gave up! Passed only 0 tests; 1 discarded."}
+half: +++ OK, passed 1 test.
+action: +++ OK, passed 1 test.

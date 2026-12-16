@@ -1,0 +1,13 @@
+module Pretty where
+
+import Day
+
+class Pretty a where
+  pretty :: a -> String
+
+instance Pretty Int where
+  pretty = show
+
+-- the class is of this module
+instance Pretty a => Pretty (Span a) where
+  pretty (Span a b) = pretty a ++ " to " ++ pretty b

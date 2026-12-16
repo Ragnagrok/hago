@@ -446,7 +446,7 @@ gap env n prev next ticks
       | p == TSpecial "," || p == TSpecial ";" = 1
       | p == TSpecial "`" = if odd ticks then 0 else 1
       | q == TSpecial "`" = if even ticks then 1 else 0
-      | p == TKey "\\" || p == TKey "!" || p == TKey "@" || q == TKey "@" = 0
+      | p == TKey "\\" || p == TKey "!" || p == TKey "@" || q == TKey "@" || p == TTypeArg = 0
       | p == TVarSym "-", unary = 0
       | otherwise = 1
     -- inside a bracket that goes over lines, a space if the author put one

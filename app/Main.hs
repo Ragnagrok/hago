@@ -4,10 +4,11 @@ module Main (main) where
 
 import Hago.Diff (apiOf, packageModules, report, verdict)
 import Hago.Doc (documentLibrary)
-import Hago.Driver (SearchPath (..), checkFile, compileFile, interfacesOf, libraryInterfaces, packageSearchPath, quoteSource, reportError, searchPath)
+import Hago.Driver (SearchPath (..), checkFile, compileFile, interfacesOf, libraryInterfaces, packageSearchPath, quoteSource, reportError, searchPath, writeGo)
 import Hago.Format (format)
-import Hago.GoModule (goModRoot, goPackageIn, importsOutside, modulePathOf, needsGoMod)
+import Hago.GoModule (goBuild, goModRoot, goPackageIn, importsOutside, modulePathOf, needsGoMod)
 import Hago.Repl (repl)
+import qualified Hago.Test as Test
 import Control.Exception (finally, try)
 import Control.Monad (filterM, when)
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace, toLower)
@@ -18,7 +19,7 @@ import System.Environment (getArgs)
 import System.Exit
 import System.FilePath (takeBaseName, takeDirectory, takeExtension, (<.>), (</>))
 import System.IO
-import System.IO.Error (ioeGetErrorString)
+import System.IO.Error (ioeGetErrorString, ioeGetFileName)
 import System.Process (CreateProcess (..), getCurrentPid, proc, rawSystem, readCreateProcessWithExitCode, readProcessWithExitCode, waitForProcess, withCreateProcess)
 
 usage :: String
@@ -26,6 +27,11 @@ usage = unlines
   [ "usage: hago build [-i DIR]... FILE.hgo [-o OUT.go]   compile to Go"
   , "       hago run [-i DIR]... FILE.hgo [ARGS...]       compile and run, with the arguments given"
   , "       hago check [-i DIR]... FILE.hgo               type check a program or a module, without making Go"
+  , "       hago test [-i DIR]... [-run REGEX] [-seed N] [-tests N] [FILE.hgo|DIR]..."
+  , "                                                     run the tests of the files named as QueueTest.hgo, under"
+  , "                                                     the current directory if none is given: those whose name"
+  , "                                                     matches REGEX, with N cases each (100), repeating a run"
+  , "                                                     by its seed"
   , "       hago doc [-o DIR]                             write the standard library's reference (to docs/library)"
   , "       hago fmt [--check] FILE.hgo...                normalise whitespace in place, or say which files need it"
   , "       hago diff OLD [NEW]                           what changed in a package's API since OLD, and the version"
@@ -35,8 +41,8 @@ usage = unlines
   , ""
   , "Modules are looked for next to FILE, then in each -i DIR, then in the directories"
   , "of HAGO_PATH (separated by ':'), then in the standard library, then in the"
-  , "packages the nearest go.mod above FILE requires (go get them). hago run builds the"
-  , "program in the Go module of that go.mod, if there is one; a program that imports"
+  , "packages the nearest go.mod above FILE requires (go get them). hago run and test build"
+  , "the program in the Go module of that go.mod, if there is one; a program that imports"
   , "Go packages outside Go's standard library needs one." ]
 
 main :: IO ()
@@ -44,7 +50,7 @@ main = getArgs >>= \args -> case args of
   -- asked for: the usage on stdout, and success
   _ | wantsHelp args -> putStr usage
   -- an option no command has, which would be taken for a file
-  _ | cmd : rest <- args, bad : _ <- [a | a <- ours cmd rest, "-" `isPrefixOf` a, a `notElem` ["-i", "-o", "--check"]] ->
+  _ | cmd : rest <- args, bad : _ <- [a | a <- ours cmd rest, "-" `isPrefixOf` a, a `notElem` ["-i", "-o", "--check"] ++ (if cmd == "test" then ["-run", "-seed", "-tests"] else [])] ->
         hPutStrLn stderr ("hago " ++ cmd ++ ": unknown option " ++ bad) >> hPutStr stderr usage >> exitFailure
   -- a file that is not there, said so before anything reads it
   cmd : rest | missing@(_ : _) <- filesOf cmd rest -> do
@@ -93,6 +99,7 @@ dispatch args = case args of
   "build" : rest | (dirs, [file, "-o", out]) <- includes rest -> withPath dirs file $ \path -> build path file out >> pure ()
   "run" : rest | (dirs, file : progArgs) <- leadingIncludes rest, not ("-" `isPrefixOf` file) -> withPath dirs file $ \path -> run path file progArgs
   "check" : rest | (dirs, [file]) <- includes rest -> withPath dirs file $ \path -> checkFile path file >>= either (\err -> reportError err >> exitFailure) pure
+  "test" : rest -> either (\e -> reportError ("hago test: " ++ e) >> exitFailure) (\o -> Test.runTests o >>= exitWith) (Test.options rest)
   ["doc"] -> doc ("docs" </> "library")
   ["doc", "-o", dir] -> doc dir
   "fmt" : "--check" : files@(_ : _) -> fmt True files
@@ -119,23 +126,20 @@ leadingIncludes = \case
   "-i" : dir : rest -> let (dirs, others) = leadingIncludes rest in (dir : dirs, others)
   rest -> ([], rest)
 
--- | Compiles and runs a program. With a go.mod above it, the Go is built in
--- that module, in a directory of its own at the module's root, so that what
--- the go.mod requires and replaces holds; without one, in a temporary
--- directory, which only Go's standard library can be built in. A
--- default.pgo next to the program (see Debug.Profile) is the profile Go
--- optimises for, as one next to a Go program's main package is.
+-- | Compiles and runs a program, in a temporary directory. With a go.mod above
+-- it, the Go is built as part of that module, so that what the go.mod
+-- requires and replaces holds (see 'goBuild'); without one, it can only use
+-- Go's standard library. A default.pgo next to the program (see
+-- Debug.Profile) is the profile Go optimises for, as one next to a Go
+-- program's main package is.
 run :: SearchPath -> FilePath -> [String] -> IO ()
 run path file progArgs = do
   pid <- getCurrentPid
   let modRoot = spRoot path
-  dir <- case modRoot of
-    Just root -> pure (root </> (".hago-run-" ++ show pid))
-    Nothing -> (</> ("hago-run-" ++ show pid)) <$> getTemporaryDirectory
+  dir <- (</> ("hago-run-" ++ show pid)) <$> getTemporaryDirectory
   profile <- makeAbsolute (takeDirectory file </> "default.pgo")
   profiled <- doesFileExist profile
   let exe = dir </> takeBaseName file
-      flags = ["-ldflags=-s -w"] ++ ["-pgo=" ++ profile | profiled]
   createDirectoryIfMissing True dir
   code <- (do
       out <- build path file (exe <.> "go")
@@ -145,11 +149,8 @@ run path file progArgs = do
           hPutStrLn stderr (needsGoMod file (takeDirectory file) pkgs)
           pure (ExitFailure 1)
         _ -> do
-          -- from the module's root, so that its go.mod is the one Go reads;
-          -- without the symbol table and the debugger's information, which
-          -- a program that is run and thrown away does not need (a failure
-          -- still says where it was): a third smaller, and linked sooner
-          built <- withCreateProcess (proc "go" (["build"] ++ flags ++ ["-o", exe, out])) {cwd = modRoot} (\_ _ _ h -> waitForProcess h)
+          command <- goBuild modRoot out exe ["-pgo=" ++ profile | profiled]
+          built <- withCreateProcess command (\_ _ _ h -> waitForProcess h)
           case built of
             ExitSuccess -> rawSystem exe progArgs
             failure -> pure failure)
@@ -269,23 +270,25 @@ build path file out = do
   case result of
     Left err -> reportError err >> exitFailure
     Right go -> do
-      written <- try (writeFile out go)
+      written <- try (writeGo out go (layOut =<< findExecutable "gofmt"))
       case written of
         Right () -> pure ()
+        -- one it embeds, which was there when it was looked for
+        Left e | Just f <- ioeGetFileName e, f /= out -> reportError ("cannot read " ++ f ++ ", a file the program embeds: " ++ ioeGetErrorString e) >> exitFailure
         Left e -> do
           let dir = takeDirectory out
           there <- doesDirectoryExist dir
           isDir <- doesDirectoryExist out
           reportError ("cannot write " ++ out ++ ": " ++ (if isDir then "it is a directory" else if there then ioeGetErrorString e else "there is no directory " ++ dir))
           exitFailure
-      gofmt <- findExecutable "gofmt"
-      case gofmt of
-        Just _ -> do
-          (code, _, err) <- readProcessWithExitCode "gofmt" ["-w", out] ""
-          case code of
-            ExitSuccess -> pure ()
-            ExitFailure _ -> do
-              hPutStrLn stderr ("hago produced Go that does not parse (a compiler bug):\n" ++ err)
-              exitFailure
-        Nothing -> pure ()
       pure out
+  where
+    layOut = \case
+      Just _ -> do
+        (code, _, err) <- readProcessWithExitCode "gofmt" ["-w", out] ""
+        case code of
+          ExitSuccess -> pure ()
+          ExitFailure _ -> do
+            hPutStrLn stderr ("hago produced Go that does not parse (a compiler bug):\n" ++ err)
+            exitFailure
+      Nothing -> pure ()

@@ -1,0 +1,6 @@
+-- expects: in page: what a file embeds as cannot be [String]
+-- A file's contents are text or bytes; taking them apart is the program's.
+foreign import go embed "embed-files/pages/home.html" page :: [String]
+
+main :: IO ()
+main = print page

@@ -1,0 +1,13 @@
+-- The orphan instances of the program's modules are warned of, but not this
+-- one's: no module imports Main.
+module Main where
+
+import Day
+import Instances
+import Pretty
+
+instance Show Day where
+  show = pretty
+
+main :: IO ()
+main = print (Span (Holiday (Day 1)) (Holiday (Day 3)))

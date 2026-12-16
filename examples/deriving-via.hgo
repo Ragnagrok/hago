@@ -1,0 +1,53 @@
+-- deriving via and the standalone forms: wrappers at different depths on each
+-- side, an instance of the wrapped type that is for one type only, and the
+-- type inside a record that a method takes and gives.
+module Main where
+import Control.Monad.State
+import Data.Monoid (Sum (..))
+
+newtype E b a = E (Either b a)
+  deriving newtype (Show, Functor, Applicative, Monad)
+
+newtype T m a = T (Either m a)
+  deriving stock Show
+deriving newtype instance Functor (T a)
+deriving via (Either a) instance Applicative (T a)
+
+-- what a wrapper wraps is another's, two deep and differently on each side
+newtype Inner = Inner Int deriving Show
+newtype A = A Inner deriving Show
+newtype B = B (Sum Int)
+instance Semigroup B where { B a <> B b = B (a <> b) }
+deriving via B instance Semigroup A
+
+class Conv a where
+  fromPair :: (Int, Maybe [a]) -> Either String a
+  toPair :: a -> (Int, Maybe [a])
+instance Conv Int where
+  fromPair (n, m) = maybe (Left "none") (Right . (+ n) . sum) m
+  toPair n = (n, Just [n, n])
+instance Conv (Sum Int) where
+  fromPair (n, m) = maybe (Left "none") (\xs -> Right (Sum (n * product [x | Sum x <- xs]))) m
+  toPair (Sum n) = (n, Just [Sum n])
+
+newtype P = P Int deriving stock Show deriving Conv via (Sum Int)
+newtype Q = Q Int deriving (Show, Eq, Ord) deriving newtype Conv
+
+-- a record that has the type inside, as a type constructor
+data Env m = Env {run :: m Int, label :: String}
+class Monad m => HasEnv m where
+  env :: Env m
+  useEnv :: Env m -> m Int
+instance HasEnv IO where
+  env = Env (pure 3) "io"
+  useEnv e = putStrLn e.label >> e.run
+newtype App a = App (IO a) deriving newtype (Functor, Applicative, Monad, HasEnv, MonadIO)
+runApp (App io) = io
+
+main :: IO ()
+main = do
+  print (fmap (+ 1) (E (Right 1 :: Either String Int)))
+  print (fmap (+ 1) (T (Right 1 :: Either String Int)), pure 3 :: T Int Int)
+  print (A (Inner 1) <> A (Inner 2))
+  print (fromPair (3, Just [P 4, P 5]), toPair (P 1), fromPair (3, Just [Q 4, Q 5]), toPair (Q 1))
+  runApp (useEnv env) >>= print

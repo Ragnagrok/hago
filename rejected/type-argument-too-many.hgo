@@ -1,0 +1,5 @@
+-- expects: too-many.hgo:5:26: in main: read takes 1 type argument, for a, and this is one more:
+-- More type arguments than type variables in the signature. The error is
+-- at the argument that is too many.
+main :: IO ()
+main = print (read @Int @Bool "3")

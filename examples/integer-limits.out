@@ -1,0 +1,5 @@
+(True,True,True)
+(9223372036854775807,-9223372036854775807)
+(["the least Int","the greatest Int","another"],["the least Int64","another"],["the least Int8","another"])
+(18446744073709551615,9223372036854775808,["the greatest Word64","another"])
+(-9223372036854775808,-9223372036854775809,-9.223372036854776e18)

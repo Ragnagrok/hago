@@ -1,0 +1,70 @@
+-- A small service, whole: tasks kept in memory, read and written as JSON. Its
+-- routes are a list, which http-tasks.hgo serves and TasksTest.hgo tests
+-- without a server.
+module Tasks (Task (..), Store, newStore, tasks) where
+
+import Control.Concurrent
+import Data.Json
+import Data.Map (Map)
+import qualified Data.Map as Map
+import Network.HTTP.Server
+
+data Task = Task {id :: Int, title :: String, done :: Bool}
+  deriving (Eq, Show, ToJson, FromJson)
+
+-- What a client sends for a new one, and to change one.
+data New = New {title :: String}
+  deriving (FromJson)
+
+data Change = Change {title :: Maybe String, done :: Maybe Bool}
+  deriving (FromJson)
+
+-- Every request is answered on a thread of its own, so the tasks are in an
+-- MVar, which one takes at a time.
+data Store = Store (MVar (Map Int Task))
+
+newStore :: IO Store
+newStore = fmap Store (newMVar Map.empty)
+
+tasks :: Store -> [Route]
+tasks store =
+  [ route "GET /tasks" (list store)
+  , route "POST /tasks" (create store)
+  , route "GET /tasks/{id}" (withTask store (\_ t -> (Just t, json t)))
+  , route "PATCH /tasks/{id}" (change store)
+  , route "DELETE /tasks/{id}" (withTask store (\_ _ -> (Nothing, noContent)))
+  ]
+
+-- All of them, or those that ?done=true or ?done=false asks for.
+list :: Store -> Handler
+list (Store box) r = do
+  all <- fmap Map.elems (readMVar box)
+  pure $ case queryParam "done" r of
+    Nothing -> json all
+    Just "true" -> json (filter (.done) all)
+    Just "false" -> json (filter (not . (.done)) all)
+    Just other -> wrong ("done is true or false, not " ++ other)
+
+create :: Store -> Handler
+create (Store box) r = case decode r.body of
+  Left why -> pure (wrong why)
+  Right (New {title}) | title == "" -> pure (wrong "a task needs a title")
+  Right (New {title}) -> modifyMVar box $ \all -> do
+    let t = Task {id = maybe 1 ((+ 1) . fst) (Map.lookupMax all), title, done = False}
+    pure (Map.insert t.id t all, withStatus 201 (withHeader "Location" ("/tasks/" ++ show t.id) (json t)))
+
+change :: Store -> Handler
+change store r = case decode r.body of
+  Left why -> pure (wrong why)
+  Right (Change {title, done}) -> withTask store changed r
+    where changed _ t = let t' = t {title = fromMaybe t.title title, done = fromMaybe t.done done} in (Just t', json t')
+
+-- The task of the path, which becomes what the function gives, or goes.
+withTask :: Store -> (Request -> Task -> (Maybe Task, Response)) -> Handler
+withTask (Store box) f r = modifyMVar box $ \all ->
+  pure $ case read (pathValue "id" r) >>= \i -> Map.lookup i all of
+    Nothing -> (all, notFound)
+    Just t -> let (t', answered) = f r t in (Map.alter (const t') t.id all, answered)
+
+wrong :: String -> Response
+wrong why = withStatus 400 (json (object ["error" .= why]))

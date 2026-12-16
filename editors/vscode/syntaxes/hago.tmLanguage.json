@@ -5,7 +5,7 @@
   "fileTypes": [
     "hgo"
   ],
-  "comment": "Hago: Haskell 98 syntax, strict by default, compiled to Go. Based on Haskell's grammars, with Hago's own forms: foreign import go (type), Lazy, ~ on fields, and field access with a dot (p.name).",
+  "comment": "Hago: Haskell's syntax, strict by default, compiled to Go. Based on Haskell's grammars, with Hago's own forms: foreign import go (type), Lazy, ~ on fields, and field access with a dot (p.name).",
   "patterns": [
     {
       "include": "#top"
@@ -108,7 +108,7 @@
       }
     },
     "foreign": {
-      "begin": "^\\s*(foreign)\\s+(import)\\s+(go)\\s+(\\\"(?:[^\\\"\\\\]|\\\\.)*\\\")\\s+([a-z_][\\w']*|\\([!#$%&*+./<=>?@\\\\^|~:\\-]+\\))\\s*(::)?",
+      "begin": "^\\s*(foreign)\\s+(import)\\s+(go)\\s+(?:(embed|sequential)\\s+)?(\\\"(?:[^\\\"\\\\]|\\\\.)*\\\")\\s+([a-z_][\\w']*|\\([!#$%&*+./<=>?@\\\\^|~:\\-]+\\))\\s*(::)?",
       "beginCaptures": {
         "1": {
           "name": "keyword.other.foreign.hago"
@@ -120,12 +120,15 @@
           "name": "keyword.other.go.hago"
         },
         "4": {
-          "name": "string.quoted.double.go-symbol.hago"
+          "name": "keyword.other.modifier.hago"
         },
         "5": {
-          "name": "entity.name.function.hago"
+          "name": "string.quoted.double.go-symbol.hago"
         },
         "6": {
+          "name": "entity.name.function.hago"
+        },
+        "7": {
           "name": "keyword.other.double-colon.hago"
         }
       },
@@ -376,13 +379,17 @@
     },
     "deriving": {
       "begin": "\\b(deriving)\\b",
-      "end": "(?<=\\))|(?<=[\\w'])(?=\\s*$)|^(?=\\S)",
+      "end": "(?<=\\))(?!\\s*via\\b)|(?<=[\\w'])(?=\\s*$)|^(?=\\S)",
       "beginCaptures": {
         "1": {
           "name": "keyword.other.deriving.hago"
         }
       },
       "patterns": [
+        {
+          "match": "\\b(stock|newtype|via|instance)\\b",
+          "name": "keyword.other.deriving.hago"
+        },
         {
           "match": "\\b(?:[A-Z][\\w']*\\.)*[A-Z][\\w']*\\b",
           "name": "entity.other.inherited-class.hago"
@@ -444,12 +451,64 @@
           "name": "entity.name.type.hago"
         },
         {
+          "match": "\\bforall\\b(?=[^.]*\\.)",
+          "name": "keyword.other.forall.hago"
+        },
+        {
           "match": "\\b[a-z_][\\w']*\\b",
           "name": "variable.other.generic-type.hago"
         },
         {
           "match": "\\(\\)|\\[\\]",
           "name": "entity.name.type.hago"
+        }
+      ]
+    },
+    "typeArgument": {
+      "comment": "read @Int, traverse @[] @(Either Int): an @ after a space and before a type, unlike the one of x@p",
+      "patterns": [
+        {
+          "begin": "(?<=^|[\\s(\\[,;{])(@)(?=[(\\[])",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.operator.reserved.hago"
+            }
+          },
+          "end": "(?<=[)\\]])",
+          "patterns": [
+            {
+              "include": "#typeBrackets"
+            }
+          ]
+        },
+        {
+          "match": "(?<=^|[\\s(\\[,;{])(@)(?:(Lazy\\b)|((?:[A-Z][\\w']*\\.)*[A-Z][\\w']*)|([a-z_][\\w']*))",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.reserved.hago"
+            },
+            "2": {
+              "name": "storage.modifier.lazy.hago"
+            },
+            "3": {
+              "name": "entity.name.type.hago"
+            },
+            "4": {
+              "name": "variable.other.generic-type.hago"
+            }
+          }
+        }
+      ]
+    },
+    "typeBrackets": {
+      "begin": "[(\\[]",
+      "end": "[)\\]]",
+      "patterns": [
+        {
+          "include": "#typeBrackets"
+        },
+        {
+          "include": "#type"
         }
       ]
     },
@@ -499,6 +558,9 @@
               "include": "#type"
             }
           ]
+        },
+        {
+          "include": "#typeArgument"
         },
         {
           "match": "\\b((?:[A-Z][\\w']*\\.)+)([a-z_][\\w']*)",
@@ -562,6 +624,10 @@
         {
           "match": "\\b[A-Z][\\w']*\\b",
           "name": "constant.other.hago"
+        },
+        {
+          "match": "\\b0[xX]_*[0-9A-Fa-f](?:_*[0-9A-Fa-f])*(?:\\.[0-9A-Fa-f](?:_*[0-9A-Fa-f])*(?:_*[pP][+-]?\\d(?:_*\\d)*)?|_*[pP][+-]?\\d(?:_*\\d)*)\\b",
+          "name": "constant.numeric.hago"
         },
         {
           "match": "\\b(?:0[xX]_*[0-9A-Fa-f](?:_*[0-9A-Fa-f])*|0[oO]_*[0-7](?:_*[0-7])*|0[bB]_*[01](?:_*[01])*|\\d(?:_*\\d)*(?:\\.\\d(?:_*\\d)*)?(?:[eE][+-]?\\d(?:_*\\d)*)?)\\b",

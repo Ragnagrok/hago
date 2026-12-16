@@ -1,0 +1,6 @@
+"cancelled"
+Left "context canceled"
+Nothing
+Right (Right ())
+Right "better late"
+the timer's function ran

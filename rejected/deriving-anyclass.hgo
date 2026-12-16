@@ -1,0 +1,10 @@
+-- expects: deriving anyclass is not Hago's
+class Named a where
+  name :: a -> String
+  name _ = "no name"
+
+data Thing = Thing
+  deriving anyclass (Named)
+
+main :: IO ()
+main = pure ()

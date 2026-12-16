@@ -136,6 +136,7 @@ exprTypes = \case
     patTypes = \case
       CPVar _ t -> [t]
       CPNum _ t _ _ -> [t]
+      CPFrac _ t _ _ -> [t]
       CPCon _ ts ps -> ts ++ concatMap patTypes ps
       CPForce p -> patTypes p
       CPAs _ t p -> t : patTypes p
@@ -298,6 +299,7 @@ data CPat
   | CPWild
   | CPLit Lit
   | CPNum Integer Type Dict Dict   -- ^ an integer literal at a type with Eq and Num dictionaries
+  | CPFrac Double Type Dict Dict   -- ^ a decimal literal at a type with Eq and Fractional dictionaries
   | CPCon Name [Type] [CPat]
   | CPForce CPat      -- ^ force a lazy field before matching on it
   | CPEq CExpr CExpr  -- ^ equal, by this (==), to this value: a literal at a type of your own
@@ -318,6 +320,7 @@ data ConInfo = ConInfo
   , ciTag :: Int
   , ciExists :: [Name]           -- ^ the type variables of the fields the type hides (existential)
   , ciContext :: [Pred]          -- ^ what the constructor says of them, which a match on it gives
+  , ciOrder :: [Name]            -- ^ all its type variables, in the order type arguments are given in
   }
   deriving (Show, Data)
 
@@ -330,8 +333,16 @@ data DataInfo = DataInfo {diParams :: [Name], diKinds :: [Int], diCons :: [Name]
 -- sequential@, a promise that the Go function calls the functions it is
 -- given one at a time, never from two goroutines at once, as a game
 -- library calls its update and draw, so that the program keeps the
--- runtime for one goroutine.
-data Foreign = Foreign {fSymbol :: String, fVars :: [Name], fType :: Type, fArity :: Int, fSequential :: Bool}
+-- runtime for one goroutine. fEmbed: the files it is the contents of,
+-- instead of something of Go's.
+data Foreign = Foreign {fSymbol :: String, fVars :: [Name], fType :: Type, fArity :: Int, fSequential :: Bool, fEmbed :: Maybe Embed}
+  deriving (Show, Data)
+
+-- | What @foreign import go embed@ names: where, the path as written, and
+-- the files, each by its path from the .hgo file's directory and from here.
+-- They are looked for each time (see 'Hago.Driver.locateEmbeds'): an
+-- interface in the cache has none.
+data Embed = Embed {emLoc :: Loc, emPath :: String, emFiles :: [(FilePath, FilePath)]}
   deriving (Show, Data)
 
 data ClassInfo = ClassInfo
@@ -410,6 +421,14 @@ data Copy = Copy
   , cpArg :: CExpr
   }
   deriving (Show, Data)
+
+-- | What an instance that deriving newtype or via makes calls around each
+-- method, at the method's type in the other instance and here: applied to
+-- the method with everything wrapped and unwrapped, and to the method as it
+-- is. Erasing the types with one field leaves one of the two (see
+-- "Hago.Via" and "Hago.Newtype"); no program can write the name.
+rewrapName :: Name
+rewrapName = "rewrap%"
 
 -- | The name of the dictionary parameter for a constraint: dict_Eq_a,
 -- dict_MonadState_Int_m.

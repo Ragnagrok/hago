@@ -765,8 +765,6 @@ The action, reading the part of the environment: magnify #config (asks
 
 ## Instances for the types the language has
 
-Also for every tuple up to fifteen elements, as for pairs.
-
 ```haskell
 instance Choice ->
 instance Each (a, a) (b, b) a b
@@ -775,7 +773,19 @@ instance Each (a, a, a, a) (b, b, b, b) a b
 instance Each (a, a, a, a, a) (b, b, b, b, b) a b
 instance Each [a] [b] a b
 instance Field1 (a, x2) (b, x2) a b
+instance Field1 (a, x2, x3) (b, x2, x3) a b
+instance Field1 (a, x2, x3, x4) (b, x2, x3, x4) a b
+instance Field1 (a, x2, x3, x4, x5) (b, x2, x3, x4, x5) a b
 instance Field2 (x1, a) (x1, b) a b
+instance Field2 (x1, a, x3) (x1, b, x3) a b
+instance Field2 (x1, a, x3, x4) (x1, b, x3, x4) a b
+instance Field2 (x1, a, x3, x4, x5) (x1, b, x3, x4, x5) a b
+instance Field3 (x1, x2, a) (x1, x2, b) a b
+instance Field3 (x1, x2, a, x4) (x1, x2, b, x4) a b
+instance Field3 (x1, x2, a, x4, x5) (x1, x2, b, x4, x5) a b
+instance Field4 (x1, x2, x3, a) (x1, x2, x3, b) a b
+instance Field4 (x1, x2, x3, a, x5) (x1, x2, x3, b, x5) a b
+instance Field5 (x1, x2, x3, x4, a) (x1, x2, x3, x4, b) a b
 instance Indexable i ->
 instance Ixed [a] Int a
 instance Profunctor ->

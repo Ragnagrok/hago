@@ -1,8 +1,26 @@
-200 hello, Ada
-200 hello, Alan
-200 hello, Grace
-200 hello, stranger
-404 404 page not found
-
-4
-Right "\255\254\SOH\NUL"
+GET /hello/Ana & Bo: 200 Content-Length=15 Content-Type=text/plain; charset=utf-8 "Hello, Ana & Bo"
+GET /search: 200 Content-Length=23 Content-Type=text/plain; charset=utf-8 "(Just \"a b\",[\"x\",\"ñ\"])"
+GET /search: 200 Content-Length=12 Content-Type=text/plain; charset=utf-8 "(Nothing,[])"
+POST /colours: 201 Content-Length=23 Content-Type=application/json Location=/colours/red "{\"name\":\"red\",\"code\":4}"
+POST /colours: 400 Content-Length=38 Content-Type=text/plain; charset=utf-8 ".name: expected a string, not a number"
+POST /form: 200 Content-Length=19 Content-Type=text/html; charset=utf-8 "<p>&lt;b&gt;Ana</p>"
+POST /backwards: 200 Content-Length=3 Content-Type=application/octet-stream "\ETX\STX\SOH"
+POST /backwards: 413 Content-Length=29 Content-Type=text/plain; charset=utf-8 X-Content-Type-Options=nosniff "413 request entity too large\n"
+GET /login: 200 Content-Length=7 Content-Type=text/plain; charset=utf-8 "Nothing"
+GET /me: 200 Content-Length=12 Content-Type=text/plain; charset=utf-8 "Just \"a b;c\""
+GET /count: 200 Content-Length=10 Content-Type=text/plain "1,2,3,4,5,"
+GET /news: 200 Cache-Control=no-cache Content-Type=text/event-stream "data: one\n\ndata: two\ndata: lines\n\n"
+GET /static/style.css: 200 Accept-Ranges=bytes Content-Length=17 Content-Type=text/css; charset=utf-8 Etag="e9af44705e38a1295cca19b7e77c544b" "a { color: red }\n"
+GET /static/style.css: 206 Accept-Ranges=bytes Content-Length=4 Content-Range=bytes 0-3/17 Content-Type=text/css; charset=utf-8 Etag="e9af44705e38a1295cca19b7e77c544b" "a { "
+HEAD /static/style.css: 200 Accept-Ranges=bytes Content-Length=17 Content-Type=text/css; charset=utf-8 Etag="e9af44705e38a1295cca19b7e77c544b" ""
+GET /static/nothing: 404 Content-Length=19 Content-Type=text/plain; charset=utf-8 X-Content-Type-Options=nosniff "404 page not found\n"
+GET /nowhere: 404 Content-Length=19 Content-Type=text/plain; charset=utf-8 X-Content-Type-Options=nosniff "404 page not found\n"
+DELETE /search: 405 Allow=GET, HEAD Content-Length=19 Content-Type=text/plain; charset=utf-8 X-Content-Type-Options=nosniff "Method Not Allowed\n"
+GET /race: 200 Content-Length=11 Content-Type=text/plain; charset=utf-8 "Right \"won\""
+slow began
+slow was cancelled
+Nothing
+last began
+200 Content-Length=12 Content-Type=text/plain; charset=utf-8 "the last one"
+no answer
+no goroutine is left

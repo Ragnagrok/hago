@@ -11,9 +11,11 @@
 module Hago.Cache (Iface (..), moduleKey, readIface, writeIface, cacheDirectory, compilerStamp) where
 
 import Control.Exception (IOException, bracketOnError, catch, try)
-import Data.Binary (Binary, decodeFileOrFail, encodeFile)
-import Data.Binary.Get (ByteOffset)
+import Data.Binary (Binary (..), Get, Put, decode, decodeFileOrFail, encode, encodeFile)
+import Data.Binary.Get (ByteOffset, getLazyByteString)
+import Data.Binary.Put (putLazyByteString)
 import Data.Bits (xor)
+import qualified Data.ByteString.Lazy as B
 import Data.Char (ord)
 import qualified Data.Map as M
 import Data.Word (Word64)
@@ -104,6 +106,31 @@ writeIface dir m key iface = do
 
 -- Serialisation, derived ------------------------------------------------------------
 
+-- | The body of a definition, or of an instance's method, with its length
+-- before it, so that it is decoded only if it is looked at: a program uses a
+-- few of those of the modules it imports, and hago check fewer.
+putBody :: Binary a => a -> Put
+putBody x = let bytes = encode x in put (B.length bytes) <> putLazyByteString bytes
+
+getBody :: Binary a => Get a
+getBody = decode <$> (get >>= getLazyByteString)
+
+instance Binary TopBind where
+  put (TopBind n vs ds t ar body shared l) = put (n, vs, ds, t, ar) <> putBody body <> put (shared, l)
+  get = do
+    (n, vs, ds, t, ar) <- get
+    body <- getBody
+    (shared, l) <- get
+    pure (TopBind n vs ds t ar body shared l)
+
+instance Binary InstInfo where
+  put (InstInfo i c vs ctx ts ms supers l) = put (i, c, vs, ctx, ts) <> putBody ms <> put (supers, l)
+  get = do
+    (i, c, vs, ctx, ts) <- get
+    ms <- getBody
+    (supers, l) <- get
+    pure (InstInfo i c vs ctx ts ms supers l)
+
 deriving instance Generic Type
 deriving instance Generic Pred
 deriving instance Generic Scheme
@@ -117,9 +144,8 @@ deriving instance Generic CStmt
 deriving instance Generic ConInfo
 deriving instance Generic DataInfo
 deriving instance Generic Foreign
+deriving instance Generic Embed
 deriving instance Generic ClassInfo
-deriving instance Generic InstInfo
-deriving instance Generic TopBind
 deriving instance Generic Lit
 deriving instance Generic SType
 deriving instance Generic DataDecl
@@ -144,9 +170,8 @@ instance Binary CStmt
 instance Binary ConInfo
 instance Binary DataInfo
 instance Binary Foreign
+instance Binary Embed
 instance Binary ClassInfo
-instance Binary InstInfo
-instance Binary TopBind
 instance Binary Lit
 instance Binary SType
 instance Binary DataDecl

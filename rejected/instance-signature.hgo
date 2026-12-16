@@ -1,0 +1,9 @@
+-- expects: in instance Show (Box a), in show: the signature of show is not the type it has in this instance:
+newtype Box a = Box a
+
+instance Show (Box a) where
+  show :: Box a -> Int
+  show _ = "a box"
+
+main :: IO ()
+main = print (Box 1)

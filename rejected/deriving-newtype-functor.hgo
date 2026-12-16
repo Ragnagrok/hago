@@ -1,0 +1,7 @@
+-- expects: which has f (Rows b), and f can be any type constructor: nothing can wrap what is inside
+newtype Rows a = Rows [a]
+  deriving (Functor, Foldable)
+  deriving newtype (Traversable)
+
+main :: IO ()
+main = pure ()

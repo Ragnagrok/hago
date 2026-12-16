@@ -1,0 +1,26 @@
+-- Values with a test's type that cannot be tested, each with what to do.
+module TypesTest where
+
+import Test.QuickCheck
+
+data Colour = Red | Green deriving (Eq)
+
+instance Arbitrary Colour where
+  arbitrary = elements [Red, Green]
+
+data Shade = Dark | Light deriving (Eq, Show)
+
+same :: (Eq a, Show a) => a -> a -> Property
+same x y = x === y
+
+noShow :: Maybe Colour -> Property
+noShow c = property (c == c)
+
+noArbitrary :: [(Int, Shade)] -> Property
+noArbitrary s = s === s
+
+function :: (Int -> Int) -> Property
+function f = f 1 === f 1
+
+fine :: [Maybe Int] -> Property
+fine s = s === s

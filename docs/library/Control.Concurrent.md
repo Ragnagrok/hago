@@ -4,9 +4,12 @@ Threads, and MVars to pass values between them. A thread is a goroutine:
 starting one is cheap, and thousands can run at once.
 
 Differences from Haskell's Control.Concurrent:
-- forkIO gives no ThreadId: Go cannot stop a goroutine from outside, so
-  there is no killThread. A thread that should stop early has to be told,
-  through an MVar or a channel.
+- forkIO gives no ThreadId, and there is no killThread: Go cannot stop a
+  goroutine from outside. A thread that should stop early is told, and
+  stops where it waits: see race, withAsync and cancel, of
+  Control.Concurrent.Async, and System.Timeout. Here, what waits is
+  threadDelay, takeMVar, readMVar, a putMVar that finds the box full, and
+  yield, which a long loop can call to be stopped there.
 - A failure in any thread (error, a division by zero) ends the program,
   as it does in the main one.
 - When the main thread finishes, the program ends, whatever the others
@@ -17,6 +20,9 @@ Its source is [`lib/Control/Concurrent.hgo`](../../lib/Control/Concurrent.hgo).
 ```haskell
 forkIO :: IO () -> IO ()
 ```
+
+The thread goes on by itself: what cancels the one that starts it does not
+cancel it, and nothing else does.
 
 ```haskell
 threadDelay :: Int -> IO ()
@@ -78,7 +84,8 @@ modifyMVar_ :: MVar a -> (a -> IO a) -> IO ()
 
 Takes the value, puts back what the action makes of it. Other threads
 that use the box only this way wait for each other, so the change is
-never lost.
+never lost. If the action fails or is cancelled, the value goes back as it
+was.
 
 ```haskell
 modifyMVar :: MVar a -> (a -> IO (a, b)) -> IO b

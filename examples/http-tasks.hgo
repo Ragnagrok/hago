@@ -1,0 +1,38 @@
+-- The service of Tasks.hgo, asked over a network by one client, and then by
+-- twenty at the same time. To try it with curl:
+--
+--   hago run examples/http-tasks.hgo serve
+--   curl -d '{"title": "Learn Hago"}' localhost:8080/tasks
+import Control.Concurrent.Async
+import Data.Json
+import Network.HTTP (get, post, send)
+import Network.HTTP.Server
+import System.Environment (getArgs)
+import Tasks
+
+main :: IO ()
+main = getArgs >>= \case
+  ["serve"] -> do
+     store <- newStore
+     putStrLn "serving on http://localhost:8080"
+     serve ":8080" [route "/" (logged (routes (tasks store)))]
+  _ -> listen "127.0.0.1:0" >>= either putStrLn demo
+
+demo :: Listener -> IO ()
+demo listener = do
+  store <- newStore
+  withAsync (serveOn defaultSettings listener (tasks store)) $ \_ -> do
+    let url = "http://" ++ address listener ++ "/tasks"
+        show' = either ("no answer: " ++) (\r -> show r.status ++ " " ++ r.body)
+        ask method where' content = send (withBody "application/json" content (request method (url ++ where'))) >>= putStrLn . show'
+    ask "POST" "" "{\"title\": \"Learn Hago\"}"
+    ask "POST" "" "{\"title\": 3}"
+    ask "PATCH" "/1" "{\"done\": true}"
+    ask "GET" "/one" ""
+    made <- mapConcurrently (\n -> post url "application/json" (encode (object ["title" .= show n]))) [1 .. 20 :: Int]
+    print (length [() | Right r <- made, r.status == 201])
+    ask "GET" "?done=true" ""
+    ask "DELETE" "/1" ""
+    ask "DELETE" "/1" ""
+    left <- get url
+    print (left >>= \r -> fmap length (decode r.body :: Either String [Task]))

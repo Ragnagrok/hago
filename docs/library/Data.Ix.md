@@ -25,11 +25,12 @@ Methods with a default definition: `rangeSize`.
 
 ## Instances for the types the language has
 
-Also for every tuple up to fifteen elements, as for pairs.
-
 ```haskell
 instance Ix ()
 instance (Ix a, Ix b) => Ix (a, b)
+instance (Ix a, Ix b, Ix c) => Ix (a, b, c)
+instance (Ix a, Ix b, Ix c, Ix d) => Ix (a, b, c, d)
+instance (Ix a, Ix b, Ix c, Ix d, Ix e) => Ix (a, b, c, d, e)
 instance Ix Bool
 instance Ix Char
 instance Ix Int

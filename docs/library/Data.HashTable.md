@@ -84,11 +84,11 @@ The pairs, in an order that changes from run to run.
 
 ## Instances for the types the language has
 
-Also for every tuple up to fifteen elements, as for pairs.
-
 ```haskell
 instance Key ()
 instance (Key a, Key b) => Key (a, b)
+instance (Key a, Key b, Key c) => Key (a, b, c)
+instance (Key a, Key b, Key c, Key d) => Key (a, b, c, d)
 instance Key Bool
 instance Key Char
 instance Key Int

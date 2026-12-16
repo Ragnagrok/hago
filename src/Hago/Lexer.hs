@@ -1,10 +1,11 @@
 {-# LANGUAGE LambdaCase #-}
 
 -- | Tokens and the layout rule (Haskell 2010 report, section 10.3).
-module Hago.Lexer (Tok (..), Token (..), lexer, lexerWithEnd, layout, lexChar) where
+module Hago.Lexer (Tok (..), Token (..), lexer, lexerWithEnd, layout, lexChar, keywords) where
 
 import Data.Char
 import Data.List (intercalate, isPrefixOf, sortOn)
+import Data.Ratio ((%))
 
 data Tok
   = TVarId String
@@ -17,6 +18,7 @@ data Tok
   | TStr String
   | TProj String      -- ^ @.x@ written tight against what precedes it: a field
   | TLabel String     -- ^ @#x@, the lens of the field x (see 'labels')
+  | TTypeArg          -- ^ the at sign of a type argument, as in read @Int (see 'prefixMarks')
   | TSpecial String   -- ^ ( ) [ ] , ; ` { }
   | TKey String       -- ^ keywords and reserved operators
   | TOpenN String Int -- ^ layout marker {n}, with the keyword that opened it
@@ -54,7 +56,7 @@ lexer src = filter ((/= TEnd) . tokVal) <$> lexerWithEnd src
 -- | The tokens, and last a TEnd right after the last one, where an error
 -- at the end of the input is reported.
 lexerWithEnd :: String -> Either String [Token]
-lexerWithEnd src = lambdaCase . forallDots . labels . fieldDots . bangs src <$> go (1, 1) 1 1 src
+lexerWithEnd src = lambdaCase . forallDots . labels . fieldDots . prefixMarks src <$> go (1, 1) 1 1 src
   where
     -- e is the place right after the last token so far
     go :: (Int, Int) -> Int -> Int -> String -> Either String [Token]
@@ -71,6 +73,13 @@ lexerWithEnd src = lambdaCase . forallDots . labels . fieldDots . bangs src <$> 
                then ", by choice\n\nHint: deriving writes instances, and code that a tool or an LLM writes\n"
                  ++ "once is checked in as .hgo files, as go generate does; see\n"
                  ++ "https://hago.ragnagrok.com/en/status"
+               else if bad `elem` ["RankNTypes", "Rank2Types", "PolymorphicComponents"]
+                 then ", by choice\n\nHint: a forall at the start of a signature or of a type synonym needs only ExplicitForAll;\n"
+                   ++ "for what a rank-2 type does, a class method with type variables of its own does as much; see\n"
+                   ++ "https://hago.ragnagrok.com/en/guide"
+               else if bad == "ExistentialQuantification"
+                 then "\n\nHint: a type that hides others is declared by its constructors' signatures:\n"
+                   ++ "data Shape where Shape :: HasArea a => a -> Shape"
                else "; see https://hago.ragnagrok.com/en/status for what it has")
       _ -> blockComment e l (c + 3) (1 :: Int) cs
     go e l c ('{' : '-' : cs) = blockComment e l (c + 2) (1 :: Int) cs
@@ -84,26 +93,25 @@ lexerWithEnd src = lambdaCase . forallDots . labels . fieldDots . bangs src <$> 
       -- 0xFF, 0o17 and 0b101, with underscores between the digits as in
       -- 1_000_000 (NumericUnderscores, BinaryLiterals)
       | ch == '0', x : r <- cs, Just (base, isD) <- lookup x radixes, Just (ds, rest) <- digits isD (dropWhile (== '_') r) =
-          emit (TInt (foldl (\acc d -> acc * base + toInteger (digitToInt d)) 0 ds)) (length s - length rest) rest
+          let -- 0x1.8, 0x1p-52 and 0x1.8p3 (HexFloatLiterals)
+              (frac, rest1) = case rest of
+                '.' : r1 | base == 16, Just (f, r2) <- digits isD r1 -> (f, r2)
+                _ -> ("", rest)
+              (ex, rest2) = maybe ("0", rest1) id (if base == 16 then expo "pP" rest1 else Nothing)
+              text = take (length s - length rest2) s
+           in if length rest2 == length rest
+                then emit (TInt (inBase base ds)) (length text) rest
+                else emit (TFloat (hexFloat ds frac (read ex))) (length text) rest2
       | isDigit ch, Just (d, rest) <- digits isDigit s =
-          let -- e10, e+10, e-10
-              expo r = case r of
-                e : r1 | e `elem` "eE" ->
-                  let (sign, r2) = case r1 of
-                        x : r' | x `elem` "+-" -> ([x], r')
-                        _ -> ("", r1)
-                   in case digits isDigit r2 of
-                        Just (ds, r3) -> Just ("e" ++ filter (/= '+') sign ++ ds, r3)
-                        Nothing -> Nothing
-                _ -> Nothing
+          let expoE = fmap (\(ds, r) -> ("e" ++ ds, r)) . expo "eE"
               float text r = emit (TFloat (read text)) (length s - length r) r
            in case rest of
                 '.' : r | Just (frac, rest') <- digits isDigit r ->
                   let mant = d ++ "." ++ frac
-                   in case expo rest' of
+                   in case expoE rest' of
                         Just (ex, rest'') -> float (mant ++ ex) rest''
                         Nothing -> float mant rest'
-                _ -> case expo rest of
+                _ -> case expoE rest of
                   Just (ex, rest'') -> float (d ++ ".0" ++ ex) rest''
                   Nothing -> emit (TInt (read d)) (length s - length rest) rest
       | ch == '\'' = case lexChar cs of
@@ -155,6 +163,16 @@ lexerWithEnd src = lambdaCase . forallDots . labels . fieldDots . bangs src <$> 
           '\n' : rest -> multiline (l' + 1) 1 ('\n' : acc) rest
           x : rest -> multiline l' (c' + 1) (x : acc) rest
           [] -> Left (pos ++ ": unterminated string")
+    -- an exponent after one of the letters, and after underscores as in GHC:
+    -- e10, e+10, p-10, _e3; its digits, with a minus if it has one
+    expo letters r = case dropWhile (== '_') r of
+      e : r1 | e `elem` letters ->
+        let (sign, r2) = case r1 of
+              '-' : r' -> ("-", r')
+              '+' : r' -> ("", r')
+              _ -> ("", r1)
+         in (\(ds, r3) -> (sign ++ ds, r3)) <$> digits isDigit r2
+      _ -> Nothing
     startsOp (x : _) = symChar x
     startsOp [] = False
     blockComment e l c 0 cs = go e l c cs
@@ -171,6 +189,24 @@ lexerWithEnd src = lambdaCase . forallDots . labels . fieldDots . bangs src <$> 
       '\n' : rest -> gap (l + 1) 1 rest
       x : rest | isSpace x -> gap l (c + 1) rest
       _ -> Nothing
+
+-- | The number some digits write in a base.
+inBase :: Integer -> String -> Integer
+inBase base = foldl (\acc d -> acc * base + toInteger (digitToInt d)) 0
+
+-- | The Double nearest to a hexadecimal literal: the digits before its
+-- point, those after it, and its exponent, of 2. An exponent past what any
+-- Double has, however many digits there are, is not computed with.
+hexFloat :: String -> String -> Integer -> Double
+hexFloat whole frac ex
+  | m == 0 || e < negate limit = 0
+  | e > limit = 1 / 0
+  | e >= 0 = fromInteger (m * 2 ^ e)
+  | otherwise = fromRational (m % 2 ^ negate e)
+  where
+    m = inBase 16 (whole ++ frac)
+    e = ex - 4 * toInteger (length frac)
+    limit = 1100 + 4 * toInteger (length whole + length frac)
 
 -- | Digits that p accepts, the first one first, with underscores between
 -- them (1_000_000), and what follows them.
@@ -209,7 +245,9 @@ extensions =
   , "MultiParamTypeClasses", "FunctionalDependencies", "InstanceSigs", "TypeSynonymInstances"
   , "DeriveFunctor", "DeriveFoldable", "DeriveTraversable", "NamedFieldPuns"
   , "OverloadedRecordDot", "DuplicateRecordFields", "NoFieldSelectors", "LambdaCase"
-  , "TupleSections", "MultiWayIf", "BlockArguments", "ImportQualifiedPost", "FlexibleInstances", "StandaloneDeriving" ]
+  , "TupleSections", "MultiWayIf", "BlockArguments", "ImportQualifiedPost", "FlexibleInstances", "StandaloneDeriving"
+  , "DerivingStrategies", "GeneralizedNewtypeDeriving", "GeneralisedNewtypeDeriving", "DerivingVia"
+  , "TypeApplications", "AllowAmbiguousTypes", "HexFloatLiterals", "ExplicitForAll", "ScopedTypeVariables" ]
 
 -- | The text of a multiline string, as GHC's MultilineStrings makes it: gaps
 -- collapsed, the indentation common to its lines after the first removed,
@@ -254,19 +292,22 @@ unescape = \case
 -- follows it, as in f !x = ... and let !y = ...; a ! b and a!b are the
 -- operator. Hago is strict, so a bang pattern changes nothing, and it is
 -- only accepted so that code written for GHC compiles.
-bangs :: String -> [Token] -> [Token]
-bangs src = map mark
+--
+-- An @ in the same place is a type argument's, as in read @Int; x@(Just _),
+-- which touches its variable, stays an as-pattern.
+prefixMarks :: String -> [Token] -> [Token]
+prefixMarks src = map mark
   where
     ls = map expandTabs (lines src)
     mark t
-      | TVarSym "!" <- tokVal t
+      | Just marked <- lookup (tokVal t) [(TVarSym "!", TKey "!"), (TKey "@", TTypeArg)]
       , l <- tokLine t, l <= length ls
       , let line = ls !! (l - 1)
             before = if tokCol t > 1 then Just (line !! (tokCol t - 2)) else Nothing
             after = drop (tokCol t) line
       , maybe True (\b -> isSpace b || b `elem` "([,;{") before
       , a : _ <- after, not (isSpace a), a `notElem` ")]},;" =
-          t {tokVal = TKey "!"}
+          t {tokVal = marked}
       | otherwise = t
     -- columns as the lexer counts them: a tab goes to the next multiple of 8, plus 1
     expandTabs = go' 1
@@ -300,14 +341,16 @@ fieldDots = go Nothing
       TSpecial s | s `elem` [")", "]", "}", "("] -> Just 1
       _ -> Nothing
 
--- | The dot of type T = forall f. ..., a key of its own: it binds, and is
--- not the composition a dot elsewhere is.
+-- | The dot of type T = forall f. ... and of f :: forall a. ..., a key of its
+-- own: it binds, and is neither the composition nor the field a dot
+-- elsewhere is (forall a.a -> a).
 forallDots :: [Token] -> [Token]
 forallDots = \case
-  t@(Token _ _ (TKey "=")) : f@(Token _ _ (TVarId "forall")) : rest ->
+  t@(Token _ _ (TKey k)) : f@(Token _ _ (TVarId "forall")) : rest | k `elem` ["=", "::"] ->
     let (vs, after) = span isVar rest
      in case after of
           d@(Token _ _ (TVarSym ".")) : more | not (null vs) -> t : f : vs ++ d {tokVal = TKey "."} : forallDots more
+          d@(Token l c (TProj x)) : more | not (null vs) -> t : f : vs ++ d {tokVal = TKey "."} : Token l (c + 1) (TVarId x) : forallDots more
           _ -> t : f : forallDots rest
   t : rest -> t : forallDots rest
   [] -> []

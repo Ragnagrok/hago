@@ -1230,9 +1230,25 @@ lexToken s = case dropWhile isSpace s of
         | x == q -> Just (reverse (x : acc), more)
         | otherwise -> quoted q (x : acc) more
 
--- digits, then maybe a fraction, then maybe an exponent
+-- digits, then maybe a fraction, then maybe an exponent; or a whole number
+-- in hexadecimal, octal or binary (0xFF, 0o17, 0b101), as its decimal digits
 lexNumber :: [Char] -> ([Char], [Char])
-lexNumber s =
+lexNumber s = case s of
+  '0' : x : d : more
+    | elem x ['x', 'X'] && hexadecimal d -> based hexadecimal
+    | elem x ['o', 'O'] && octal d -> based octal
+    | elem x ['b', 'B'] && binary d -> based binary
+    where
+      hexadecimal c = isDigit c || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+      octal c = c >= '0' && c <= '7'
+      binary c = c == '0' || c == '1'
+      based ok = let (ds, rest) = span ok (d : more) in (unpack (goInDecimal (pack ('0' : x : ds))), rest)
+  _ -> lexDecimal s
+
+foreign import go "rt_inDecimal" goInDecimal :: String -> String
+
+lexDecimal :: [Char] -> ([Char], [Char])
+lexDecimal s =
   let (int, r1) = span isDigit s
       (frac, r2) = case r1 of
          '.' : d : more | isDigit d -> let (ds, r) = span isDigit (d : more) in ('.' : ds, r)

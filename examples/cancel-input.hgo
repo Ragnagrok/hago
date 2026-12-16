@@ -1,0 +1,12 @@
+-- A read of standard input that its thread leaves when it is cancelled: what
+-- is typed afterwards goes to the next one. check.sh types it, once this has
+-- printed the first two lines.
+import Control.Concurrent.Async
+import System.Timeout
+
+main :: IO ()
+main = do
+  timeout 1000 getLine >>= print
+  race getLine (pure ()) >>= print
+  timeout 60000000 getLine >>= print
+  getLine >>= putStrLn

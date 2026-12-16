@@ -80,6 +80,9 @@ showParseError file src toks err =
         Just "the name of a type or of a class starts with a capital letter"
       t : _ | t `elem` [TKey "::", TKey "="], show "where" `elem` expected ->
         Just "what a class or an instance defines goes after where: class Shape a where"
+      t : _ | t `elem` [TKey "@", TTypeArg] ->
+        Just "read @Int, with a space before the @ and none after it, gives a type argument to a name in an expression; \
+             \x@p, with no spaces, names what the pattern p matches, and a pattern takes no type argument"
       _ | expected == [show "in"] ->
         Just "a let in an expression needs its in; a let that is a line of a do block needs none"
       _ | expected == [show "else"] ->
@@ -120,6 +123,7 @@ describe = \case
   TStr s -> "string " ++ show s
   TProj s -> "field access ." ++ s
   TLabel s -> "the lens #" ++ s
+  TTypeArg -> show "@"
   TSpecial s -> show s
   TKey k -> show k
   TOpenN _ _ -> "layout"
@@ -289,7 +293,7 @@ topDecl :: Parser [Decl]
 topDecl = choice
   [ defaultDecl
   , pure <$> try derivingDecl
-  , pure <$> dataDecl
+  , dataDecl
   , pure <$> typeDecl
   , pure <$> foreignDecl
   , pure <$> classDecl
@@ -317,7 +321,7 @@ defaultDecl = refuse (tokEq (TVarId "default") >> special "(")
   "a default declaration is not Hago's: a number nothing else fixes is an Int, or a Double if it has a decimal point; \
   \give the type where it matters, as in (2 :: Integer)"
 
-dataDecl :: Parser Decl
+dataDecl :: Parser [Decl]
 dataDecl = do
   l <- here
   nt <- (False <$ key "data") <|> (True <$ key "newtype")
@@ -334,53 +338,100 @@ dataDecl = do
 -- as they are (the types are not refined: these are GADTs' syntax for
 -- existential types, whose fields have type variables T does not, which a
 -- value hides with what the context says of them).
-gadtDecl :: Loc -> Name -> [Name] -> Parser Decl
+gadtDecl :: Loc -> Name -> [Name] -> Parser [Decl]
 gadtDecl l name params = do
   key "where"
   items <- block ((Left <$> derivingClause) <|> (Right <$> conSig <?> "a constructor's signature"))
   -- checked once the block is read, so that the error is the refusal alone
-  sigs <- forM [sig | Right sig <- items] $ \(pos, ks, ctx, t) -> do
-    let (args, res) = splitArgs t
+  sigs <- forM [sig | Right sig <- items] $ \(pos, ks, ctx0, t0) -> do
+    let (ctx, t) = case t0 of
+          STForall _ inside body -> (ctx0 ++ inside, body)
+          _ -> (ctx0, t0)
+        (args, res) = splitArgs t
         fields = map lazyField args
         hidden = nub [v | (_, f) <- fields, v <- stypeVars f, v `notElem` params]
         refuseAt msg = setPosition pos >> fail msg
     when (res /= STCon name (map STVar params)) $
       refuseAt ("a constructor of " ++ name ++ " gives " ++ unwords (name : params) ++ ", with its parameters as they are: \
                 \Hago's GADTs hide types (existential types) and do not refine them")
+    forM_ (fst (splitForall t0)) $ \vs -> forM_ (take 1 [v | v <- signatureVars ctx t, v `notElem` vs]) $ \v ->
+      refuseAt (unnamedByForall v)
     unless (all (\(_, ts) -> all (`elem` hidden) (concatMap stypeVars ts)) ctx) $
       refuseAt "the context of a constructor speaks of the types its fields hide, not of the type's parameters: \
                \put a constraint on those on the functions that need it"
-    pure [(ConDecl k fields [], if null hidden then Nothing else Just (k, (hidden, ctx))) | k <- ks]
-  after <- option [] derivingClause
+    pure [(ConDecl k fields [], if null hidden then Nothing else Just (k, (hidden, ctx)), (k, signatureVars ctx t0)) | k <- ks]
+  after <- many derivingClause
   let cons = concat sigs
-  pure (DData (DataDecl name params (map fst cons) (concat [d | Left d <- items] ++ after) False l Nothing [e | (_, Just e) <- cons]))
+      (derivs, vias) = derivings name params ([d | Left d <- items] ++ after)
+  pure (DData (DataDecl name params [c | (c, _, _) <- cons] derivs False l Nothing [e | (_, Just e, _) <- cons] [o | (_, _, o) <- cons]) : vias)
   where
     conSig = do
       pos <- getPosition
       ks <- (conId <|> try (parens conSym)) `sepBy1` special ","
       key "::"
-      ctx <- context
-      t <- pType
+      (ctx, t) <- sigType
       pure (pos, ks, ctx, t)
     splitArgs = \case
       STFun a b -> let (as, r) = splitArgs b in (a : as, r)
       t -> ([], t)
-    stypeVars = \case
-      STVar v -> [v]
-      STCon _ ts -> concatMap stypeVars ts
-      STFun a b -> stypeVars a ++ stypeVars b
-      STApp h ts -> stypeVars h ++ concatMap stypeVars ts
-      STForall vs ctx t -> filter (`notElem` vs) (concatMap stypeVars (t : concatMap snd ctx))
 
-plainData :: Loc -> Name -> [Name] -> Bool -> Parser Decl
+plainData :: Loc -> Name -> [Name] -> Bool -> Parser [Decl]
 plainData l name params nt = do
   -- data Void, with no constructors (EmptyDataDecls); a newtype has one
   cons <- (if nt then id else option []) (key "=" *> (conDecl <?> "a constructor") `sepBy1` key "|")
-  derivs <- option [] derivingClause
-  pure (DData (DataDecl name params cons derivs nt l Nothing []))
+  (derivs, vias) <- derivings name params <$> many derivingClause
+  pure (DData (DataDecl name params cons derivs nt l Nothing [] []) : vias)
 
-derivingClause :: Parser [Name]
-derivingClause = key "deriving" >> ((pure <$> conId) <|> parens (conId `sepBy` special ","))
+-- | How a deriving clause gives its instances: writing them from the
+-- constructors (as deriving does, and deriving stock says), or taking those
+-- of the type wrapped (newtype) or of another one (via).
+data Strategy = Stock | OfNewtype | Via SType
+
+-- | deriving Show, deriving stock (Eq, Ord), deriving newtype (Num,
+-- MonadState Int), deriving (Semigroup) via (Sum Int): how, and each class
+-- with where it is and the types it is given, but the last.
+derivingClause :: Parser (Strategy, [(Loc, Name, [SType])])
+derivingClause = do
+  start <- getParserState
+  key "deriving"
+  strategy <- optionMaybe strategyWord
+  (pos, classes) <- classesOf
+  how <- case strategy of
+    Just s -> pure s
+    Nothing -> option Stock viaType
+  case (how, [p | (p, (_, _, _ : _)) <- zip pos classes]) of
+    -- read again from the start, so that the error is the refusal alone
+    (Stock, p : _) -> setParserState start >> key "deriving" >> setPosition p >> fail
+      "deriving writes the instances of Eq, Show and the like, which take no types; \
+      \deriving newtype (MonadState Int) takes the instance of the type a newtype wraps"
+    _ -> pure (how, classes)
+  where
+    classesOf = unzip <$> ((pure <$> ((,) <$> getPosition <*> bare)) <|> parens (((,) <$> getPosition <*> applied) `sepBy` special ","))
+    bare = (,,) <$> here <*> conId <*> pure []
+    applied = (,,) <$> here <*> conId <*> many (aType <?> "")
+
+-- | The word after deriving that says how, but for via, which a clause has
+-- after its classes.
+strategyWord :: Parser Strategy
+strategyWord = (Stock <$ tokEq (TVarId "stock")) <|> (OfNewtype <$ key "newtype") <|> refuse (tokEq (TVarId "anyclass"))
+  "deriving anyclass is not Hago's: an instance with no methods of its own is written instance C T"
+
+viaType :: Parser Strategy
+viaType = Via <$> (tokEq (TVarId "via") *> (pType <?> "the type whose instances to take"))
+
+-- | What the clauses of a data type derive from its constructors, and the
+-- other instances, as declarations.
+derivings :: Name -> [Name] -> [(Strategy, [(Loc, Name, [SType])])] -> ([Name], [Decl])
+derivings name params clauses =
+  ( [c | (Stock, cs) <- clauses, (_, c, _) <- cs]
+  , concat [[DVia l Nothing c (ts ++ [STCon name (map STVar params)]) via | (l, c, ts) <- cs] | (how, cs) <- clauses, Just via <- [viaOf how]] )
+
+-- | The type after via, if there is one, of a strategy that takes instances.
+viaOf :: Strategy -> Maybe (Maybe SType)
+viaOf = \case
+  Stock -> Nothing
+  OfNewtype -> Just Nothing
+  Via t -> Just (Just t)
 
 typeDecl :: Parser Decl
 typeDecl = do
@@ -390,16 +441,22 @@ typeDecl = do
   key "="
   DType name params <$> (forallType <|> pType)
 
--- | forall f. Functor f => (a -> f b) -> s -> f t, a synonym's body.
+-- | forall f. Functor f => (a -> f b) -> s -> f t, a synonym's body or a
+-- signature's type.
 forallType :: Parser SType
 forallType = do
-  try (varId >>= \v -> if v == "forall" then pure () else fail "forall")
+  tokEq (TVarId "forall") <?> ""
   vs <- many1 varId
   dot
   ctx <- context
-  STForall vs ctx <$> pType
+  STForall vs ctx <$> (forallType <|> pType)
   where
     dot = key "." <?> "a dot after the variables"
+
+-- | What goes after a signature's ::, its context apart; the one after a
+-- forall stays in it until Hago.Expand takes it out.
+sigType :: Parser (Context, SType)
+sigType = ((,) [] <$> forallType) <|> ((,) <$> context <*> pType)
 
 contextInExpr :: String
 contextInExpr = "a signature in an expression has no context in Hago: give the type itself, as in (3 :: Int), \
@@ -439,15 +496,19 @@ classDecl = do
     funDep = (,) <$> many1 varId <* key "->" <*> many1 varId
 
 -- | deriving instance Show a => Show (T a) (StandaloneDeriving): what a
--- deriving clause makes, with the context and the type written out.
+-- deriving clause makes, with the context and the type written out. And
+-- deriving newtype instance, and deriving via (Sum Int) instance.
 derivingDecl :: Parser Decl
 derivingDecl = do
   l <- here
   key "deriving"
+  how <- option Stock (strategyWord <|> viaType)
   key "instance"
   ctx <- context
   cls <- conId
-  DDeriving (Just l) ctx cls <$> aType
+  case viaOf how of
+    Nothing -> DDeriving (Just l) ctx cls <$> aType
+    Just via -> (\ts -> DVia l (Just ctx) cls ts via) <$> many1 aType
 
 instanceDecl :: Parser Decl
 instanceDecl = do
@@ -461,13 +522,15 @@ instanceDecl = do
   pure (DInstance (Just l) ctx cls (t : ts) body)
 
 -- | The ! of a strict field: Hago's fields are strict, so it changes nothing.
--- After a space it is a prefix occurrence (see 'Hago.Lexer.bangs').
+-- After a space it is a prefix occurrence (see 'Hago.Lexer.prefixMarks').
 strictMark :: Parser ()
 strictMark = tokEq (TVarSym "!") <|> key "!"
 
 conDecl :: Parser ConDecl
-conDecl = try infixCon <|> recordCon <|> prefixCon
+conDecl = hiding <|> try infixCon <|> recordCon <|> prefixCon
   where
+    hiding = refuse (tokEq (TVarId "forall"))
+      "a constructor that hides a type is declared by its signature: data Shape where Shape :: HasArea a => a -> Shape"
     prefixCon = ConDecl <$> (conId <|> try (parens conSym)) <*> many field <*> pure []
     -- a :+: Chain a: each side is a type applied to arguments
     infixCon = do
@@ -509,17 +572,20 @@ foreignDecl = do
   isType <- option False (True <$ key "type")
   -- foreign import go sequential "hog_run" run :: ... (see Hago.Core.Foreign)
   sequential <- option False (True <$ try (tokEq (TVarId "sequential")))
+  -- foreign import go embed "page.html" page :: String (see Hago.Files)
+  embed <- if isType || sequential then pure False else option False (True <$ try (tokEq (TVarId "embed")))
+  at <- here
   sym <- satisfyT (\t -> case t of TStr s -> Just s; _ -> Nothing)
   if isType
     then do
       -- foreign import go type "*net/http.Request" Request
       name <- conId
       params <- many varId
-      pure (DData (DataDecl name params [] [] False l (Just sym) []))
+      pure (DData (DataDecl name params [] [] False l (Just sym) [] []))
     else do
       name <- var
       key "::"
-      DForeign sequential sym name <$> pType
+      (if embed then DEmbed at sym name else DForeign sequential sym name) <$> pType
 
 -- | Declarations allowed in let/where and at the top: signatures, fixity
 -- declarations, function clauses and pattern bindings.
@@ -529,8 +595,7 @@ decl = fixity <|> sig <|> (optional (key "!") *> (patBinding <|> (pure <$> bindi
     -- after the ::, what is wrong is in the type
     sig = do
       (l, names) <- try ((,) <$> here <*> (var `sepBy1` special ",") <* key "::")
-      ctx <- context
-      t <- pType
+      (ctx, t) <- sigType
       pure [DSig l names ctx t]
     fixity = do
       assoc <- (AssocL <$ key "infixl") <|> (AssocR <$ key "infixr") <|> (AssocN <$ key "infix")
@@ -641,25 +706,39 @@ groupClauses = map merge . groupBy same
 
 -- Types ------------------------------------------------------------------------
 
-pType :: Parser SType
-pType = (<?> "a type") $ do
-  t <- bType
-  option t (STFun t <$> (key "->" *> pType))
+pType, bType, aType :: Parser SType
+pType = pTypeWith False
+bType = bTypeWith False
+aType = aTypeWith False
 
-bType :: Parser SType
-bType = do
-  h <- aType
-  args <- many (aType <?> "")
+-- | A type argument, @t, and where the t is.
+typeArg :: Parser (Loc, SType)
+typeArg = tokEq TTypeArg *> ((,) <$> here <*> (aTypeWith True <?> "a type"))
+
+-- | A type, in which a _ may be a type to infer: in a type argument.
+pTypeWith :: Bool -> Parser SType
+pTypeWith inferred = (<?> "a type") $ do
+  t <- bTypeWith inferred
+  option t (STFun t <$> (key "->" *> pTypeWith inferred))
+
+bTypeWith :: Bool -> Parser SType
+bTypeWith inferred = do
+  h <- aTypeWith inferred
+  args <- many (aTypeWith inferred <?> "")
   pure $ case (h, args) of
     (_, []) -> h
     (STCon c xs, _) -> STCon c (xs ++ args)
     _ -> STApp h args
 
-aType :: Parser SType
-aType = choice
+aTypeWith :: Bool -> Parser SType
+aTypeWith inferred = choice $
+  [STVar "_" <$ key "_" | inferred] ++
+  [refuse (tokEq (TVarId "forall")) "a forall goes only at the start of a definition's signature or of a type synonym, as in f :: forall a. [a] -> Int: \
+      \anywhere else it makes a rank-2 type, and Hago has none. What an argument or a field that works for every type \
+      \does, a class method with type variables of its own does"] ++
   [ STVar <$> varId
   , (\c -> STCon c []) <$> conId
-  , special "[" *> ((STCon "[]" [] <$ special "]") <|> (STCon "[]" . pure <$> pType <* special "]"))
+  , special "[" *> ((STCon "[]" [] <$ special "]") <|> (STCon "[]" . pure <$> pTypeWith inferred <* special "]"))
   , special "(" *> tupleType
   ]
   where
@@ -667,7 +746,7 @@ aType = choice
       <|> try (STCon "->" [] <$ (key "->" >> special ")"))
       <|> try (do n <- many1 (special ","); special ")"; flip STCon [] <$> tupleOf (length n + 1))
       <|> do
-      ts <- pType `sepBy1` special ","
+      ts <- pTypeWith inferred `sepBy1` special ","
       special ")"
       case ts of
         [t] -> pure t
@@ -751,13 +830,27 @@ expr = do
       e <- expr10
       pure (maybe e (const (EApp (EVar negated) e)) neg)
     unmarked = \case
-      EApp (EVar m) e | m == negated -> EApp (EVar "Prelude.negate") e
+      EApp (EVar m) e | m == negated -> negateE "Prelude.negate" e
       e -> e
 
 -- | The mark of an operand with a minus before it, until fixities are
 -- resolved: a name no source can write.
 negated :: Name
 negated = "-negated"
+
+-- | An operand negated by the function given. An integer literal too big for
+-- an Int is the negative literal at once, since what negate would take cannot
+-- be made: -9223372036854775808 is the least Int. Smaller ones are negated, as
+-- in Haskell, which a Num of the program's own can tell.
+negateE :: Name -> Expr -> Expr
+negateE f = \case
+  e | Just lit <- tooBig e -> lit
+  e -> EApp (EVar f) e
+  where
+    tooBig = \case
+      ELoc l e -> ELoc l <$> tooBig e
+      ELit (LInt n) | n > toInteger (maxBound :: Int) -> Just (ELit (LInt (negate n)))
+      _ -> Nothing
 
 expr10 :: Parser Expr
 expr10 = locE (blockExpr <|> fexpr)
@@ -839,10 +932,14 @@ patBinds = \case
 fexpr :: Parser Expr
 fexpr = do
   f <- aExpr
-  fs <- many (aExpr <?> "")
+  fs <- many ((Right <$> aExpr <?> "") <|> (Left <$> typeArg <?> ""))
   -- a do, a lambda, a case, an if or a let as the last argument
   final <- optionMaybe (locE blockExpr <?> "")
-  pure (foldl1 EApp (f : fs ++ maybe [] pure final))
+  pure (foldl apply f (fs ++ maybe [] (pure . Right) final))
+  where
+    apply g = \case
+      Right x -> EApp g x
+      Left (l, t) -> ETypeApp g l t
 
 -- | An atom followed by field accesses (@p.pos.x@) and record braces
 -- (@C { x = 1 }@ builds, @p { x = 1 }@ updates), which bind tighter than
@@ -1157,6 +1254,7 @@ rExpr fx = go
       EDo ss -> EDo (stmtsR fx ss)
       EOpSeq e0 rest -> climb (go e0) [(op, go x) | (op, x) <- rest]
       EAnn x t -> EAnn (go x) t
+      ETypeApp x l t -> ETypeApp (go x) l t
       EField x f c -> EField (go x) f c
       ERecCon k fs -> ERecCon k [(l, go v) | (l, v) <- fs]
       ERecUpd x fs c -> ERecUpd (go x) [(l, go v) | (l, v) <- fs] c
@@ -1187,7 +1285,7 @@ rExpr fx = go
       EApp (EVar m) operand | m == negated ->
         let (tight, after) = span ((> 6) . prec . fst) rest
             (operand', tight') = unneg operand tight
-         in (EApp (EVar "negate") (fst (loop 0 operand' tight')), after)
+         in (negateE "negate" (fst (loop 0 operand' tight')), after)
       _ -> (x, rest)
     -- precedence climbing over e0 op1 e1 op2 e2 ...
     loop minP lhs ((op, r) : rest)

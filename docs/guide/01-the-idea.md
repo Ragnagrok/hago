@@ -1,8 +1,10 @@
 # The idea
 
-Hago is a prototype compiler for a language that looks like Haskell 98 but evaluates like Go:
-strict by default, compiled to plain Go source, and able to call Go functions directly. The
-compiler is written in Haskell.
+Hago is a prototype compiler for a language that looks like Haskell but evaluates like Go:
+strict by default, compiled to plain Go source, and able to call Go functions directly. It began
+with Haskell 98 and went on to what came after it, the 2010 Report, GHC2021 and GHC2024, taking
+what belongs in a strict language and [saying why](../compare.md) where it does not. The compiler
+is written in Haskell.
 
 ```haskell
 fibs :: [Int]
@@ -80,10 +82,11 @@ What fits:
 ```
 
 Where today's Haskell has improved on the Report, Hago follows today's Haskell (GHC2021 and
-GHC2024): `1_000_000`, `0b1010`, strings over several lines in `"""`, a `case` with no
-alternatives, and `f !x = ...`, which GHC reads as a bang pattern and the Report as a
-definition of `!`. Hago is strict, so a bang pattern changes nothing, and it is accepted so
-that code written for GHC compiles.
+GHC2024): `1_000_000`, `0b1010`, `0x1.8p3` (12, a floating-point number in hexadecimal with an
+exponent of 2, which says exactly which `Double` it is), `read @Int`, strings over several
+lines in `"""`, a `case` with no alternatives, and `f !x = ...`, which GHC reads as a bang
+pattern and the Report as a definition of `!`. Hago is strict, so a bang pattern changes
+nothing, and it is accepted so that code written for GHC compiles.
 
 ## Where the syntax parts from the Haskell 2010 Report
 

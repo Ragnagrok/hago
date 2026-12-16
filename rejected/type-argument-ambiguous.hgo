@@ -1,0 +1,7 @@
+-- expects: Hint: a type argument says which it is, convert @_ @T for a type T
+-- Nothing says what convert gives, which is the second of its variables.
+convert :: (Show a, Read b) => a -> Maybe b
+convert x = read (show x)
+
+main :: IO ()
+main = print (convert 1 == Nothing)

@@ -1,0 +1,5 @@
+-- expects: Hint: a function is given here to itself, or to one that takes what it takes
+apply f = f f
+
+main :: IO ()
+main = print 1

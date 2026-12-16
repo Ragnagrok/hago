@@ -1,0 +1,5 @@
+-- expects: no-signature-local.hgo:5:39: in main: f has no signature
+-- Nor does a local definition without one, nor a lambda's argument.
+main :: IO ()
+main = do
+  print (map (\x -> let f y = y in f @Int x) [1])

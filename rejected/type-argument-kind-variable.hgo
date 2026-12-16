@@ -1,0 +1,10 @@
+-- expects: kind-variable.hgo:6:17: in wrapped: the type variable a of pure is a type, and m still takes 1 type
+-- The other way round, with a variable of the signature around, whose kind
+-- is what its class and the type say.
+wrapped :: Monad m => a -> m a
+wrapped x = do
+  _ <- pure @m @m x
+  pure x
+
+main :: IO ()
+main = print (wrapped @Maybe 1)

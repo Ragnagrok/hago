@@ -1,0 +1,5 @@
+module Day where
+
+data Day = Day Int
+
+data Span a = Span a a

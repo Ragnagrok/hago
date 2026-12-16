@@ -1,0 +1,8 @@
+-- expects: in main, in run: type mismatch: expected a, got (a, [b])
+play :: game -> (Double -> game -> game) -> game
+play start update = update 0.1 start
+
+main :: IO ()
+main = print (run 1)
+  where
+    run start = play start (\dt game -> (game, []))

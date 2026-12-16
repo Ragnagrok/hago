@@ -1,0 +1,31 @@
+plain,"with, comma","with ""quotes""",
+"two
+lines"," spaces ",semi;colon,tab	pipe|
+ñandú
+""
+,
+True
+[True,True,True,True]
+1,5;"a;b"
+Right [["a","b c"],["1","2\t3"]]
+-- by name
+Right [City {name = "Rosario", people = 1276000},City {name = "La Plata", people = 193144}]
+Left "not a city: [(\"name\",\"Rosario\"),(\"people\",\"many\")]"
+Right []
+-- errors
+row 3 has 1 field, and the first has 2
+row 2 has 3 fields, and the first has 2
+two columns are named "a"
+line 2, column 2: a quote in a field that does not start with one
+line 2, column 3: a quoted field that has no closing quote, or goes on after it
+line 4, column 2: a quoted field that has no closing quote, or goes on after it, in the row that starts at line 2
+-- files
+Right ()
+(Right 1001,Right [["n","square"],["1","1"]])
+["n","square"]
+["1","1"]
+Right (1001,333833500)
+read up to there
+numbers.csv: line 1003, column 5: a quoted field that has no closing quote, or goes on after it, in the row that starts at line 1002
+numbers.csv: its rows are read after withFile ended
+Left "open nowhere.csv: no such file or directory"

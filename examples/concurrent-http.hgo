@@ -1,0 +1,67 @@
+-- Cancellation and Go: a request of Network.HTTP stops with its thread, a
+-- server's handler stops with the request when it runs under its context,
+-- and one that does not is not stopped by what started the server.
+import Control.Concurrent
+import Control.Concurrent.Async
+import Control.Concurrent.Context
+import Control.Exception
+import qualified Network.HTTP as HTTP
+import System.Timeout
+
+foreign import go type "net.Listener" Listener
+foreign import go type "*net/http.ServeMux" ServeMux
+foreign import go type "net/http.ResponseWriter" ResponseWriter
+foreign import go type "*net/http.Request" Request
+foreign import go type "*time.Timer" Timer
+
+foreign import go "net.Listen" listen :: String -> String -> IO (Either String Listener)
+foreign import go ".Close()" closeListener :: Listener -> IO (Either String ())
+foreign import go ".Addr().String()" address :: Listener -> String
+foreign import go "net/http.NewServeMux" newServeMux :: IO ServeMux
+foreign import go ".HandleFunc" handleFunc :: ServeMux -> String -> (ResponseWriter -> Request -> IO ()) -> IO ()
+foreign import go "net/http.Serve" serve :: Listener -> ServeMux -> IO (Either String ())
+foreign import go ".Context()" requestContext :: Request -> Context
+foreign import go "fmt.Fprint" write :: ResponseWriter -> String -> IO ()
+foreign import go "time.AfterFunc" afterFunc :: Int -> IO () -> IO Timer
+
+hour :: Int
+hour = 3600000000
+
+main :: IO ()
+main = do
+  arrived <- newEmptyMVar
+  left <- newEmptyMVar
+  go <- newEmptyMVar
+  mux <- newServeMux
+  -- waits for an hour, or until who asked is gone
+  handleFunc mux "/slow" (\_ r -> do
+    result <- try (withContext (requestContext r) (putMVar arrived () >> threadDelay hour))
+    putMVar left result)
+  handleFunc mux "/never" (\_ r -> try (withContext (requestContext r) (threadDelay hour)) >> pure ())
+  -- waits for go, whatever happens to the request or the server
+  handleFunc mux "/later" (\w _ -> putMVar arrived () >> takeMVar go >>= write w)
+  listening <- listen "tcp" "127.0.0.1:0"
+  case listening of
+    Left err -> putStrLn ("cannot listen: " ++ err)
+    Right listener -> do
+      let url = "http://" ++ address listener
+      later <- async (HTTP.get (url ++ "/later"))
+      -- the server runs until the race is won, by the thread that closes it
+      ended <- race (serve listener mux >> threadDelay hour) (do
+        takeMVar arrived
+        -- the request is cancelled, and the server knows
+        r <- race (HTTP.get (url ++ "/slow")) (takeMVar arrived)
+        print (either (const "answered") (const "cancelled") r)
+        takeMVar left >>= print
+        timeout 1000 (HTTP.get (url ++ "/never")) >>= print . fmap (const ())
+        closeListener listener)
+      print ended
+      -- the handler still waits, on a goroutine Go started
+      putMVar go "better late"
+      wait later >>= print . fmap (\r -> r.body)
+  -- so does a timer's function
+  fired <- newEmptyMVar
+  ran <- newEmptyMVar
+  race (afterFunc 1000 (takeMVar fired >> putMVar ran "the timer's function ran") >> threadDelay hour) (pure ())
+  putMVar fired ()
+  takeMVar ran >>= putStrLn

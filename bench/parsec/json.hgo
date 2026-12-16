@@ -1,6 +1,6 @@
--- The JSON of bench/json-input.go parsed with Data.Json (examples/Data,
+-- The JSON of bench/json-input.go parsed with Text.Json (examples/Text,
 -- on Text.Parser), and its values and strings counted.
-import Data.Json
+import Text.Json
 import System.Environment (getArgs)
 
 count :: Json -> (Int, Int)

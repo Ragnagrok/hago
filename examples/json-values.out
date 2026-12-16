@@ -1,0 +1,75 @@
+{"id":1,"name":"Ana","level":"Advanced","email":null,"tags":["a","b"],"shapes":[{"type":"Circle","center":[0,1.5],"radius":2},{"type":"Path","value":[[1,1],[2,2]]},{"type":"Segment","value":[[0,0],[1,1]]},{"type":"Nowhere"}]}
+{
+  "id": 1,
+  "name": "Ana",
+  "level": "Advanced",
+  "email": null,
+  "tags": [
+    "a",
+    "b"
+  ],
+  "shapes": [
+    {
+      "type": "Circle",
+      "center": [
+        0,
+        1.5
+      ],
+      "radius": 2
+    },
+    {
+      "type": "Path",
+      "value": [
+        [
+          1,
+          1
+        ],
+        [
+          2,
+          2
+        ]
+      ]
+    },
+    {
+      "type": "Segment",
+      "value": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "type": "Nowhere"
+    }
+  ]
+}
+Right (User {id = UserId 1, name = "Ana", level = Advanced, email = Nothing, tags = Tags ["a","b"], shapes = [Circle {center = Point 0.0 1.5, radius = 2.0},Path [Point 1.0 1.0,Point 2.0 2.0],Segment (Point 0.0 0.0) (Point 1.0 1.0),Nowhere]})
+{"value":"a","children":[{"value":"b","children":[]},{"value":"c","children":[{"value":"d","children":[]}]}]}
+{"items":[1,2],"next":3}
+{"type":"ok","data":1,"x'":2}
+{"flag":true,"letter":"ñ","small":255,"large":-9223372036854775808,"huge":1267650600228229401496703205376,"single":0.1,"pair":[1,"one"],"triple":[2,false,[]],"either":[{"type":"Left","value":"no"},{"type":"Right","value":3}],"counts":{"b":1,"two words":2},"set":[1,2,3],"sequence":[1,2],"nested":[null,4],"anything":{"z":[1.5],"a":null}}
+(True,True,True,True)
+-- by hand
+Right [Server {host = "a", port = 80, timeout = Seconds 1.5},Server {host = "b", port = 8080, timeout = Never},Server {host = "c", port = 8080, timeout = Never}]
+Right "[{\"host-name\":\"a\",\"port\":80,\"timeout\":1.5},{\"host-name\":\"b\",\"port\":8080,\"timeout\":\"never\"},{\"host-name\":\"c\",\"port\":8080,\"timeout\":\"never\"}]"
+Right [Login {user = "ana"},Upload {file = "x.png", size = 0}]
+Right ["Ana","Bo"]
+-- any document
+JObject [("z",JNumber 1.50),("a",JArray [JNumber 1e2,JNumber (-0),JNumber 12345678901234567890.123456789]),("z",JObject [("deep",JNull)]),("",JString "😀é/")]
+{"z":1.50,"a":[1e2,-0,12345678901234567890.123456789],"z":{"deep":null},"":"😀é/"}
+["z","a","z","deep",""]
+(True,True,True)
+-- numbers, strings and times
+[0.1,1,100000,100000000000000000000,1e+21,0.000001,1e-7,5e-324,-2.5]
+[null,null]
+Right [9223372036854775807,-9223372036854775808]
+Right [1000000000000000000000000000000,123456789012345678901234567890]
+"quote \" slash \\ / newline \n tab \t bell \u0007 é 日本 😀   <b>&"
+Right "\"\\/\b\f\n\r\tA😀"
+"1970-01-01T00:00:00Z"
+Right 2026-12-16T12:30:00Z

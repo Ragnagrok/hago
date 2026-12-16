@@ -1,0 +1,55 @@
+threadDelay: cleaned up
+threadDelay: cancelled
+takeMVar: cleaned up
+takeMVar: cancelled
+readMVar: cleaned up
+readMVar: cancelled
+putMVar: cleaned up
+putMVar: cancelled
+receive: cleaned up
+receive: cancelled
+send: cleaned up
+send: cancelled
+select: cleaned up
+select: cancelled
+readProcess: cleaned up
+readProcess: cancelled
+wait: cleaned up
+wait: cancelled
+7
+a loop of receives: cleaned up
+a loop of receives: cancelled
+yield: cleaned up
+yield: cancelled
+try in a loop: cleaned up
+try in a loop: cancelled
+["open","closed"]
+1
+Nothing
+Just 'x'
+Just 'y'
+Nothing
+Just Nothing
+Nothing
+Just ()
+Just 500000500000
+Left "failed"
+Nothing
+8
+Left "the second"
+Left "number 50"
+Left "deep"
+the thread ends
+the body
+Left "the body failed"
+'z'
+9
+Nothing
+stopped
+cancelled
+Left "the thread was cancelled"
+'d'
+'d'
+10
+Right "context"
+no threads left

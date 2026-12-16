@@ -1,0 +1,51 @@
+hago> :type traverse
+traverse :: (Traversable g, Applicative f) => (a -> f b) -> g a -> f (g b)
+hago> :type traverse @[]
+traverse @[] :: Applicative f => (a -> f b) -> [a] -> f [b]
+hago> :type read @Int
+read @Int :: String -> Maybe Int
+hago> read @Int "42"
+Just 42
+hago> maxBound @Int
+9223372036854775807
+hago> :{
+hago| both :: (Show b, Show a) => a -> b -> String
+hago| both x y = show x ++ show y
+hago| :}
+hago> :type both
+both :: (Show b, Show a) => a -> b -> String
+hago> :type both @Int
+both @Int :: Show a => a -> Int -> String
+hago> both @Int @Double 1 2
+"1.02"
+hago> same x = x
+hago> same @Int 1
+<interactive>:1:7: same has no signature, and a type argument is for a type variable of one: give same a signature, or write the type with ::
+  |
+1 | same @Int 1
+  |       ^^^
+hago> data Pair a b where { Pair :: b -> a -> Pair a b }
+hago> :info Pair
+Pair :: a -> b -> Pair b a
+  -- a constructor of Pair
+data Pair a b where
+  Pair :: b -> a -> Pair a b
+hago> :type Pair @Int
+Pair @Int :: Int -> a -> Pair a Int
+hago> :{
+hago| pair :: forall b a. a -> b -> (a, b)
+hago| pair x y = (x, y)
+hago| :}
+hago> :type pair
+pair :: forall b a. a -> b -> (a, b)
+hago> pair @Double 1 2
+(1,2.0)
+hago> read "42"
+<interactive>:1:1: ambiguous type: nothing fixes the type with Read, Show
+  |
+1 | read "42"
+  | ^^^^
+
+Hint: a type argument says which it is, read @T for a type T, or an annotation, (e :: T).
+hago> 0x1.8p3 + 0x0.1
+12.0625

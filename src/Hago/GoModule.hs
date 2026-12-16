@@ -7,15 +7,15 @@
 -- under a build tag nobody sets: go mod tidy reads it, and nothing compiles
 -- it. What the tidy needs (the requirements of those packages, their
 -- checksums) Go then finds by itself.
-module Hago.GoModule (goModRoot, goPackageIn, modulePathOf, importsOutside, needsGoMod, keepInGoMod, removedByTidy) where
+module Hago.GoModule (goBuild, goModRoot, goPackageIn, modulePathOf, importsOutside, needsGoMod, keepInGoMod, removedByTidy) where
 
 import Control.Exception (IOException, try)
 import Control.Monad (filterM)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, partition, sort, sortOn, stripPrefix)
 import Data.Maybe (listToMaybe, mapMaybe)
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory, makeRelativeToCurrentDirectory, renameFile)
-import System.FilePath (takeDirectory, (</>))
-import System.Process (getCurrentPid)
+import System.FilePath (takeDirectory, takeFileName, (</>))
+import System.Process (CreateProcess (..), getCurrentPid, proc)
 
 -- | The directory of the nearest go.mod at or above a directory.
 goModRoot :: FilePath -> IO (Maybe FilePath)
@@ -185,3 +185,26 @@ goPackageIn root = go [""]
 -- among the ones go.mod requires now: what go mod tidy removed.
 removedByTidy :: FilePath -> [String] -> IO [String]
 removedByTidy root required = filter (`notElem` required) . lsWithout <$> readListed root
+
+-- | The go build of a program's Go file (by its absolute path) into exe, with
+-- the flags given. With a Go module, whose root is given, it is built in it, so
+-- that what its go.mod requires and replaces holds and its own Go packages are
+-- found; but the file stays where it is, and an overlay, written next to it,
+-- shows it to go as if it were in the module, where nothing is written,
+-- whatever becomes of hago.
+goBuild :: Maybe FilePath -> FilePath -> FilePath -> [String] -> IO CreateProcess
+goBuild root file exe flags = case root of
+  Nothing -> pure (go [file])
+  Just _ -> do
+    writeFile overlay ("{\"Replace\": {" ++ json shown ++ ": " ++ json file ++ "}}")
+    pure (go ["-overlay", overlay, shown]) {cwd = root}
+  where
+    -- without the symbol table and the debugger's information, which a
+    -- program that is run and thrown away does not need (a failure still
+    -- says where it was): a third smaller, and linked sooner
+    go args = proc "go" (["build", "-ldflags=-s -w"] ++ flags ++ ["-o", exe] ++ args)
+    overlay = takeDirectory file </> "overlay.json"
+    -- relative, as go may know the module's root by another name than hago,
+    -- through a symbolic link
+    shown = ".hago" </> takeFileName file
+    json str = "\"" ++ concatMap (\c -> if c `elem` ("\"\\" :: String) then ['\\', c] else [c]) str ++ "\""

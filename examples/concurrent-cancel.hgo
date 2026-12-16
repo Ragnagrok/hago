@@ -1,0 +1,121 @@
+-- Cancellation: what loses a race, or takes longer than its timeout, stops
+-- where it waits. Its cleanups run first, and try does not stop it. Nothing
+-- here depends on how long anything takes: what should be cancelled waits
+-- for ever, so if it were not, the program would not end.
+import Control.Concurrent
+import Control.Concurrent.Async
+import Control.Concurrent.Channel
+import Control.Concurrent.Context
+import Control.Exception
+import Control.Monad
+import Data.IORef
+import System.Process
+import System.Timeout
+
+foreign import go "runtime.NumGoroutine" goroutines :: IO Int
+
+hour :: Int
+hour = 3600000000
+
+-- Runs the action until it waits, which it must do, and cancels it there.
+lose :: String -> IO a -> IO ()
+lose name action = do
+  r <- race (action `finally` putStrLn (name ++ ": cleaned up")) (threadDelay 1000)
+  putStrLn (name ++ ": " ++ either (const "not cancelled") (const "cancelled") r)
+
+main :: IO ()
+main = do
+  before <- goroutines
+
+  -- everything that waits
+  box <- newEmptyMVar :: IO (MVar Int)
+  full <- newMVar (1 :: Int)
+  channel <- newChannel 0 :: IO (Channel Int)
+  lose "threadDelay" (threadDelay hour >> putStrLn "never printed")
+  lose "takeMVar" (takeMVar box)
+  lose "readMVar" (readMVar box)
+  lose "putMVar" (putMVar full 2)
+  lose "receive" (receive channel)
+  lose "send" (send channel 1)
+  lose "select" (select [onReceive channel (\_ -> pure ()), after hour (pure ())])
+  lose "readProcess" (readProcess "sleep" ["3600"] "")
+  a <- async (takeMVar box)
+  lose "wait" (wait a)
+  putMVar box 7
+  wait a >>= print
+
+  -- one that never has to wait is cancelled too, if it could
+  lose "a loop of receives" (do
+    busy <- newChannel 1
+    forever (send busy 'x' >> receive busy))
+  lose "yield" (forever yield)
+
+  -- try lets it through, so a loop around one ends
+  lose "try in a loop" (forever (try (takeMVar box)))
+
+  -- a cleanup can wait, and what it waits for is there when race ends
+  lock <- newEmptyMVar :: IO (MVar ())
+  out <- newIORef []
+  let say s = modifyIORef out (s :)
+  race (pure ()) (bracket_ (say "open") (threadDelay 1000 >> putMVar lock () >> takeMVar lock >> say "closed") (threadDelay hour))
+  readIORef out >>= print . reverse
+
+  -- a value taken with modifyMVar_ goes back
+  race (pure ()) (modifyMVar_ full (\_ -> threadDelay hour >> pure 5))
+  race (pure ()) (withMVar full (\_ -> threadDelay hour))
+  takeMVar full >>= print
+
+  -- timeout
+  timeout 1000 (takeMVar box) >>= print
+  timeout hour (pure 'x') >>= print
+  timeout (-1) (pure 'y') >>= print
+  timeout 0 (putStrLn "never printed") >>= print
+  timeout hour (timeout 1000 (takeMVar box)) >>= print
+  timeout 1000 (timeout hour (takeMVar box)) >>= print
+  timeout maxBound (threadDelay 1) >>= print
+  -- waiting for nothing, it ends, and gives what it has
+  timeout 1 (evaluate (sum [1 .. 1000000 :: Int])) >>= print
+  -- a failure is not a timeout
+  try (timeout hour (error "failed" :: IO ())) >>= print
+  -- left behind, in a thread of its own
+  task <- async (takeMVar box)
+  timeout 1000 (wait task) >>= print
+  putMVar box 8
+  wait task >>= print
+
+  -- the first failure cancels the others, however many and however deep
+  try (concurrently (takeMVar box) (error "the second" :: IO ())) >>= print
+  try (mapConcurrently (\n -> if n == 50 then error ("number " ++ show n) else takeMVar box) [1 .. 100 :: Int]) >>= print
+  try (concurrently (race (takeMVar box) (concurrently (receive channel) (threadDelay hour))) (error "deep" :: IO ())) >>= print
+
+  -- withAsync's thread lasts as long as the body
+  withAsync (takeMVar box `finally` putStrLn "the thread ends") (\_ -> pure "the body") >>= putStrLn
+  try (withAsync (takeMVar box) (\_ -> error "the body failed" :: IO ())) >>= print
+  withAsync (pure 'z') wait >>= print
+  -- async's goes on, though who started it was cancelled
+  started <- newEmptyMVar
+  race (async (takeMVar box) >>= putMVar started >> threadDelay hour) (readMVar started)
+  putMVar box 9
+  takeMVar started >>= wait >>= print
+
+  -- cancel, and then wait, which fails as any other
+  c <- async (takeMVar box `finally` putStrLn "stopped")
+  poll c >>= print
+  cancel c
+  putStrLn "cancelled"
+  try (wait c) >>= print
+  cancel c
+  done <- async (pure 'd')
+  wait done >>= print
+  cancel done
+  wait done >>= print
+
+  -- <|> is race
+  runConcurrently (Concurrently (takeMVar box) <|> Concurrently (pure 10) <|> empty) >>= print
+
+  -- under a context from Go, which here is the thread's own
+  race (currentContext >>= \context -> withContext context (threadDelay hour)) (pure "context") >>= print
+
+  -- and no thread is left
+  settled <- timeout 10000000 (let settle = goroutines >>= \n -> when (n > before) (threadDelay 100 >> settle) in settle)
+  putStrLn (maybe "threads left" (const "no threads left") settled)

@@ -1,0 +1,112 @@
+-- CSV (RFC 4180), the tables that spreadsheets and databases export, over
+-- Go's encoding/csv. A table is a list of rows, and a row the list of its
+-- fields. Import it qualified: import qualified Data.Csv as Csv.
+--
+--   Csv.decode "name,age\nAna,36\n"   -- Right [["name","age"],["Ana","36"]]
+--   Csv.encode [["say \"hi\"", "1"]]  -- "\"say \"\"hi\"\"\",1\n"
+--
+-- named reads the first row as the names of the columns, and gives the
+-- others by them:
+--
+--   case Csv.decode text >>= Csv.named of
+--     Left err -> putStrLn err
+--     Right people -> mapM_ (\p -> print (Map.lookup "name" p)) people
+--
+-- Every field is a String, as CSV has no types: read gives a number, with a
+-- Maybe. Rows may have different lengths, and are given as they are; named
+-- needs them all to be as long as the first. An empty line is not a row, a
+-- line can end in "\r\n", which inside a field is read as "\n", and a byte
+-- order mark at the front is skipped. An error says its line and its column,
+-- counted in bytes as Go does.
+module Data.Csv
+  ( decode, encode, named
+  , Separator (..), decodeWith, encodeWith
+  , readFile, withFile
+  ) where
+
+import Prelude hiding (readFile)
+import Control.Exception (finally)
+import Data.Iter (Iter)
+import qualified Data.Iter as Iter
+import Data.Map (Map)
+import qualified Data.Map as Map
+
+-- What goes between two fields: in many countries a spreadsheet writes ;,
+-- since the comma is in the numbers. A Tab makes it TSV.
+data Separator = Comma | Semicolon | Tab | Pipe
+  deriving (Eq, Show, Enum, Bounded)
+
+character :: Separator -> Char
+character s = case s of
+  Comma -> ','
+  Semicolon -> ';'
+  Tab -> '\t'
+  Pipe -> '|'
+
+foreign import go "rt_csvDecode" goDecode :: Char -> String -> Either String [[String]]
+foreign import go "rt_csvEncode" goEncode :: Char -> [[String]] -> String
+
+-- The rows of a text, separated by commas.
+decode :: String -> Either String [[String]]
+decode s = decodeWith Comma s
+
+-- The text of some rows, each on a line that ends in "\n", with quotes
+-- around the fields that need them.
+encode :: [[String]] -> String
+encode rows = encodeWith Comma rows
+
+decodeWith :: Separator -> String -> Either String [[String]]
+decodeWith sep s = goDecode (character sep) s
+
+encodeWith :: Separator -> [[String]] -> String
+encodeWith sep rows = goEncode (character sep) rows
+
+-- The rows after the first, each as a Map from the names the first has to
+-- its own fields. It is an error if one has more fields or fewer, or if the
+-- first has a name twice.
+named :: [[String]] -> Either String [Map String String]
+named [] = Right []
+named (header : rows) = case repeated header of
+  Just name -> Left ("two columns are named " ++ show name)
+  Nothing -> traverse byName (zip [2 ..] rows)
+  where
+    width = length header
+    byName (n, row)
+      | length row == width = Right (Map.fromList (zip header row))
+      | otherwise = Left ("row " ++ show n ++ " has " ++ fields (length row) ++ ", and the first has " ++ show width)
+    fields k = show k ++ (if k == 1 then " field" else " fields")
+
+repeated :: [String] -> Maybe String
+repeated xs = case xs of
+  [] -> Nothing
+  x : rest -> if elem x rest then Just x else repeated rest
+
+-- Files ---------------------------------------------------------------------------
+
+-- All the rows of a file, separated by commas; or the error of reading it,
+-- which names the file. To write one, writeFile path (encode rows).
+readFile :: FilePath -> IO (Either String [[String]])
+readFile path = withFile path Comma (\rows -> pure (Iter.toList rows))
+
+foreign import go type "*rt_csvFile" File
+foreign import go "rt_csvOpen" open :: FilePath -> Char -> IO (Either String File)
+foreign import go "rt_csvRows" rowsOf :: File -> Iter [String]
+foreign import go "rt_csvClose" close :: File -> IO (Either String ())
+
+-- The rows of a file as an Iter, to go through a large one without having
+-- it in memory:
+--
+--   Csv.withFile "big.csv" Csv.Comma (\rows -> pure (Iter.length rows))
+--
+-- The Iter reads the file from its start each time it is gone through, and
+-- only until withFile ends. The rows end at the first error, and then what
+-- the action gives is lost, and the error given instead.
+withFile :: FilePath -> Separator -> (Iter [String] -> IO a) -> IO (Either String a)
+withFile path sep act = do
+  opened <- open path (character sep)
+  case opened of
+    Left e -> pure (Left e)
+    Right file -> do
+      x <- act (rowsOf file) `finally` close file
+      ended <- close file
+      pure (fmap (const x) ended)

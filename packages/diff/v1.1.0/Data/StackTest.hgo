@@ -1,0 +1,8 @@
+-- The package's tests, for hago test, which are not part of its API.
+module Data.StackTest where
+
+import qualified Data.Stack as Stack
+import Test.QuickCheck
+
+popPushed :: Int -> Property
+popPushed x = fmap fst (Stack.pop (Stack.push x Stack.empty)) === Just x

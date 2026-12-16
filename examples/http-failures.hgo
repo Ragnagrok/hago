@@ -1,0 +1,62 @@
+-- A handler that fails answers 500, and why goes to standard error: the
+-- server goes on, until the program is asked to end. Then it lets the request
+-- in progress end too, and serve returns.
+import Control.Concurrent
+import Control.Concurrent.Async
+import Control.Exception
+import Network.HTTP (get)
+import Network.HTTP.Server
+
+foreign import go "strings.Map" mapRunes :: (Char -> Char) -> String -> String
+foreign import go "syscall.Kill" kill :: Int -> Int -> IO (Either String ())
+foreign import go "os.Getpid" pid :: IO Int
+foreign import go ".Close()" close :: Listener -> IO (Either String ())
+
+pages :: MVar () -> [Route]
+pages began =
+  [ route "GET /price/{what}" (\r -> pure (text (show (price (pathValue "what" r)))))
+  , route "GET /wrong" (\r -> do
+      let name = pathValue "name" r
+      pure (text name))
+  -- a failure in a function that Go calls
+  , route "GET /broken" (\_ -> pure (text (mapRunes noO "hello")))
+  -- with part of the answer sent, the connection is cut
+  , route "GET /half" (\_ -> pure (stream "text/plain" (\write flush -> write "half" >> flush >> error "no other half")))
+  , route "GET /several" (\_ -> fmap (text . show) (mapConcurrently (pure . price) ["tea", "pie"]) `finally` putStrLn "cleaned up")
+  , route "GET /last" (\_ -> putMVar began () >> threadDelay 20000 >> pure (text "the last one"))
+  ]
+
+price :: String -> Int
+price "tea" = 2
+price what = error ("no price for " ++ what)
+
+noO :: Char -> Char
+noO c = if c == 'o' then error "an o" else c
+
+main :: IO ()
+main = do
+  began <- newEmptyMVar
+  -- serve says no address, so the port is found before
+  listener <- listen "127.0.0.1:0" >>= either error pure
+  let host = address listener
+  close listener
+  asked <- async (asks began ("http://" ++ host))
+  serve host (pages began)
+  putStrLn "served"
+  wait asked
+  -- two servers cannot have one port; the second says so
+  listen host >>= either putStrLn (\l -> try (serve (address l) []) >>= putStrLn . either (const "the port is in use") (const "served"))
+
+asks :: MVar () -> String -> IO ()
+asks began url = do
+  page "/price/tea"
+  mapM_ page ["/price/pie", "/wrong", "/broken", "/several", "/half", "/price/tea"]
+  last <- async (page "/last")
+  takeMVar began
+  -- SIGTERM, as kill sends
+  me <- pid
+  kill me 15
+  wait last
+  where
+    page p = get (url ++ p) >>= either again (\r -> putStr (p ++ " " ++ show r.status ++ " " ++ r.body ++ "\n"))
+      where again _ = if p == "/half" then putStrLn "/half was cut" else threadDelay 1000 >> page p

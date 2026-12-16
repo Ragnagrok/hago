@@ -1,0 +1,5 @@
+-- expects: no-instance.hgo:5:34: in main: no instance for Num Bool
+-- A type that does not satisfy a constraint of the name's signature: the
+-- error is at the argument, and shows the signature.
+main :: IO ()
+main = print (fromIntegral @Int @Bool 1)

@@ -16,6 +16,9 @@
 -- (newtype Fix f = Fix (f (Fix f))), or if it is passed somewhere without all
 -- its arguments, as the m of StateT s m a, where Go needs a type of its own.
 -- A data type whose field is lazy (~) stays too: the field is a thunk.
+--
+-- The methods of a deriving newtype or via (see "Hago.Via") are settled here
+-- too: the other type's method itself where the two types are now the same.
 module Hago.Newtype (eraseNewtypes) where
 
 import Data.Data (Data, gmapQ, gmapT)
@@ -71,6 +74,7 @@ eraseNewtypes prog0 = finish (loop (S.fromList acyclic))
     eraseCons e p =
       let ks = consOf e
           expr = \case
+            CApp (CVar n (Inst [from, to] _) _) [wrapped, same] | n == rewrapName -> expr (if from == to then same else wrapped)
             CApp (CCon k _ _) [a] | S.member k ks -> expr a
             CApp (CCon k _ _) (a : more) | S.member k ks -> CApp (expr a) more
             CCon k _ (TFun a r) | S.member k ks -> CLam [("_nt", a)] r (CVar "_nt" (Inst [] []) a)

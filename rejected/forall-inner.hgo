@@ -1,0 +1,6 @@
+-- expects: a forall goes only at the start of a definition's signature or of a type synonym
+applyBoth :: (forall a. a -> a) -> (Int, Char) -> (Int, Char)
+applyBoth f (x, y) = (f x, f y)
+
+main :: IO ()
+main = print (applyBoth id (1, 'c'))

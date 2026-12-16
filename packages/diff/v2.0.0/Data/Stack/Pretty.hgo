@@ -1,5 +1,7 @@
 -- A stack written for people, with the string given between its elements.
-module Data.Stack.Pretty (render) where
+-- The constraints of title are in another order, and type arguments with
+-- them: title @Int is another function.
+module Data.Stack.Pretty (render, title) where
 
 import Data.Stack
 
@@ -7,3 +9,6 @@ render :: Show a => String -> Stack a -> String
 render sep s = case pop s of
   (Nothing, _) -> "(empty)"
   (Just x, rest) -> show x ++ sep ++ render sep rest
+
+title :: (Show b, Show a) => a -> b -> String
+title x y = show x ++ ": " ++ show y

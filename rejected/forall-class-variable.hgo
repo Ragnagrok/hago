@@ -1,0 +1,6 @@
+-- expects: the forall of size names a, which is the class's: a forall names only the method's own type variables
+class Sized a where
+  size :: forall a. a -> Int
+
+main :: IO ()
+main = print 1

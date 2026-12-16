@@ -1,0 +1,6 @@
+-- expects: in page: the path of a file to embed cannot go up with ..
+-- As in Go, a module embeds only files in its directory or below, which go where its package goes.
+foreign import go embed "../README.md" page :: String
+
+main :: IO ()
+main = print page

@@ -1,0 +1,6 @@
+Right 2
+(T (Right 2),T (Right 3))
+A (Inner 3)
+(Right (P 60),(1,Just [P 1]),Right (Q 12),(1,Just [Q 1,Q 1]))
+io
+3

@@ -1,0 +1,15 @@
+-- expects: which has Set Score, and what is inside Set cannot be wrapped
+import Data.Set (Set)
+import qualified Data.Set as Set
+
+class Gather a where
+  gather :: [a] -> Set a
+
+instance Gather Int where
+  gather = Set.fromList
+
+newtype Score = Score Int
+  deriving newtype (Gather)
+
+main :: IO ()
+main = pure ()

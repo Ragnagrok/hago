@@ -9,6 +9,8 @@ Its source is [`lib/Data/Time.hgo`](../../lib/Data/Time.hgo).
 ```haskell
 foreign import go type "time.Time" Time
 
+instance FromJson Time  -- in Data.Json
+instance ToJson Time  -- in Data.Json
 instance Eq Time
 instance Ord Time
 instance Show Time

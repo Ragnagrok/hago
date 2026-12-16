@@ -1,5 +1,5 @@
 -- The JSON of bench/json-input.go parsed with Parsec on Text, with
--- Data.Json's grammar, and its values counted.
+-- Text.Json's grammar, and its values counted.
 import Data.Char (chr, isDigit, isHexDigit, digitToInt)
 import Data.List (foldl')
 import qualified Data.Text as T

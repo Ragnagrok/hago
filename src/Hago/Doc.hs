@@ -19,7 +19,7 @@ import Hago.Core (ClassInfo (..), ConInfo (..), DataInfo (..), Pred (..), Scheme
 import Hago.Lexer (Tok (..), Token (..), lexer)
 import Hago.Rename (Renamed (..), Table (..), builtins, moduleQualify)
 import Hago.Syntax
-import Hago.TcMonad (InstHead (..), Record (..), conSignature, contextText, pretty, prettyAtom)
+import Hago.TcMonad (InstHead (..), Record (..), bySignature, conSignature, contextText, forallText, pretty, prettyAtom)
 import Hago.Typecheck (Checked (..), primSchemes)
 
 -- | A module of the library: its name, file, source, and what compiling it
@@ -147,15 +147,16 @@ moduleDoc allChecked origins (name, path, src, iface) =
     from key = case M.lookup key origins of
       Just m | m /= name -> "  -- in " ++ m
       _ -> ""
-    builtinInstances = case [ih | ((c, k), ih) <- M.toList (ckInsts (ifChecked iface)), builtinType (takeWhile (/= ' ') k), not (bigTuple k), fieldOf c == Nothing] of
+    builtinInstances = case [ih | ((c, k), ih) <- M.toList (ckInsts (ifChecked iface)), builtinType (takeWhile (/= ' ') k), not (bigTuple c k), fieldOf c == Nothing] of
       [] -> []
       ihs ->
         [ "## Instances for the types the language has", "" ]
-          ++ ["Also for every tuple up to fifteen elements, as for pairs." | any (\((_, k), _) -> bigTuple k) (M.toList (ckInsts (ifChecked iface)))]
+          ++ ["Also for every tuple up to fifteen elements, as for pairs." | any (\((c, k), _) -> bigTuple c k) (M.toList (ckInsts (ifChecked iface)))]
           ++ [""]
           ++ ["```haskell"] ++ map instanceLine ihs ++ ["```", ""]
     builtinType k = not (M.member k (ckData allChecked)) || k `elem` ["[]", "Bool"]
-    bigTuple k = maybe False (> 2) (tupleArity k)
+    -- of a class that has every size of them, only the pair's is shown
+    bigTuple c k = maybe False (> 2) (tupleArity k) && M.member (c, tupleCon maxTuple) (ckInsts (ifChecked iface))
     instanceLine ih = "instance " ++ context (ihCtx ih) ++ unqual (classOfInstance ih) ++ " " ++ unwords (map prettyAtom (ihHead ih))
     classOfInstance ih = head' [c | ((c, _), ih') <- M.toList (ckInsts allChecked), ihId ih' == ihId ih]
     head' xs = case xs of
@@ -185,7 +186,7 @@ dataDeclaration allCons records exported n i d = case diForeign d of
         cons = [constructor k | k <- diCons d, exported k]
         shownCons = [(k, ci) | k <- diCons d, exported k, Just ci <- [M.lookup k allCons]]
      in case cons of
-          _ | any (not . null . ciExists . snd) shownCons ->
+          _ | any (bySignature . snd) shownCons ->
                 (lhs ++ " where") : ["  " ++ conSignature i (diParams d) k ci | (k, ci) <- shownCons]
           [] -> [lhs]
           _ | length (lhs ++ concat cons) + 3 * length cons <= 90 -> [lhs ++ " = " ++ intercalate " | " cons]
@@ -274,7 +275,7 @@ collapse = dropWhileEnd null . go
 -- Types ----------------------------------------------------------------------------
 
 scheme :: Scheme -> String
-scheme (Forall _ ps t) = context ps ++ pretty t
+scheme (Forall vs ps t) = forallText id vs ps t ++ context ps ++ pretty t
 
 context :: [Pred] -> String
 context = contextText id
@@ -381,7 +382,7 @@ declared = \case
      in (KClass, take 1 [c | TConId c <- afterContext])
   TKey "foreign" : TKey "import" : TVarId "go" : TKey "type" : TStr _ : TConId c : _ -> (KType, [c])
   TKey "foreign" : TKey "import" : TVarId "go" : TStr _ : rest -> (KValue, fromMaybe [] (signature rest))
-  TKey "foreign" : TKey "import" : TVarId "go" : TVarId "sequential" : TStr _ : rest -> (KValue, fromMaybe [] (signature rest))
+  TKey "foreign" : TKey "import" : TVarId "go" : TVarId k : TStr _ : rest | k `elem` ["sequential", "embed"] -> (KValue, fromMaybe [] (signature rest))
   TKey _ : _ -> (KOther, [])
   ts -> (KValue, fromMaybe (binding ts) (signature ts))
   where

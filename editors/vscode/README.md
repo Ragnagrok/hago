@@ -45,14 +45,17 @@ with Hago's own forms:
 
 - `foreign import go "strings.Repeat" repeatString :: ...` and `foreign import go type "[]" Vector a`:
   the Go symbol is a string scoped `string.quoted.double.go-symbol.hago`, and the name declared
-  is a function or a type;
+  is a function or a type; in `foreign import go embed "logo.png" logo :: ...`, `embed` is
+  `keyword.other.embed.hago`;
 - `Lazy` and the `~` of a lazy field (`a : ~[a]`, `tailS :: ~(Stream a)`) are
   `storage.modifier.lazy.hago`, so a theme shows where laziness is;
 - a field read with a dot, `p.name`, `p.home.x` and the section `(.name)`, is
   `variable.other.member.hago`, while `f . g`, with spaces, is the composition operator;
 - qualified names (`Map.insert`), record fields in declarations, `deriving` lists, signatures
   and type annotations;
-- numbers in every base and with underscores (`0xFF`, `0b1010`, `1_000_000`), every escape
+- type arguments (`read @Int`, `traverse @[] @Maybe`), whose `@` has a space before it, unlike
+  the one of `x@(Just _)`;
+- numbers in every base and with underscores (`0xFF`, `0b1010`, `0x1.8p3`, `1_000_000`), every escape
   (`'\SOH'`, `'\^A'`, `\&`), gaps in strings, and strings over several lines in `"""`.
 
 Other tools that read TextMate grammars can use the same file. Those built on vscode-textmate,

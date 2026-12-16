@@ -56,7 +56,7 @@ tableOf m = Table vals types children
     vals = M.fromList [(n, q n) | n <- valueNames]
     types = M.fromList [(n, q n) | n <- [ddName d | DData d <- ds] ++ [t | DType t _ _ <- ds] ++ [c | DClass _ c _ _ _ <- ds]]
     valueNames = nub $
-      [n | DBind n _ <- ds] ++ [n | DSig _ ns _ _ <- ds, n <- ns] ++ [n | DForeign _ _ n _ <- ds]
+      [n | DBind n _ <- ds] ++ [n | DSig _ ns _ _ <- ds, n <- ns] ++ [n | DForeign _ _ n _ <- ds] ++ [n | DEmbed _ _ n _ <- ds]
         ++ [k | DData d <- ds, ConDecl k _ _ <- ddCons d] ++ methods
     methods = [n | DClass _ _ _ _ body <- ds, DSig _ ns _ _ <- body, n <- ns]
     children = M.fromList $
@@ -303,7 +303,7 @@ topDecl sc = \case
       ConDecl (own sc k) <$> mapM (\(lz, t) -> (,) lz <$> rnType sc' t) fs <*> pure ls
     derivs <- mapM (resolveType sc') (ddDeriving d)
     exists <- forM (ddExists d) $ \(k, (vs, ctx)) -> (,) (own sc k) . (,) vs <$> rnContext sc' ctx
-    pure (DData d {ddName = own sc (ddName d), ddCons = cons', ddDeriving = derivs, ddExists = exists})
+    pure (DData d {ddName = own sc (ddName d), ddCons = cons', ddDeriving = derivs, ddExists = exists, ddOrder = [(own sc k, vs) | (k, vs) <- ddOrder d]})
   DType n ps t -> DType (own sc n) ps <$> rnType sc t
   DSig l ns ctx t -> let sc' = sc {scLoc = Just l} in DSig l (map (own sc) ns) <$> rnContext sc' ctx <*> rnType sc' t
   DBind n cs -> DBind (own sc n) <$> mapM (rnClause sc) cs
@@ -323,13 +323,18 @@ topDecl sc = \case
     t' <- mapM (rnType sc') ts
     body' <- forM body $ \case
       DBind n cs -> DBind (methodOf c' n) <$> mapM (rnClause sc) cs
+      DSig sl ns cx st -> let sc'' = sc {scLoc = Just sl} in DSig sl (map (methodOf c') ns) <$> rnContext sc'' cx <*> rnType sc'' st
       d -> pure d
     pure (DInstance l ctx' c' t' body')
   DDeriving l ctx c t -> do
     let sc' = sc {scLoc = l}
     DDeriving l <$> rnContext sc' ctx <*> resolveType sc' c <*> rnType sc' t
+  DVia l ctx c ts via -> do
+    let sc' = sc {scLoc = Just l}
+    DVia l <$> traverse (rnContext sc') ctx <*> resolveType sc' c <*> mapM (rnType sc') ts <*> traverse (rnType sc') via
   DFixity a p ops -> pure (DFixity a p [M.findWithDefault op op (scOwnVals sc) | op <- ops])
   DForeign q s n t -> DForeign q s (own sc n) <$> rnType sc t
+  DEmbed l p n t -> DEmbed l p (own sc n) <$> rnType sc {scLoc = Just l} t
 
 rnContext :: Scope -> Context -> Rn Context
 rnContext sc = mapM (\(c, ts) -> (,) <$> resolveType sc c <*> mapM (rnType sc) ts)
@@ -398,6 +403,7 @@ rnExpr sc = \case
   EDo ss -> EDo <$> rnStmts sc ss
   EOpSeq e0 rest -> EOpSeq <$> rnExpr sc e0 <*> forM rest (\((op, l), x) -> (,) <$> ((\op' -> (op', l)) <$> resolveVal sc op) <*> rnExpr sc x)
   EAnn x t -> EAnn <$> rnExpr sc x <*> rnType sc t
+  ETypeApp f l t -> ETypeApp <$> rnExpr sc f <*> pure l <*> rnType sc {scLoc = Just l} t
   EField x f _ -> EField <$> rnExpr sc x <*> pure f <*> pure (M.findWithDefault [] f (scFields sc))
   ERecCon k fs -> ERecCon <$> resolveVal sc k <*> mapM (\(l, v) -> (,) l <$> rnExpr sc v) fs
   ERecUpd x fs _ -> do

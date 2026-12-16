@@ -13,6 +13,8 @@ Its source is [`lib/Data/Set.hgo`](../../lib/Data/Set.hgo).
 ```haskell
 newtype Set a
 
+instance (Ord a, FromJson a) => FromJson (Set a)  -- in Data.Json
+instance ToJson a => ToJson (Set a)  -- in Data.Json
 instance Eq a => Eq (Set a)
 instance Foldable Set
 instance Ord a => Monoid (Set a)

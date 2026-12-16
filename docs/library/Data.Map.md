@@ -23,6 +23,8 @@ instance Ord k => At (Map k v) k v  -- in Control.Lens
 instance Each (Map k a) (Map k b) a b  -- in Control.Lens
 instance Ord k => Ixed (Map k v) k v  -- in Control.Lens
 instance TraversableWithIndex k (Map k)  -- in Control.Lens
+instance FromJson v => FromJson (Map String v)  -- in Data.Json
+instance ToJson v => ToJson (Map String v)  -- in Data.Json
 instance (Eq k, Eq v) => Eq (Map k v)
 instance Foldable (Map k)
 instance Functor (Map k)

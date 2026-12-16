@@ -1,0 +1,54 @@
+-- Files inside the program: foreign import go embed, as Go's //go:embed. A
+-- path is from this file's directory, wherever the program is compiled or
+-- run, and the files are read when it is compiled: these are in
+-- embed-files/. One is a String or a ByteString; a directory's, or those a
+-- pattern matches, are a list of each one's path and contents, in the order
+-- of their paths.
+module Main where
+
+import qualified Data.ByteString as Bytes
+import Data.ByteString (ByteString)
+import qualified Data.Map as Map
+import Data.Map (Map)
+
+foreign import go embed "embed-files/page.html" page :: String
+foreign import go embed "embed-files/dot.png" dot :: ByteString
+
+-- the same file again, which is in the program once
+foreign import go embed "embed-files/dot.png" dotText :: String
+
+-- a directory and those in it, but what starts with . or _, as in Go
+foreign import go embed "embed-files/site" site :: [(FilePath, ByteString)]
+
+-- and with that too
+foreign import go embed "all:embed-files/site" everything :: [(FilePath, ByteString)]
+
+-- * is any part of a name, which stops at a /
+foreign import go embed "embed-files/*/[is]*.*" texts :: [(FilePath, String)]
+
+-- a synonym is the type it stands for; and one nothing uses is not in the program
+type Html = String
+
+foreign import go embed "embed-files/site/empty.txt" nothing :: Html
+foreign import go embed "embed-files/site/index.txt" unused :: Html
+
+-- a file by its name when the program runs, as Go's embed.FS gives it
+files :: Map FilePath ByteString
+files = Map.fromList site
+
+sizes :: [(FilePath, ByteString)] -> IO ()
+sizes = mapM_ (\(path, bytes) -> putStrLn ("  " ++ path ++ ": " ++ show (Bytes.length bytes)))
+
+main :: IO ()
+main = do
+  putStr page
+  print dot
+  print (Bytes.encodeUtf8 dotText == dot)
+  print (Bytes.take 4 (Bytes.drop 1 dot))
+  putStrLn "site:"
+  sizes site
+  putStrLn "everything:"
+  sizes everything
+  mapM_ print texts
+  print nothing
+  print (fmap Bytes.length (Map.lookup "embed-files/site/img/dot.png" files), Map.member "dot.png" files)

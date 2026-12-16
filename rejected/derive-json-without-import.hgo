@@ -1,0 +1,7 @@
+-- expects: rejected/derive-json-without-import.hgo:3:1: cannot derive ToJson for Point: ToJson is not in scope: import Data.Json (ToJson)
+-- The classes of Data.Json are not the Prelude's, as the others are.
+data Point = Point Int Int
+  deriving (Show, ToJson)
+
+main :: IO ()
+main = print (Point 1 2)

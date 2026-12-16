@@ -39,7 +39,9 @@ still lives with:
   because a range of floating-point numbers cannot be exact. Hago refuses it and suggests
   mapping over a range of `Int`.
 - **`Real` has `toDouble` where Haskell has `toRational`,** as `Fractional` has `fromDouble`
-  where Haskell has `fromRational`: a decimal literal is a `Double`, and `realToFrac` (a `Float`
+  where Haskell has `fromRational`: a literal with a point is a `Double` first, at any type, so
+  at `Rational` `0.1` is the fraction the nearest `Double` is, and `0x0.1`, which a `Double`
+  holds exactly, is `1 % 16`; and `realToFrac` (a `Float`
   as a `Double`, an `Int` as a `Float`) goes through one, without making a fraction of big
   numbers. `RealFrac` is what `truncate`, `round`, `floor` and `ceiling` take, with Haskell's
   types (`(RealFrac a, Integral b) => a -> b`), and `RealFloat` has `isNaN`, `isInfinite`,

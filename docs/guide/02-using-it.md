@@ -9,6 +9,7 @@ cabal build
 cabal run -v0 hago -- run examples/lazy.hgo                 # compile and run
 cabal run -v0 hago -- build examples/lazy.hgo -o lazy.go    # just compile (go build -ldflags="-s -w" lazy.go)
 cabal run -v0 hago -- check examples/lazy.hgo              # just type check
+cabal run -v0 hago -- test                                  # run the tests under the current directory
 cabal run -v0 hago -- doc                                   # the library's reference, into docs/library
 cabal run -v0 hago -- fmt --check examples/*.hgo            # which files hago fmt would change
 cabal run -v0 hago -- diff v1.2.0                           # what a package's API changed since a tag
@@ -34,12 +35,14 @@ the program, which Go optimises for (see [Performance](16-performance.md#profile
 `hago check FILE` type checks a file and the modules it imports, and stops there: no Go is
 generated or built. It prints the first error as the compiler does and exits with 1, or exits
 with 0 and prints nothing. With the cache full it takes about 0.05 s, so an editor can run it on
-every save. The file can be a program, one of its modules (`hago check examples/Data/Json.hgo`
-looks for `Data.Json`'s imports from
+every save. The file can be a program, one of its modules (`hago check examples/Text/Json.hgo`
+looks for `Text.Json`'s imports from
 [`examples/`](https://github.com/Ragnagrok/hago/tree/main/examples), since the module lives in
-`Data/Json.hgo`), a module of the standard library (its imports are read from
+`Text/Json.hgo`), a module of the standard library (its imports are read from
 [`lib/`](https://github.com/Ragnagrok/hago/tree/main/lib) next to it, so a library being edited
 is checked as it is on disk) or the Prelude.
+
+`hago test` runs a project's tests (see [Tests](#tests)).
 
 `hago doc` writes the reference of the Prelude and the standard library into `docs/library`
 (`-o DIR` puts it elsewhere): a Markdown file per module and an index. Each page lists what the
@@ -77,6 +80,74 @@ Before writing, it parses the result and checks that the syntax tree and the com
 same and that formatting it again changes nothing, and refuses otherwise. `check.sh` runs it
 over every `.hgo` file of the repository.
 
+## Tests
+
+`hago test` finds a project's tests, runs them and says which failed, as `go test` does:
+
+```haskell
+-- QueueTest.hgo
+module QueueTest where
+
+import Queue
+import Test.QuickCheck
+
+sameOrder :: [Int] -> Property
+sameOrder xs = contents (fromList xs) === xs
+
+popNew :: Property
+popNew = fmap fst (pop (new :: Queue Int)) === Nothing
+
+sizeKept :: [Int] -> Property
+sizeKept xs = case pop (fromList xs) of
+  Nothing -> property True
+  Just (_, q) -> size q === length xs - 1
+```
+
+```console
+$ hago test
+ok   QueueTest.sameOrder   100 tests
+ok   QueueTest.popNew      1 test
+FAIL QueueTest.sizeKept    QueueTest.hgo:13
+     *** Failed! Falsified (after 4 tests and 2 shrinks):
+     [0,0]
+     2 /= 1
+     repeat it: hago test -seed 734950266 -run QueueTest.sizeKept QueueTest.hgo
+1 of 3 failed
+```
+
+- **A test is a value that a file whose name ends in `Test.hgo` exports, and whose type is
+  `Property` or a function that gives one.** Nothing in its name marks it, and there is no list
+  to write. `Property` is [`Test.QuickCheck`](../library/Test.QuickCheck.md)'s: a function is
+  tested with a hundred random arguments, and those that make it fail are shrunk; a property
+  without arguments, as `popNew`, is an example, and is tested once.
+- **What only helps the tests** and gives a `Property` too is left out of what the module
+  exports: `module QueueTest (sameOrder, popNew, sizeKept) where`. A value that cannot be tested
+  (it works at any type, or takes one without `Arbitrary` or `Show`) fails, and says what to
+  do; the others are tested.
+- **A test of actions** gives its result from `IO` with `ioProperty`:
+  `saved s = ioProperty (do ...; pure (got === s))`. It runs in its file's directory, as in Go,
+  so that it finds the files next to it, with nothing on its standard input. What it prints is
+  shown before its line.
+- **What a program's `Main` has cannot be tested,** since a test is a program with a `main` of
+  its own: what is worth testing goes in modules, which both import.
+- **Which tests:** the `*Test.hgo` files under the current directory, or under the directories
+  given, or the files given. As with `go test ./...`, a directory whose name starts with `.` or
+  `_`, `testdata`, `vendor`, and one with a `go.mod` of its own are not looked in. `-run REGEX`
+  runs only the tests whose name, as it is shown, matches (Go's `regexp`), `-tests N` gives N
+  cases instead of a hundred, and `-seed N` repeats a run. Each test draws from the seed alone,
+  so what `repeat it` says finds the same failure whatever else runs.
+- **The exit status is 1** if a test fails, gives up (`==>` discards nearly every case) or a
+  file does not compile, and 0 otherwise.
+
+Modules are looked for as by `hago run` (`-i`, `HAGO_PATH`, packages), and the tests are built in
+the same Go module, without writing their Go there. The files that take their modules from one
+directory are compiled as one program: ten take little more than one. Each file runs in a
+process of its own, one after the other. A test that ends its process (`exitWith`, a stack that
+overflows, a thread that fails) fails, and the ones after it run in another. If the program does
+not compile, or a value at the top of a module fails when it starts, its files are tested in two
+programs, and so on, so that only the file with the fault is lost. A test that never ends is
+stopped with Ctrl-C: there is no time limit.
+
 ## Editors
 
 [`editors/vscode`](https://github.com/Ragnagrok/hago/tree/main/editors/vscode) is a VS Code
@@ -85,7 +156,7 @@ README](https://github.com/Ragnagrok/hago/blob/main/editors/vscode/README.md)): 
 comments, brackets and indentation for `.hgo` files, and the error of `hago check` in the editor
 every time a file is saved. Its TextMate grammar,
 [`editors/vscode/syntaxes/hago.tmLanguage.json`](https://github.com/Ragnagrok/hago/blob/main/editors/vscode/syntaxes/hago.tmLanguage.json),
-knows Hago's own forms (`foreign import go` and `foreign import go type`, `Lazy`, `p.name`), and
+knows Hago's own forms (`foreign import go` with its `type` and `embed`, `Lazy`, `p.name`), and
 other tools that read TextMate grammars can use it too.
 
 ## The REPL
@@ -106,16 +177,17 @@ hago> "hello, " ++ name
 "hello, Ada"
 ```
 
-`hago repl` keeps what you define (functions, `data`, classes, instances, imports) in a module
-and type checks it as you go. An expression is compiled with that module into a small program
-that prints it, or runs it if it is an action, and Go runs it: about a third of a second each.
-`:type` shows the type with its constraints, `:load` brings in a file's definitions (and its
-`main`), which a definition at the prompt replaces, and `:{ ... :}` spans several lines.
-`:info` says what a name is (a type and its instances, a class and its methods), `:browse`
-lists what a module exports, and `:help` lists the commands. A line can be edited, the
-history is kept between sessions (in `~/.local/state/hago/history`, searched with Ctrl-R), Tab
-completes a command, a file after `:load` or a name in scope, and Ctrl-C stops what runs
-without leaving the REPL. A line that is only a comment is skipped.
+`hago repl` keeps what you define (functions, `data`, classes, instances, imports) in a module and
+type checks it as you go. An expression is compiled with that module into a small program that
+prints it, or runs it if it is an action, and Go runs it: about a third of a second each. `:type`
+shows the type with its constraints, in the order [type
+arguments](03-type-classes.md#type-arguments) are given in, `:load` brings in a file's definitions
+(and its `main`), which a definition at the prompt replaces, and `:{ ... :}` spans several lines.
+`:info` says what a name is (a type and its instances, a class and its methods), `:browse` lists
+what a module exports, and `:help` lists the commands. A line can be edited, the history is kept
+between sessions (in `~/.local/state/hago/history`, searched with Ctrl-R), Tab completes a
+command, a file after `:load` or a name in scope, and Ctrl-C stops what runs without leaving the
+REPL. A line that is only a comment is skipped.
 
 Without a terminal on its input, the REPL echoes each line after the prompt, so its output is a
 transcript: `check.sh` replays the sessions in
@@ -159,9 +231,8 @@ the action. A type the action leaves open (`xs <- pure []`) has to be given.
 The REPL builds what it evaluates in the Go module of the file loaded, or of the current
 directory before one is, as `hago run` does, so it can run code that calls the module's own Go
 packages and those its `go.mod` requires, a [package](08-modules-and-packages.md#packages)'s Go
-code included. It writes nothing there: the Go it generates is in the system's temporary
-directory, and `go build -overlay` shows it to Go as a file of the module. `:load` and
-`:reload` read the `go.mod` again, so a package you `go get` in another terminal is found.
+code included, and it writes nothing there either. `:load` and `:reload` read the `go.mod`
+again, so a package you `go get` in another terminal is found.
 
 ## The examples
 
@@ -173,7 +244,8 @@ list comprehensions, calls to Go, files, and loops.
 program: a JSON parser with errors that say where and what was expected (the library's
 `Text.Parser`, Parsec-style combinators) and a pretty printer (`Text.Pretty`, Wadler's, in
 Lindig's strict form); given a file (`hago run examples/json.hgo FILE`), it pretty prints it, as
-`jq .` does. Each example has an `.out` file with its expected output. The
+`jq .` does (a program that only needs JSON has it in the library,
+[`Data.Json`](09-the-standard-library.md#json)). Each example has an `.out` file with its expected output. The
 [`rejected/`](https://github.com/Ragnagrok/hago/tree/main/rejected) folder has programs the type
 checker must refuse, each with the error it expects.
 

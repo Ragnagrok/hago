@@ -1,0 +1,672 @@
+-- JSON (RFC 8259): Hago values written as JSON, and read from it.
+--
+--   data Person = Person {name :: String, age :: Int}
+--     deriving (Show, ToJson, FromJson)
+--
+--   encode (Person "Ana" 36)     -- {"name":"Ana","age":36}
+--   decode text                  -- Right (Person {name = "Ana", age = 36})
+--                                -- or Left ".age: expected a number, not a string"
+--
+-- An error says where: the line and the column of what is not JSON, and the
+-- path to what is JSON of another shape, written as jq reads it
+-- (.users[3].age), so jq shows what is there.
+--
+-- What deriving writes, and reads back:
+--
+--   * A record is an object, with its fields' names. A field that is missing
+--     is an error, unless its type is a Maybe, which is Nothing; one that
+--     the type does not have is ignored. The field data' is "data", and so
+--     for each keyword, which cannot be a field's name.
+--   * A type whose constructors have no fields is a string, the
+--     constructor's name: data Color = Red | Green is "Red" or "Green".
+--   * A type of one constructor with one field without a name is what it
+--     wraps, newtype or data: newtype UserId = UserId Int is a number. With
+--     more than one, it is an array of them, as a tuple.
+--   * Any other type of several constructors is an object whose "type" is
+--     the constructor's name: {"type": "Circle", "radius": 1.5} for Circle
+--     {radius :: Double}, with the fields next to it if they have names. If
+--     not, "value" has them, as above: {"type": "Circle", "value": 1.5}.
+--
+-- For anything else (other names, a default) an instance is written by hand:
+-- toJson with object and .=, and decoder with field, fieldOr and <|>.
+--
+-- The other types: a Maybe is null or the value; a list, a Vector, a Seq, a
+-- Set and a tuple are arrays; a Map with String keys is an object; a Time is
+-- a string in RFC 3339's form; an Either is as deriving would write it.
+--
+-- No number is changed on the way to the type it is read at: an Int has its
+-- 64 bits, an Integer every digit, and one that does not fit is an error. A
+-- whole number is read however it is written (3, 3.0 or 3e0), and a Double
+-- is written with the fewest digits that read back the same. NaN and the
+-- infinities, which JSON does not have, are written as null, as JavaScript
+-- does.
+--
+-- The text must be UTF-8 (a byte order mark at the front is skipped), and
+-- what it has that RFC 8259 does not is an error: comments, a comma at the
+-- end, half of a surrogate pair, anything after the document. So is an array
+-- or object more than 10,000 deep. When an object has a key twice, the last
+-- one is read, as JavaScript and Go do. A String without escapes is a part
+-- of the text it was read from, which stays in memory while it does.
+module Data.Json
+  ( decode, decodeBytes, decodeMany, decodeWith
+  , encode, encodePretty, encodeBytes
+  , ToJson (toJson), FromJson (decoder)
+  , Json (..), Number, object, (.=), fromJson
+  , Decoder, field, fieldOr, fieldWith, arrayOf
+  ) where
+
+import Data.ByteString (ByteString)
+import qualified Data.ByteString as Bytes
+import Data.Int (Int16, Int32, Int64, Int8)
+import Data.List (intercalate, nub)
+import Data.Map (Map)
+import qualified Data.Map as Map
+import Data.Sequence (Seq)
+import qualified Data.Sequence as Seq
+import Data.Set (Set)
+import qualified Data.Set as Set
+import Data.Time (Time)
+import qualified Data.Time as Time
+import Data.Vector (Vector)
+import qualified Data.Vector as Vector
+import Data.Word (Word, Word16, Word32, Word64, Word8)
+
+infixr 8 .=
+
+-- Writing -----------------------------------------------------------------------
+
+-- The types that can be written as JSON. An instance by hand gives toJson:
+--
+--   instance ToJson Shape where
+--     toJson (Circle r) = object ["kind" .= "circle", "radius" .= r]
+class ToJson a where
+  toJson :: a -> Json
+  -- Not exported: adds the text of a value to what is written so far, without
+  -- making a Json in between. Derived instances have it.
+  put :: a -> ByteString -> ByteString
+  put x out = putJson (toJson x) out
+
+-- The text of a value, with no spaces.
+encode :: ToJson a => a -> String
+encode x = written (put x noText)
+
+-- The text of a value to be read by people: each element and each member on
+-- a line of its own, two spaces further in than what it is in.
+encodePretty :: ToJson a => a -> String
+encodePretty x = indent (encode x)
+
+-- encode, for a file or a connection that takes bytes.
+encodeBytes :: ToJson a => a -> ByteString
+encodeBytes x = Bytes.encodeUtf8 (encode x)
+
+-- What is written so far is a []byte that each of these adds to, in the same
+-- array when it has room: what they are given must not be used again.
+foreign import go "rt_jsonNew" noText :: ByteString
+foreign import go "rt_jsonPut" putText :: String -> ByteString -> ByteString
+foreign import go "rt_jsonPutString" putString :: String -> ByteString -> ByteString
+foreign import go "rt_jsonPutInt" putInt :: Int -> ByteString -> ByteString
+foreign import go "rt_jsonPutDouble" putDouble :: Int -> Double -> ByteString -> ByteString
+foreign import go "rt_jsonOut" written :: ByteString -> String
+foreign import go "rt_jsonIndent" indent :: String -> String
+
+putJson :: Json -> ByteString -> ByteString
+putJson j out = case j of
+  JNull -> putText "null" out
+  JBool b -> put b out
+  JNumber (Number s) -> putText s out
+  JString s -> putString s out
+  JArray xs -> putArray putJson xs out
+  JObject ms -> putObject putJson ms out
+
+putArray :: (a -> ByteString -> ByteString) -> [a] -> ByteString -> ByteString
+putArray _ [] out = putText "[]" out
+putArray putOne (x : xs) out = putText "]" (go xs (putOne x (putText "[" out)))
+  where
+    go [] o = o
+    go (y : ys) o = go ys (putOne y (putText "," o))
+
+putObject :: (a -> ByteString -> ByteString) -> [(String, a)] -> ByteString -> ByteString
+putObject _ [] out = putText "{}" out
+putObject putOne (m : ms) out = putText "}" (go ms (member m (putText "{" out)))
+  where
+    go [] o = o
+    go (n : ns) o = go ns (member n (putText "," o))
+    member (k, v) o = putOne v (putText ":" (putString k o))
+
+-- A number of a type whose show writes it as JSON does: the integers.
+shown :: Show a => a -> Json
+shown n = JNumber (Number (show n))
+
+-- A Double, or a Float in its 32 bits; null if it is not finite.
+double :: Int -> Double -> Json
+double bits x = case written (putDouble bits x noText) of
+  "null" -> JNull
+  s -> JNumber (Number s)
+
+instance ToJson Json where
+  toJson j = j
+
+instance ToJson Number where
+  toJson n = JNumber n
+
+instance ToJson Bool where
+  toJson b = JBool b
+  put b out = putText (if b then "true" else "false") out
+
+instance ToJson Int where
+  toJson n = shown n
+  put n out = putInt n out
+
+instance ToJson Integer where
+  toJson n = shown n
+
+instance ToJson Double where
+  toJson x = double 64 x
+  put x out = putDouble 64 x out
+
+instance ToJson Float where
+  toJson x = double 32 (toDouble x)
+  put x out = putDouble 32 (toDouble x) out
+
+instance ToJson Int8 where
+  toJson n = shown n
+
+instance ToJson Int16 where
+  toJson n = shown n
+
+instance ToJson Int32 where
+  toJson n = shown n
+
+instance ToJson Int64 where
+  toJson n = shown n
+
+instance ToJson Word where
+  toJson n = shown n
+
+instance ToJson Word8 where
+  toJson n = shown n
+
+instance ToJson Word16 where
+  toJson n = shown n
+
+instance ToJson Word32 where
+  toJson n = shown n
+
+instance ToJson Word64 where
+  toJson n = shown n
+
+instance ToJson String where
+  toJson s = JString s
+  put s out = putString s out
+
+instance ToJson Char where
+  toJson c = JString (pack [c])
+
+instance ToJson Time where
+  toJson t = JString (Time.format "2006-01-02T15:04:05.999999999Z07:00" t)
+
+instance ToJson a => ToJson (Maybe a) where
+  toJson m = maybe JNull toJson m
+  put m out = case m of
+    Nothing -> putText "null" out
+    Just x -> put x out
+
+instance (ToJson a, ToJson b) => ToJson (Either a b) where
+  toJson e = case e of
+    Left x -> object ["type" .= "Left", "value" .= x]
+    Right x -> object ["type" .= "Right", "value" .= x]
+
+instance ToJson a => ToJson [a] where
+  toJson xs = JArray (map toJson xs)
+  put xs out = putArray put xs out
+
+instance ToJson a => ToJson (Vector a) where
+  toJson v = toJson (Vector.toList v)
+  put v out = put (Vector.toList v) out
+
+instance ToJson a => ToJson (Seq a) where
+  toJson s = toJson (toList s)
+  put s out = put (toList s) out
+
+instance ToJson a => ToJson (Set a) where
+  toJson s = toJson (toList s)
+  put s out = put (toList s) out
+
+instance ToJson v => ToJson (Map String v) where
+  toJson m = JObject [(k, toJson v) | (k, v) <- Map.toList m]
+  put m out = putObject put (Map.toList m) out
+
+instance (ToJson a, ToJson b) => ToJson (a, b) where
+  toJson (a, b) = JArray [toJson a, toJson b]
+
+instance (ToJson a, ToJson b, ToJson c) => ToJson (a, b, c) where
+  toJson (a, b, c) = JArray [toJson a, toJson b, toJson c]
+
+instance (ToJson a, ToJson b, ToJson c, ToJson d) => ToJson (a, b, c, d) where
+  toJson (a, b, c, d) = JArray [toJson a, toJson b, toJson c, toJson d]
+
+instance (ToJson a, ToJson b, ToJson c, ToJson d, ToJson e) => ToJson (a, b, c, d, e) where
+  toJson (a, b, c, d, e) = JArray [toJson a, toJson b, toJson c, toJson d, toJson e]
+
+-- Reading -----------------------------------------------------------------------
+
+-- The types that can be read from JSON. An instance by hand gives the
+-- decoder:
+--
+--   instance FromJson Server where
+--     decoder = Server <$> field "host" <*> fieldOr "port" 8080
+class FromJson a where
+  decoder :: Decoder a
+  -- Not exported: what a field that is not there has, only for a Maybe.
+  absent :: Maybe a
+  absent = Nothing
+
+-- A way of reading an a from a value of a document. They are put together as
+-- parsers are: f <$> a <*> b reads two from the same value, as the fields of
+-- an object; do reads one and then chooses how to go on; and a <|> b is b
+-- where a fails. fail gives an error with a message of one's own, at the
+-- place of the value.
+--
+--   instance FromJson Shape where
+--     decoder = do
+--       kind <- field "kind"
+--       case kind of
+--         "circle" -> Circle <$> field "radius"
+--         "square" -> Square <$> field "side"
+--         _ -> fail ("no shape is a " ++ kind)
+newtype Decoder a = Decoder (At -> Either Failure a)
+
+-- What an error is until it is shown: where, what was expected there, and
+-- what else there is to say of it.
+data Failure = Failure {at :: Int, expected :: [String], messages :: [String]}
+
+-- A value of a document: the document, and the place of the value in it. A
+-- key of an object has a place too, before its value's.
+foreign import go type "rt_JsonAt" At
+
+foreign import go "rt_jsonParse" parse :: String -> Bool -> Either String At
+
+-- 0 for null, 1 false, 2 true, 3 a number, 4 a string, 5 an array, 6 an object.
+foreign import go "rt_jsonKind" kind :: At -> Int
+foreign import go "rt_jsonPlace" place :: At -> Int
+
+-- The value at another place of the same document.
+foreign import go "rt_jsonGo" atPlace :: Int -> At -> At
+
+-- A number's text, and a string.
+foreign import go "rt_jsonText" textAt :: At -> String
+foreign import go "rt_jsonStringAt" stringAt :: At -> String
+
+-- The first element or key inside an array or an object, what comes after a
+-- value or a key, and the place where the array or the object ends.
+foreign import go "rt_jsonFirst" first :: At -> At
+foreign import go "rt_jsonNext" next :: At -> At
+foreign import go "rt_jsonEnd" end :: At -> Int
+
+-- The place of the value of an object's key, or -1.
+foreign import go "rt_jsonFind" find :: String -> At -> Int
+foreign import go "rt_jsonPath" path :: Int -> At -> String
+
+-- How many elements an array has.
+foreign import go "rt_jsonCount" count :: At -> Int
+
+-- An array's elements as they are read: an empty vector with room for so
+-- many, one more in place (nothing else has the vector yet), and the list.
+foreign import go "rt_jsonRoom" room :: Int -> Vector a
+foreign import go "rt_jsonPush" push :: a -> Vector a -> Vector a
+foreign import go "rt_jsonList" listed :: Vector a -> [a]
+
+foreign import go "rt_jsonInteger" goInteger :: String -> String -> Either String a
+foreign import go "rt_jsonBigInteger" goBigInteger :: String -> Either String Integer
+foreign import go "rt_jsonDouble" goDouble :: String -> Either String Double
+foreign import go "rt_jsonFloat" goFloat :: String -> Either String Float
+
+-- Reads a document, of which there must be one and nothing after it.
+decode :: FromJson a => String -> Either String a
+decode s = decodeWith decoder s
+
+-- decode, from a file or a connection that gives bytes.
+decodeBytes :: FromJson a => ByteString -> Either String a
+decodeBytes b = decode (written b)
+
+-- Reads all the documents there are, one after another, on lines of their
+-- own or not; in an error, .[3] is the fourth. When one that is wrong must
+-- not lose the others, and each is on a line, map decode (lines s) reads
+-- them one by one.
+decodeMany :: FromJson a => String -> Either String [a]
+decodeMany s = parse s True >>= \root -> runAt (arrayOf decoder) root
+
+-- decode with a decoder given, to take something out of a document without a
+-- type for it: decodeWith (fieldWith "user" (field "name")) s.
+decodeWith :: Decoder a -> String -> Either String a
+decodeWith d s = parse s False >>= \root -> runAt d root
+
+-- Reads a document that is a Json already, or a part of one.
+fromJson :: FromJson a => Json -> Either String a
+fromJson j = decode (encode j)
+
+runAt :: Decoder a -> At -> Either String a
+runAt d root = case run d root of
+  Right x -> Right x
+  Left e -> Left (explain root e)
+
+run :: Decoder a -> At -> Either Failure a
+run (Decoder f) x = f x
+
+explain :: At -> Failure -> String
+explain root e = (if here == "" then "" else here ++ ": ") ++ intercalate "; or " said
+  where
+    here = path e.at root
+    -- an alternative with something else to say took the value for what it
+    -- is, so it fitted better than those that expected another
+    said = case (nub e.messages, nub e.expected) of
+      ([], []) -> ["no decoder takes this"]
+      ([], wants) -> ["expected " ++ choice wants ++ ", not " ++ found]
+      (ms, _) -> ms
+    found = case kind (atPlace e.at root) of
+      0 -> "null"
+      1 -> "false"
+      2 -> "true"
+      3 -> "a number"
+      4 -> "a string"
+      5 -> "an array"
+      _ -> "an object"
+
+-- "a, b or c"
+choice :: [String] -> String
+choice xs = case xs of
+  [] -> ""
+  [x] -> x
+  [x, y] -> x ++ " or " ++ y
+  x : rest -> x ++ ", " ++ choice rest
+
+instance Functor Decoder where
+  fmap f (Decoder d) = Decoder (\x -> case d x of
+    Left e -> Left e
+    Right a -> Right (f a))
+
+instance Applicative Decoder where
+  pure a = Decoder (\_ -> Right a)
+  Decoder df <*> Decoder da = Decoder (\x -> case df x of
+    Left e -> Left e
+    Right f -> case da x of
+      Left e -> Left e
+      Right a -> Right (f a))
+
+instance Monad Decoder where
+  Decoder d >>= k = Decoder (\x -> case d x of
+    Left e -> Left e
+    Right a -> run (k a) x)
+
+instance MonadFail Decoder where
+  fail msg = Decoder (\x -> failure msg x)
+
+-- When both fail, the error is the one further into the document, which is
+-- of the alternative that fitted best; at the same place, it is both.
+instance Alternative Decoder where
+  empty = Decoder (\x -> Left (Failure (place x) [] []))
+  Decoder a <|> b = Decoder (\x -> case a x of
+    Right v -> Right v
+    Left e -> case run b x of
+      Right v -> Right v
+      Left e' -> Left (furthest e e'))
+
+furthest :: Failure -> Failure -> Failure
+furthest a b = case compare a.at b.at of
+  GT -> a
+  LT -> b
+  EQ -> Failure a.at (a.expected ++ b.expected) (a.messages ++ b.messages)
+
+failure :: String -> At -> Either Failure a
+failure msg x = Left (Failure (place x) [] [msg])
+
+wanted :: String -> At -> Either Failure a
+wanted what x = Left (Failure (place x) [what] [])
+
+-- The value of a field of an object. One that is missing is an error, unless
+-- its type is a Maybe: field "nickname" :: Decoder (Maybe String) is Nothing
+-- when it is missing or null.
+field :: FromJson a => String -> Decoder a
+field key = inField key decoder absent
+
+-- A field that can be missing or null, and what it is then.
+fieldOr :: FromJson a => String -> a -> Decoder a
+fieldOr key missing = fmap (maybe missing id) (field key)
+
+-- field, with how to read it: fieldWith "users" (arrayOf (field "name")).
+fieldWith :: String -> Lazy (Decoder a) -> Decoder a
+fieldWith key d = inField key d Nothing
+
+inField :: String -> Lazy (Decoder a) -> Maybe a -> Decoder a
+inField key d missing = Decoder (\x ->
+  if kind x /= 6 then wanted "an object" x else
+    case find key x of
+      -1 -> case missing of
+        Nothing -> failure ("missing field " ++ show key) x
+        Just v -> Right v
+      i -> run d (atPlace i x))
+
+-- An array, with how to read each element.
+arrayOf :: Lazy (Decoder a) -> Decoder [a]
+arrayOf d = Decoder (\x -> case elements d x of
+  Left e -> Left e
+  Right v -> Right (listed v))
+
+elements :: Decoder a -> At -> Either Failure (Vector a)
+elements d x
+  | kind x /= 5 = wanted "an array" x
+  | otherwise = go (first x) (room (count x))
+  where
+    stop = end x
+    go y v
+      | place y >= stop = Right v
+      | otherwise = case run d y of
+        Left e -> Left e
+        Right a -> go (next y) (push a v)
+
+members :: FromJson v => At -> Either Failure (Map String v)
+members x
+  | kind x /= 6 = wanted "an object" x
+  | otherwise = go (first x) Map.empty
+  where
+    stop = end x
+    go k m
+      | place k >= stop = Right m
+      | otherwise = let y = next k in case run decoder y of
+        Left e -> Left e
+        Right v -> go (next y) (Map.insert (stringAt k) v m)
+
+-- Any document ------------------------------------------------------------------
+
+-- Any document, to look into one whose shape is not known, or to build one.
+-- An object keeps its members in the order they were written, and all of
+-- them if a key is there twice.
+data Json
+  = JNull
+  | JBool Bool
+  | JNumber Number
+  | JString String
+  | JArray [Json]
+  | JObject [(String, Json)]
+  deriving (Eq, Show)
+
+-- A number as its text, so that one of any size and with any number of
+-- digits is written as it was read. toJson makes one from an Int, a Double
+-- or any other, and fromJson reads it at the type wanted. Two are equal when
+-- they are the same number: 1, 1.0 and 10e-1.
+newtype Number = Number String
+
+foreign import go "rt_jsonSameNumber" sameNumber :: String -> String -> Bool
+
+instance Eq Number where
+  Number a == Number b = sameNumber a b
+
+instance Show Number where
+  showsPrec d (Number s) = if d > 6 && startsWithMinus s then "(" ++ s ++ ")" else s
+
+foreign import go "strings.HasPrefix" hasPrefix :: String -> String -> Bool
+
+startsWithMinus :: String -> Bool
+startsWithMinus s = hasPrefix s "-"
+
+-- An object, from its members: object ["name" .= "Ana", "age" .= 36].
+object :: [(String, Json)] -> Json
+object members = JObject members
+
+(.=) :: ToJson a => String -> a -> (String, Json)
+key .= x = (key, toJson x)
+
+-- What deriving uses -------------------------------------------------------------
+
+-- An array of so many elements, each read by its place.
+fixed :: Int -> Decoder a -> Decoder a
+fixed n d = Decoder (\x ->
+  if kind x /= 5 then wanted "an array" x else
+    let m = count x in
+      if m == n then run d x
+        else failure ("expected an array of " ++ show n ++ " elements, not of " ++ show m) x)
+
+-- The element at a place, of an array that has it.
+item :: FromJson a => Int -> Decoder a
+item n = Decoder (\x -> go n (first x))
+  where
+    go k y = if k == 0 then run decoder y else go (k - 1) (next y)
+
+-- The constructor a string names, of those there are.
+named :: [String] -> (String -> Maybe a) -> Decoder a
+named names constructor = Decoder (\x ->
+  if kind x /= 4 then wanted "a string" x else
+    let s = stringAt x in case constructor s of
+      Just v -> Right v
+      Nothing -> failure ("expected " ++ choice (map show names) ++ ", not " ++ show s) x)
+
+-- What goes after the "type" of an object, which names a constructor.
+tagged :: [String] -> (String -> Maybe (Decoder a)) -> Decoder a
+tagged names constructor = fieldWith "type" (named names constructor) >>= id
+
+nothing :: String -> Decoder a
+nothing name = fail (name ++ " has no values")
+
+-- The types of the Prelude and the library ---------------------------------------
+
+number :: (String -> Either String a) -> Decoder a
+number f = Decoder (\x ->
+  if kind x /= 3 then wanted "a number" x else case f (textAt x) of
+    Left e -> failure e x
+    Right n -> Right n)
+
+instance FromJson Json where
+  decoder = Decoder (\x -> Right (tree x))
+
+tree :: At -> Json
+tree x = case kind x of
+  0 -> JNull
+  1 -> JBool False
+  2 -> JBool True
+  3 -> JNumber (Number (textAt x))
+  4 -> JString (stringAt x)
+  5 -> JArray (values (first x))
+  _ -> JObject (pairs (first x))
+  where
+    stop = end x
+    values y = if place y >= stop then [] else tree y : values (next y)
+    pairs k = if place k >= stop then [] else let y = next k in (stringAt k, tree y) : pairs (next y)
+
+instance FromJson Number where
+  decoder = number (\s -> Right (Number s))
+
+instance FromJson Bool where
+  decoder = Decoder (\x -> case kind x of
+    1 -> Right False
+    2 -> Right True
+    _ -> wanted "a boolean" x)
+
+instance FromJson Int where
+  decoder = number (goInteger "an Int")
+
+instance FromJson Integer where
+  decoder = number goBigInteger
+
+instance FromJson Double where
+  decoder = number goDouble
+
+instance FromJson Float where
+  decoder = number goFloat
+
+instance FromJson Int8 where
+  decoder = number (goInteger "an Int8")
+
+instance FromJson Int16 where
+  decoder = number (goInteger "an Int16")
+
+instance FromJson Int32 where
+  decoder = number (goInteger "an Int32")
+
+instance FromJson Int64 where
+  decoder = number (goInteger "an Int64")
+
+instance FromJson Word where
+  decoder = number (goInteger "a Word")
+
+instance FromJson Word8 where
+  decoder = number (goInteger "a Word8")
+
+instance FromJson Word16 where
+  decoder = number (goInteger "a Word16")
+
+instance FromJson Word32 where
+  decoder = number (goInteger "a Word32")
+
+instance FromJson Word64 where
+  decoder = number (goInteger "a Word64")
+
+instance FromJson String where
+  decoder = Decoder (\x -> if kind x == 4 then Right (stringAt x) else wanted "a string" x)
+
+instance FromJson Char where
+  decoder = decoder >>= \s -> case unpack s of
+    [c] -> pure c
+    _ -> fail ("expected a string of one character, not " ++ show s)
+
+instance FromJson Time where
+  decoder = decoder >>= \s -> case Time.parse "2006-01-02T15:04:05Z07:00" s of
+    Right t -> pure t
+    Left _ -> fail ("expected a time like 2026-12-16T07:00:00Z, not " ++ show s)
+
+-- null and a field that is missing are Nothing.
+instance FromJson a => FromJson (Maybe a) where
+  decoder = Decoder (\x -> if kind x == 0 then Right Nothing else fmap Just (run decoder x))
+  absent = Just Nothing
+
+instance (FromJson a, FromJson b) => FromJson (Either a b) where
+  decoder = tagged ["Left", "Right"] (\s -> case s of
+    "Left" -> Just (Left <$> field "value")
+    "Right" -> Just (Right <$> field "value")
+    _ -> Nothing)
+
+instance FromJson a => FromJson [a] where
+  decoder = arrayOf decoder
+
+instance FromJson a => FromJson (Vector a) where
+  decoder = Decoder (\x -> elements decoder x)
+
+instance FromJson a => FromJson (Seq a) where
+  decoder = fmap Seq.fromList decoder
+
+instance (Ord a, FromJson a) => FromJson (Set a) where
+  decoder = fmap Set.fromList decoder
+
+instance FromJson v => FromJson (Map String v) where
+  decoder = Decoder (\x -> members x)
+
+instance (FromJson a, FromJson b) => FromJson (a, b) where
+  decoder = fixed 2 ((,) <$> item 0 <*> item 1)
+
+instance (FromJson a, FromJson b, FromJson c) => FromJson (a, b, c) where
+  decoder = fixed 3 ((,,) <$> item 0 <*> item 1 <*> item 2)
+
+instance (FromJson a, FromJson b, FromJson c, FromJson d) => FromJson (a, b, c, d) where
+  decoder = fixed 4 ((,,,) <$> item 0 <*> item 1 <*> item 2 <*> item 3)
+
+instance (FromJson a, FromJson b, FromJson c, FromJson d, FromJson e) => FromJson (a, b, c, d, e) where
+  decoder = fixed 5 ((,,,,) <$> item 0 <*> item 1 <*> item 2 <*> item 3 <*> item 4)

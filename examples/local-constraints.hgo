@@ -1,0 +1,135 @@
+-- Local functions with a signature, used at two types, that need a constraint
+-- of the function around them: each is moved to the top and given its
+-- dictionary, which specialisation then removes. In instances and default
+-- methods, one inside another, and in a monad.
+import Control.Monad.State
+import Data.Map (Map)
+import qualified Data.Map as Map
+
+-- a constraint of the function around it, on a value it captures
+describe :: Show a => a -> (String, String)
+describe x = (tag 'c', tag True)
+  where
+    tag :: Show b => b -> String
+    tag y = show x ++ show y
+
+-- one of its types is the one around
+within :: Ord a => a -> [a] -> ([(a, Int)], [(a, String)])
+within lim xs = (go (zip xs [1 ..]), go (zip xs ["one", "two", "three"]))
+  where
+    go :: [(a, b)] -> [(a, b)]
+    go [] = []
+    go ((x, y) : rest) = if x < lim then (x, y) : go rest else go rest
+
+-- through a superclass, and an instance's context
+newtype Pair a = Pair (a, a)
+
+instance Ord a => Semigroup (Pair a) where
+  Pair (a, b) <> Pair (c, d) = Pair (least 'x' (a, c), least [()] (b, d))
+    where
+      least :: Show t => t -> (a, a) -> a
+      least t (p, q) = if show t == "" || p == q || p < q then p else q
+
+class Shape s where
+  area :: s -> Int
+  name :: s -> String
+  both :: Show t => s -> t -> String
+  both s t = part (1 :: Int) ++ part "two" ++ show t
+    where
+      part :: Show p => p -> String
+      part p = name s ++ show (area s) ++ show p ++ show t
+
+newtype Square = Square Int
+instance Shape Square where
+  area (Square n) = n * n
+  name _ = "square"
+
+-- one inside another, each with constraints of the ones around it
+nested :: (Show a, Ord a) => a -> a -> [String]
+nested x y = mid 'm' ++ mid [1]
+  where
+    mid :: Show m => m -> [String]
+    mid m = [inner "i", inner (Just x), inner m]
+      where
+        inner :: Show i => i -> String
+        inner i = if x < y then show x ++ show m ++ show i else show y
+
+-- each calls the other, and only one uses the constraint
+pingPong :: Show a => a -> Int -> (String, String)
+pingPong x n = (ping n 'p', ping n [n])
+  where
+    ping :: Show b => Int -> b -> String
+    ping 0 _ = ""
+    ping k b = show b ++ pong (k - 1) b
+    pong :: Show b => Int -> b -> String
+    pong 0 _ = "."
+    pong k b = show x ++ ping (k - 1) b
+
+-- the state of the monad around it
+counted' :: (Show s, Num s, MonadState s m) => m (String, String)
+counted' = (,) <$> step 'a' <*> step True
+  where
+    step :: Show t => t -> m String
+    step t = modify (+ 1) >> gets (\s -> show s ++ show t)
+
+-- the monad and its constraint are of the function around
+visit :: (MonadState Int m, Ord k, Show k) => [k] -> m [(k, String, String)]
+visit ks = mapM one ks
+  where
+    one k = do
+      a <- numbered k
+      b <- numbered (Just k, True)
+      pure (k, a, b)
+    numbered :: Show a => a -> m String
+    numbered x = do
+      n <- get
+      put (n + 1)
+      pure (show n ++ ":" ++ show x)
+
+-- in a function without one
+outer x = (mid 'm', mid [x])
+  where
+    mid :: Show m => m -> (String, String)
+    mid m = (inner 1, inner [m])
+      where
+        inner :: Show i => i -> String
+        inner i = show x ++ show m ++ show i
+
+-- mutual, with constraints of both, through a lazy field and a Map
+index :: (Ord k, Show k) => [(k, v)] -> (Map k Int, Map k [v])
+index kvs = (build (const 1) (+), build (\v -> [v]) (++))
+  where
+    build :: (v -> r) -> (r -> r -> r) -> Map k r
+    build f g = foldr (\(k, v) m -> Map.insertWith g k (f v) m) Map.empty kvs
+
+-- a value with a signature
+padded :: (Show a, Monoid w) => a -> (w, String, [Int])
+padded x = (zero, zero, zero)
+  where
+    zero :: Monoid z => z
+    zero = if show x == "" then mempty else mempty <> mempty
+
+-- defined by a \case, with a variable of the function around it
+above :: Int -> [a] -> b -> ([(a, Int)], [(a, b)])
+above lim xs b = (go (zip xs [1 ..]), go (zip xs (repeat b)))
+  where
+    go :: [(c, d)] -> [(c, d)]
+    go = \case
+      [] -> []
+      x : rest | lim > 2 -> x : go rest
+               | otherwise -> go rest
+
+main :: IO ()
+main = do
+  print (describe 1, describe "s")
+  print (within 3 [3, 1, 2], within 'b' ['a', 'c'])
+  print (case Pair (3, 1) <> Pair (2, 5) of Pair p -> p)
+  putStrLn (both (Square 3) 'x')
+  print (nested 1 2, nested "b" "a")
+  print (pingPong 1.5 3)
+  print (evalState counted' 1, evalState counted' 2.5)
+  print (evalState (visit ['a', 'b']) 1)
+  print (outer 2.5)
+  print (index [(1, 'a'), (2, 'b'), (1, 'c')])
+  print (padded 1 :: (String, String, [Int]))
+  print (above 3 [True, False] 'c')

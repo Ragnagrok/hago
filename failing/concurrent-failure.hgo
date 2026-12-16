@@ -1,0 +1,17 @@
+-- expects: error: runtime error: integer divide by zero
+-- at: 11
+-- A failure in one of mapConcurrently's threads is the calling thread's,
+-- after the others are cancelled and have run their cleanups, and is
+-- reported where it happened.
+import Control.Concurrent
+import Control.Concurrent.Async
+
+share :: MVar () -> Int -> IO Int
+share never n
+  | n == 3 = pure (100 `div` (n - 3))
+  | otherwise = takeMVar never >> pure n
+
+main :: IO ()
+main = do
+  never <- newEmptyMVar
+  mapConcurrently (share never) [1 .. 10] >>= print

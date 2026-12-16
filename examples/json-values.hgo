@@ -1,0 +1,147 @@
+-- Data.Json: what deriving writes for each shape of type and reads back,
+-- instances by hand for a format that someone else chose, and documents
+-- whose shape is not known.
+import Data.Int (Int64)
+import Data.Json
+import Data.Map (Map)
+import qualified Data.Map as Map
+import Data.Sequence (Seq)
+import qualified Data.Sequence as Seq
+import Data.Set (Set)
+import qualified Data.Set as Set
+import qualified Data.Time as Time
+import Data.Vector (Vector)
+import qualified Data.Vector as Vector
+import Data.Word (Word8)
+
+-- constructors without fields: strings
+data Level = Basic | Advanced
+  deriving (Show, Eq, Ord, ToJson, FromJson)
+
+-- one field without a name: what it wraps, newtype or data
+newtype UserId = UserId Int
+  deriving (Show, Eq, ToJson, FromJson)
+
+data Tags = Tags [String]
+  deriving (Show, Eq, ToJson, FromJson)
+
+-- several without a name: an array
+data Point = Point Double Double
+  deriving (Show, Eq, ToJson, FromJson)
+
+-- several constructors: an object whose "type" is the constructor
+data Shape = Circle {center :: Point, radius :: Double} | Path [Point] | Segment Point Point | Nowhere
+  deriving (Show, Eq, ToJson, FromJson)
+
+-- a record: an object
+data User = User {id :: UserId, name :: String, level :: Level, email :: Maybe String, tags :: Tags, shapes :: [Shape]}
+  deriving (Show, Eq, ToJson, FromJson)
+
+-- a keyword is a field's name with a ' after it
+data Reply = Reply {type' :: String, data' :: Maybe Int, x' :: Int}
+  deriving (Show, Eq, ToJson, FromJson)
+
+-- with parameters, and containing itself
+data Tree a = Tree {value :: a, children :: [Tree a]}
+  deriving (Show, Eq, ToJson, FromJson)
+
+data Page a = Page {items :: Vector a, next :: Maybe Int}
+  deriving (Show, Eq, ToJson, FromJson)
+
+data Everything = Everything
+  { flag :: Bool, letter :: Char, small :: Word8, large :: Int64, huge :: Integer, single :: Float
+  , pair :: (Int, String), triple :: (Int, Bool, [Int]), either :: [Either String Int], counts :: Map String Int
+  , set :: Set Int, sequence :: Seq Int, nested :: Maybe [Maybe Int], anything :: Json }
+  deriving (Show, Eq, ToJson, FromJson)
+
+-- A format that someone else chose: other names, a default, a field that is
+-- a number or a string.
+data Server = Server {host :: String, port :: Int, timeout :: Timeout}
+  deriving (Show, Eq)
+
+data Timeout = Seconds Double | Never
+  deriving (Show, Eq)
+
+instance FromJson Server where
+  decoder = Server <$> field "host-name" <*> fieldOr "port" 8080 <*> fieldOr "timeout" Never
+
+instance ToJson Server where
+  toJson s = object ["host-name" .= s.host, "port" .= s.port, "timeout" .= s.timeout]
+
+instance FromJson Timeout where
+  decoder = Seconds <$> decoder <|> (decoder >>= word)
+    where
+      word "never" = pure Never
+      word other = fail ("expected seconds or \"never\", not " ++ show other)
+
+instance ToJson Timeout where
+  toJson t = case t of
+    Seconds s -> toJson s
+    Never -> toJson "never"
+
+-- One whose other fields depend on one of them.
+data Event = Login {user :: String} | Upload {file :: String, size :: Int}
+  deriving (Show)
+
+instance FromJson Event where
+  decoder = do
+    kind <- field "event"
+    case kind of
+      "login" -> Login <$> fieldWith "data" (field "user")
+      "upload" -> fieldWith "data" (Upload <$> field "file" <*> fieldOr "size" 0)
+      _ -> fail ("there is no event " ++ show kind)
+
+-- Every key of a document, at any depth.
+keys :: Json -> [String]
+keys j = case j of
+  JObject members -> concatMap (\(k, v) -> k : keys v) members
+  JArray xs -> concatMap keys xs
+  _ -> []
+
+-- x, written and read again.
+roundTrip :: (Eq a, ToJson a, FromJson a) => a -> Bool
+roundTrip x = all (== Right x) [decode (encode x), decode (encodePretty x), decodeBytes (encodeBytes x), fromJson (toJson x)]
+
+main :: IO ()
+main = do
+  let ana = User (UserId 1) "Ana" Advanced Nothing (Tags ["a", "b"])
+        [Circle (Point 0 1.5) 2, Path [Point 1 1, Point 2 2], Segment (Point 0 0) (Point 1 1), Nowhere]
+  putStrLn (encode ana)
+  putStrLn (encodePretty ana)
+  print (decode (encode ana) :: Either String User)
+  let tree = Tree 'a' [Tree 'b' [], Tree 'c' [Tree 'd' []]]
+  putStrLn (encode tree)
+  putStrLn (encode (Page (Vector.fromList [UserId 1, UserId 2]) (Just 3)))
+  putStrLn (encode (Reply "ok" (Just 1) 2))
+  let everything = Everything True 'ñ' 255 minBound (2 ^ (100 :: Int)) 0.1 (1, "one") (2, False, [])
+        [Left "no", Right 3] (Map.fromList [("two words", 2), ("b", 1)]) (Set.fromList [3, 1, 2]) (Seq.fromList [1, 2])
+        (Just [Nothing, Just 4]) (object ["z" .= [1.5], "a" .= JNull])
+  putStrLn (encode everything)
+  print (roundTrip ana, roundTrip tree, roundTrip everything, roundTrip (Reply "" Nothing 0))
+
+  putStrLn "-- by hand"
+  let servers = "[{\"host-name\": \"a\", \"port\": 80, \"timeout\": 1.5}, {\"host-name\": \"b\", \"other\": 1}, {\"host-name\": \"c\", \"timeout\": \"never\"}]"
+  print (decode servers :: Either String [Server])
+  print (fmap encode (decode servers :: Either String [Server]))
+  print (decodeMany "{\"event\": \"login\", \"data\": {\"user\": \"ana\"}}\n{\"event\": \"upload\", \"data\": {\"file\": \"x.png\"}}\n" :: Either String [Event])
+  print (decodeWith (fieldWith "users" (arrayOf (field "name"))) "{\"users\": [{\"name\": \"Ana\"}, {\"name\": \"Bo\"}]}" :: Either String [String])
+
+  putStrLn "-- any document"
+  let text = "{\"z\": 1.50, \"a\": [1e2, -0, 12345678901234567890.123456789], \"z\": {\"deep\": null}, \"\": \"\\ud83d\\ude00\\u00e9\\/\"}"
+  case decode text of
+    Left e -> putStrLn e
+    Right j -> do
+      print j
+      putStrLn (encode j)
+      print (keys j)
+  print (decode "[1, 1.0, 10e-1, 0.1e1, -0]" == Right [1, 1, 1, 1, 0 :: Int], toJson 1 == toJson 1.0, decode "1.0" == Right (toJson 1))
+
+  putStrLn "-- numbers, strings and times"
+  putStrLn (encode [0.1, 1, 100000, 1.0e20, 1.0e21, 1.0e-6, 1.0e-7, 5.0e-324, -2.5])
+  putStrLn (encode [0 / 0, 1 / 0 :: Double])
+  print (decode "[9223372036854775807, -9223372036854775808]" :: Either String [Int])
+  print (decode "[1e30, 123456789012345678901234567890]" :: Either String [Integer])
+  putStrLn (encode "quote \" slash \\ / newline \n tab \t bell \a é 日本 😀 \x2028 <b>&")
+  print (decode "\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\uD83D\\uDE00\"" :: Either String String)
+  putStrLn (encode (Time.utc (Time.fromUnix 0)))
+  print (fmap Time.utc (decode "\"2026-12-16T09:30:00.25-03:00\""))

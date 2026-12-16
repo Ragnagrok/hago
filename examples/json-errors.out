@@ -1,0 +1,128 @@
+-- another shape
+{"users": [{"name": "Ana", "age": 36, "kind": null, "extra": [1]}], "more": true}
+  Team {users = [User {name = "Ana", age = 36, kind = Nothing, spot = Nothing}], notes = Nothing}
+{"users": [{"name": "Ana", "age": 36}, {"name": "Bo", "age": "4"}]}
+  .users[1].age: expected a number, not a string
+{"users": [{"name": "Ana"}]}
+  .users[0]: missing field "age"
+{"users": {"name": "Ana"}}
+  .users: expected an array, not an object
+{"users": [{"name": null, "age": 36}]}
+  .users[0].name: expected a string, not null
+{"users": [{"name": "Ana", "age": 36.5}]}
+  .users[0].age: expected a whole number, not 36.5
+{"users": [{"name": "Ana", "age": 36, "kind": "admin"}]}
+  .users[0].kind: expected "Admin" or "Guest", not "admin"
+{"users": [{"name": "Ana", "age": 36, "spot": [1, 2, 3]}]}
+  .users[0].spot: expected an array of 2 elements, not of 3
+{"users": [], "notes": {"a": 255, "two \"words\"": 256}}
+  .notes["two \"words\""]: 256 does not fit in a Word8
+[]
+  expected an object, not an array
+{"type": "Circle", "radius": 1}
+  Circle {radius = 1.0}
+{"type": "Square", "value": 1}
+  Square 1.0
+{"type": "Circle", "value": 1}
+  missing field "radius"
+{"type": "circle", "radius": 1}
+  .type: expected "Circle" or "Square", not "circle"
+{"radius": 1}
+  missing field "type"
+[1, "a", null]
+  .[2]: expected a number or a string, not null
+{"mail": "a@b"}
+  Mail "a@b"
+"a@b"
+  Mail "a@b"
+{"phone": {"country": 54, "number": "4"}}
+  .phone.number: expected a number, not a string
+"a"
+  a is not an address
+{}
+  missing field "mail"; or missing field "phone"
+3
+  expected an object or a string, not a number
+{} [1] []
+  .[1]: expected an object, not an array
+-- not JSON
+
+  line 1, column 1: expected a value, not the end of the text
+[1, 2,]
+  line 1, column 7: expected a value, not ']'
+{"a": 1,}
+  line 1, column 9: expected a key in double quotes, not '}'
+{"a" 1}
+  line 1, column 6: expected a colon, not '1'
+{a: 1}
+  line 1, column 2: expected a key in double quotes, not 'a'
+[1 2]
+  line 1, column 4: expected a comma or ], not '2'
+[1, 2
+  line 1, column 6: expected a comma or ], not the end of the text
+{"a": 1
+  line 1, column 8: expected a comma or }, not the end of the text
+{} x
+  line 1, column 4: expected the end of the document, not 'x'
+nul
+  line 1, column 1: expected a value, not 'n'
+'a'
+  line 1, column 1: expected a value, not '\''
+// no comments
+1
+  line 1, column 1: expected a value, not '/'
+01
+  line 1, column 2: expected a number without zeros in front, not '1'
++1
+  line 1, column 1: expected a value, not '+'
+1.
+  line 1, column 3: expected a digit, not the end of the text
+.5
+  line 1, column 1: expected a value, not '.'
+-
+  line 1, column 2: expected a digit, not the end of the text
+1e
+  line 1, column 3: expected a digit, not the end of the text
+NaN
+  line 1, column 1: expected a value, not 'N'
+"abc
+  line 1, column 5: expected the closing quote of a string, not the end of the text
+"\x"
+  line 1, column 2: an escape that is not one of \" \\ \/ \b \f \n \r \t and \u with four hexadecimal digits
+"a	b"
+  line 1, column 3: '\t' in a string, which must be written as an escape
+"\u12g4"
+  line 1, column 2: an escape that is not one of \" \\ \/ \b \f \n \r \t and \u with four hexadecimal digits
+"\ud83d"
+  line 1, column 2: half of a surrogate pair, which is not a character
+"\ude00\ud83d"
+  line 1, column 2: half of a surrogate pair, which is not a character
+{
+  "ñandú": "día",
+  "é": tru
+}
+  line 3, column 8: expected a value, not 't'
+a byte that is not UTF-8
+  line 1, column 4: a byte that is not UTF-8
+-- numbers that do not fit
+9223372036854775808
+  9223372036854775808 does not fit in an Int
+-1
+  -1 does not fit in a Word8
+1e400
+  1e400 does not fit in a Double
+1e-400
+  0.0
+1e999999999
+  1e999999999 is too large a number
+1e999999999
+  JNumber 1e999999999
+-- a key twice, and a byte order mark
+{"a": 1, "a": 2}
+  2
+a byte order mark
+  [1]
+-- deep
+Right 10000
+Left "line 1, column 10001: arrays and objects more than 10000 deep"
+Left "line 1, column 10001: arrays and objects more than 10000 deep"

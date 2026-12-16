@@ -1,60 +1,103 @@
--- An HTTP server from Go's net/http, and clients that ask it at the same
--- time. Go calls the handler on a goroutine of its own for each request, so
--- the visits are counted in an MVar.
+-- Network.HTTP.Server: routes, what a handler reads and answers, files, a
+-- client that goes away, and a server told to stop while it answers. It is on
+-- a port that is free, and Network.HTTP asks it. For handlers that fail, see
+-- http-failures.hgo; for a whole service, http-tasks.hgo.
 import Control.Concurrent
 import Control.Concurrent.Async
+import Control.Exception
+import Control.Monad
+import Data.ByteString (ByteString)
 import qualified Data.ByteString as Bytes
-import qualified Network.HTTP as HTTP
+import Data.Json
+import qualified Data.String as S
+import Network.HTTP (get, send)
+import Network.HTTP.Server
+import System.Timeout
 
-foreign import go type "net.Listener" Listener
-foreign import go type "*net/http.ServeMux" ServeMux
-foreign import go type "net/http.ResponseWriter" ResponseWriter
-foreign import go type "*net/http.Request" Request
+foreign import go embed "embed-files/site" static :: [(FilePath, ByteString)]
+foreign import go "runtime.NumGoroutine" goroutines :: IO Int
 
-foreign import go "net.Listen" listen :: String -> String -> IO (Either String Listener)
-foreign import go ".Addr().String()" address :: Listener -> String
-foreign import go "net/http.NewServeMux" newServeMux :: IO ServeMux
-foreign import go ".HandleFunc" handleFunc :: ServeMux -> String -> (ResponseWriter -> Request -> IO ()) -> IO ()
-foreign import go "net/http.Serve" serve :: Listener -> ServeMux -> IO (Either String ())
-foreign import go ".URL.Query().Get" queryParam :: Request -> String -> String
-foreign import go ".Body" requestBody :: Request -> Reader
-foreign import go type "io.Reader" Reader
-foreign import go "io.ReadAll" readAll :: Reader -> IO (Either String Bytes.ByteString)
-foreign import go ".Write" writeBytes :: ResponseWriter -> Bytes.ByteString -> IO ()
-foreign import go "fmt.Fprint" write :: ResponseWriter -> String -> IO ()
+assets :: Files
+assets = embedded "embed-files/site" static
 
-greet :: MVar Int -> ResponseWriter -> Request -> IO ()
-greet visits w r = do
-  modifyMVar_ visits (pure . (+ 1))
-  let name = queryParam r "name"
-  write w ("hello, " ++ (if name == "" then "stranger" else name))
+data Colour = Colour {name :: String, code :: Maybe Int}
+  deriving (Show, ToJson, FromJson)
 
--- What it was sent, backwards, byte by byte.
-backwards :: ResponseWriter -> Request -> IO ()
-backwards w r = readAll (requestBody r) >>= either (write w) (writeBytes w . Bytes.reverse)
+pages :: MVar String -> [Route]
+pages said =
+  [ route "GET /hello/{name}" (\r -> pure (text ("Hello, " ++ pathValue "name" r)))
+  , route "GET /search" (\r -> pure (text (show (queryParam "q" r, [v | ("tag", v) <- queryParams r]))))
+  , route "POST /colours" colour
+  , route "POST /form" (\r -> pure (html ("<p>" ++ maybe "who?" escapeHtml (formValue "name" r) ++ "</p>")))
+  , route "POST /backwards" (\r -> pure (bytes "application/octet-stream" (Bytes.reverse (bodyBytes r))))
+  , route "GET /login" (\_ -> pure (setCookie (defaultCookie {maxAge = Just 60}) "session" "a b;c" (redirect "/me")))
+  , route "GET /me" (\r -> pure (text (show (cookie "session" r))))
+  , route "GET /count" (\_ -> pure (stream "text/plain" (\write _ -> forM_ [1 .. 5] (\n -> write (show n ++ ",")))))
+  , route "GET /news" (\_ -> pure (events (\say -> mapM_ say ["one", "two\nlines"])))
+  , files "/static/" assets
+  , route "GET /race" (\_ -> fmap (text . show) (race (threadDelay hour) (pure "won")))
+  , route "GET /slow" (\_ -> (putMVar said "slow began" >> threadDelay hour >> pure (text "late")) `finally` putMVar said "slow was cancelled")
+  , route "GET /last" (\_ -> putMVar said "last began" >> threadDelay 20000 >> pure (text "the last one"))
+  ]
 
--- Network.HTTP is the client; the server above uses net/http directly
-fetch :: String -> IO String
-fetch url = do
-  answer <- HTTP.get url
-  pure (either ("failed: " ++) (\r -> show r.status ++ " " ++ r.body) answer)
+hour :: Int
+hour = 3600000000
+
+colour :: Handler
+colour r = pure $ case decode r.body of
+  Left why -> withStatus 400 (text why)
+  Right c -> withStatus 201 (withHeader "Location" ("/colours/" ++ c.name) (json c))
+
+-- The status, some of the headers, and the body.
+shown :: Either String Response -> String
+shown (Left _) = "no answer"
+shown (Right r) = show r.status ++ " " ++ S.intercalate " " [n ++ "=" ++ v | (n, v) <- r.headers, n /= "Date"] ++ " " ++ show r.body
 
 main :: IO ()
 main = do
-  visits <- newMVar 0
-  mux <- newServeMux
-  handleFunc mux "/hello" (greet visits)
-  handleFunc mux "/backwards" backwards
-  listening <- listen "tcp" "127.0.0.1:0"
-  case listening of
-    Left err -> putStrLn ("cannot listen: " ++ err)
-    Right listener -> do
-      forkIO (serve listener mux >> pure ())
-      let base = "http://" ++ address listener
-      pages <- mapConcurrently fetch [base ++ "/hello?name=" ++ n | n <- ["Ada", "Alan", "Grace", ""]]
-      mapM_ putStrLn pages
-      fetch (base ++ "/nowhere") >>= putStrLn
-      readMVar visits >>= print
-      -- a body in bytes, which need not be text
-      answer <- HTTP.postBytes (base ++ "/backwards") "application/octet-stream" (Bytes.pack [0, 1, 254, 255])
-      print (fmap HTTP.bodyBytes answer)
+  before <- goroutines
+  said <- newEmptyMVar
+  listener <- listen "127.0.0.1:0" >>= either error pure
+  let url p = "http://" ++ address listener ++ p
+      ask r = send r >>= putStrLn . ((r.method ++ " " ++ path r ++ ": ") ++) . shown
+      page p = ask (request "GET" (url p))
+      small = defaultSettings {maxBody = 1000}
+  last <- withAsync (serveOn small listener (pages said)) $ \_ -> do
+    page "/hello/Ana%20%26%20Bo"
+    page "/search?q=a+b&tag=x&tag=%C3%B1"
+    page "/search"
+    ask (withBody "application/json" "{\"name\": \"red\", \"code\": 4}" (request "POST" (url "/colours")))
+    ask (withBody "application/json" "{\"name\": 4}" (request "POST" (url "/colours")))
+    ask (withBody "application/x-www-form-urlencoded" "name=%3Cb%3EAna" (request "POST" (url "/form")))
+    ask ((request "POST" (url "/backwards")) {body = "\1\2\3"})
+    ask ((request "POST" (url "/backwards")) {body = S.replicate 1001 "x"})
+    -- the redirection is followed, without the cookie: it is only for HTTPS
+    page "/login"
+    ask (withHeader "Cookie" "a=1; session=a%20b%3Bc" (request "GET" (url "/me")))
+    page "/count"
+    page "/news"
+    page "/static/style.css"
+    ask (withHeader "Range" "bytes=0-3" (request "GET" (url "/static/style.css")))
+    ask (request "HEAD" (url "/static/style.css"))
+    page "/static/nothing"
+    page "/nowhere"
+    ask (request "DELETE" (url "/search"))
+    page "/race"
+    -- who asks goes away
+    asking <- async (timeout 20000 (get (url "/slow")))
+    takeMVar said >>= putStrLn
+    takeMVar said >>= putStrLn
+    wait asking >>= print . fmap shown
+    -- the server is told to stop with a request in progress, which ends
+    late <- async (get (url "/last"))
+    takeMVar said >>= putStrLn
+    pure late
+  wait last >>= putStrLn . shown
+  get (url "/hello/Ana") >>= putStrLn . shown
+  -- and leaves nothing behind
+  left before
+
+left :: Int -> IO ()
+left before = do
+  now <- goroutines
+  if now <= before then putStrLn "no goroutine is left" else threadDelay 1000 >> left before

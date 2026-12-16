@@ -1,0 +1,73 @@
+-- Data.Csv: tables written with the quotes they need and read back, by the
+-- names of their columns, with other separators, and a file gone through a
+-- row at a time.
+import Control.Exception (try)
+import qualified Data.Csv as Csv
+import qualified Data.Iter as Iter
+import Data.Map (Map)
+import qualified Data.Map as Map
+import System.Directory (withSystemTempDirectory)
+import System.FilePath ((</>))
+
+data City = City {name :: String, people :: Int}
+  deriving (Show)
+
+city :: Map String String -> Either String City
+city row = case (Map.lookup "name" row, Map.lookup "people" row >>= read) of
+  (Just n, Just p) -> Right (City n p)
+  _ -> Left ("not a city: " ++ show (Map.toList row))
+
+-- The number in the second column, if it is one.
+square :: [String] -> Int
+square row = case row of
+  [_, s] -> maybe 0 id (read s)
+  _ -> 0
+
+table :: [[String]]
+table =
+  [ ["plain", "with, comma", "with \"quotes\"", ""]
+  , ["two\nlines", " spaces ", "semi;colon", "tab\tpipe|"]
+  , ["ñandú"]
+  , [""]
+  , ["", ""] ]
+
+main :: IO ()
+main = do
+  putStr (Csv.encode table)
+  print (Csv.decode (Csv.encode table) == Right table)
+  print [Csv.decodeWith s (Csv.encodeWith s table) == Right table | s <- [minBound .. maxBound]]
+  putStr (Csv.encodeWith Csv.Semicolon [["1,5", "a;b"]])
+  print (Csv.decodeWith Csv.Tab "a\tb c\n1\t\"2\t3\"\n")
+
+  putStrLn "-- by name"
+  print (Csv.decode "\xfeff\&name,country,people\r\nRosario,AR,1276000\r\n\r\n\"La Plata\",AR,193144" >>= Csv.named >>= mapM city)
+  print (Csv.decode "name,people\nRosario,many\n" >>= Csv.named >>= mapM city)
+  print (Csv.decode "" >>= Csv.named)
+
+  putStrLn "-- errors"
+  mapM_ (\s -> putStrLn (either id show (Csv.decode s >>= Csv.named)))
+    ["a,b\n1,2\n3\n", "a,b\n1,2,3\n", "a,b,a\n", "a\nb\"c\"\n", "a\n\"b\"c\n", "a\n\"b\n\nc"]
+
+  putStrLn "-- files"
+  withSystemTempDirectory "csv" $ \dir -> do
+    let path = dir </> "numbers.csv"
+    written <- writeFile path (Csv.encode (["n", "square"] : [[show n, show (n * n)] | n <- [1 .. 1000 :: Int]]))
+    print written
+    rows <- Csv.readFile path
+    print (fmap length rows, fmap (take 2) rows)
+    -- the rows can be gone through more than once, or not to the end
+    total <- Csv.withFile path Csv.Comma $ \rows' -> do
+      Iter.mapM_ print (Iter.take 2 rows')
+      pure (Iter.length rows', Iter.sum (Iter.map square rows'))
+    print total
+    _ <- appendFile path "\"not closed\n1,2\n"
+    broken <- Csv.withFile path Csv.Comma (\rows' -> Iter.mapM_ (\r -> if r == ["1000", "1000000"] then putStrLn "read up to there" else pure ()) rows')
+    putStrLn (either (dropPrefix dir) show broken)
+    late <- try (Csv.withFile path Csv.Comma pure >>= \r -> print (fmap Iter.length r))
+    putStrLn (either (dropPrefix dir) show late)
+  missing <- Csv.readFile "nowhere.csv"
+  print missing
+
+-- A message without the directory, which changes at each run.
+dropPrefix :: String -> String -> String
+dropPrefix dir s = pack (drop (length (unpack dir) + 1) (unpack s))

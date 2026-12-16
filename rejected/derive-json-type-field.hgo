@@ -1,0 +1,9 @@
+-- expects: rejected/derive-json-type-field.hgo:5:1: cannot derive ToJson for Message: the field type' of Text would be written as "type", which names the constructor; rename it, or write the instance
+-- A type of several constructors is written with a "type".
+import Data.Json
+
+data Message = Text {type' :: String} | Ping
+  deriving (ToJson)
+
+main :: IO ()
+main = putStrLn (encode Ping)

@@ -1,0 +1,41 @@
+-- The least number of each integer type written as a literal, in expressions
+-- and in patterns, and the greatest of the unsigned ones, which is too big
+-- for an Int. A minus makes one literal with a number that is too big for an
+-- Int without it.
+import Data.Int
+import Data.Word
+
+least :: Int
+least = -9223372036854775808
+
+least64 :: Int64
+least64 = -9223372036854775808
+
+limits :: (Int8, Int16, Int32)
+limits = (-128, -32768, -2147483648)
+
+describe :: Int -> String
+describe (-9223372036854775808) = "the least Int"
+describe 9223372036854775807 = "the greatest Int"
+describe _ = "another"
+
+describe64 :: Int64 -> String
+describe64 = \case
+  -9223372036854775808 -> "the least Int64"
+  _ -> "another"
+
+describe8 :: Int8 -> String
+describe8 (-128) = "the least Int8"
+describe8 _ = "another"
+
+describeWord :: Word64 -> String
+describeWord 18446744073709551615 = "the greatest Word64"
+describeWord _ = "another"
+
+main :: IO ()
+main = do
+  print (least == minBound, least64 == minBound, limits == (minBound, minBound, minBound))
+  print (least - 1, -9223372036854775808 + 1)
+  print (map describe [minBound, maxBound, 0], map describe64 [least64, 1], map describe8 [minBound, 1])
+  print (18446744073709551615 :: Word64, 9223372036854775808 :: Word, map describeWord [maxBound, 1])
+  print (-9223372036854775808 :: Integer, -9223372036854775809 :: Integer, -9223372036854775808 :: Double)

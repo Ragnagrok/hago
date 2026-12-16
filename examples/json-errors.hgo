@@ -1,0 +1,106 @@
+-- Data.Json's errors: where a document is not JSON, where it is JSON of
+-- another shape, and what it does with the documents meant to do harm.
+import qualified Data.ByteString as Bytes
+import Data.Json
+import Data.Map (Map)
+import qualified Data.String as S
+import Data.Word (Word8)
+
+data Kind = Admin | Guest
+  deriving (Show, ToJson, FromJson)
+
+data User = User {name :: String, age :: Int, kind :: Maybe Kind, spot :: Maybe (Int, Int)}
+  deriving (Show, ToJson, FromJson)
+
+data Team = Team {users :: [User], notes :: Maybe (Map String Word8)}
+  deriving (Show, ToJson, FromJson)
+
+data Shape = Circle {radius :: Double} | Square Double
+  deriving (Show, ToJson, FromJson)
+
+-- A list of lists of lists...
+data Nest = Nest [Nest]
+  deriving (ToJson, FromJson)
+
+depth :: Nest -> Int
+depth (Nest ns) = case ns of
+  [] -> 1
+  n : _ -> 1 + depth n
+
+data Id = Number Int | Name String
+  deriving (Show)
+
+instance FromJson Id where
+  decoder = Number <$> decoder <|> Name <$> decoder
+
+-- The error is that of the alternative that went furthest.
+data Contact = Mail String | Phone Int Int
+  deriving (Show)
+
+instance FromJson Contact where
+  decoder = Mail <$> field "mail" <|> fieldWith "phone" (Phone <$> field "country" <*> field "number") <|> (decoder >>= address)
+    where
+      address s = if S.elem '@' s then pure (Mail s) else fail (s ++ " is not an address")
+
+-- The error, or the value.
+try :: Show a => String -> Either String a -> IO ()
+try text r = putStrLn (text ++ "\n  " ++ either id show r)
+
+team :: String -> IO ()
+team text = try text (decode text :: Either String Team)
+
+shape :: String -> IO ()
+shape text = try text (decode text :: Either String Shape)
+
+json :: String -> IO ()
+json text = try text (decode text :: Either String Json)
+
+main :: IO ()
+main = do
+  putStrLn "-- another shape"
+  mapM_ team
+    [ "{\"users\": [{\"name\": \"Ana\", \"age\": 36, \"kind\": null, \"extra\": [1]}], \"more\": true}"
+    , "{\"users\": [{\"name\": \"Ana\", \"age\": 36}, {\"name\": \"Bo\", \"age\": \"4\"}]}"
+    , "{\"users\": [{\"name\": \"Ana\"}]}"
+    , "{\"users\": {\"name\": \"Ana\"}}"
+    , "{\"users\": [{\"name\": null, \"age\": 36}]}"
+    , "{\"users\": [{\"name\": \"Ana\", \"age\": 36.5}]}"
+    , "{\"users\": [{\"name\": \"Ana\", \"age\": 36, \"kind\": \"admin\"}]}"
+    , "{\"users\": [{\"name\": \"Ana\", \"age\": 36, \"spot\": [1, 2, 3]}]}"
+    , "{\"users\": [], \"notes\": {\"a\": 255, \"two \\\"words\\\"\": 256}}"
+    , "[]" ]
+  mapM_ shape
+    [ "{\"type\": \"Circle\", \"radius\": 1}"
+    , "{\"type\": \"Square\", \"value\": 1}"
+    , "{\"type\": \"Circle\", \"value\": 1}"
+    , "{\"type\": \"circle\", \"radius\": 1}"
+    , "{\"radius\": 1}" ]
+  try "[1, \"a\", null]" (decode "[1, \"a\", null]" :: Either String [Id])
+  mapM_ (\t -> try t (decode t :: Either String Contact))
+    ["{\"mail\": \"a@b\"}", "\"a@b\"", "{\"phone\": {\"country\": 54, \"number\": \"4\"}}", "\"a\"", "{}", "3"]
+  try "{} [1] []" (decodeMany "{} [1] []" :: Either String [Map String Int])
+
+  putStrLn "-- not JSON"
+  mapM_ json
+    [ "", "[1, 2,]", "{\"a\": 1,}", "{\"a\" 1}", "{a: 1}", "[1 2]", "[1, 2", "{\"a\": 1", "{} x", "nul", "'a'", "// no comments\n1"
+    , "01", "+1", "1.", ".5", "-", "1e", "NaN", "\"abc", "\"\\x\"", "\"a\tb\"", "\"\\u12g4\"", "\"\\ud83d\"", "\"\\ude00\\ud83d\""
+    , "{\n  \"ñandú\": \"día\",\n  \"é\": tru\n}" ]
+  try "a byte that is not UTF-8" (decodeBytes (Bytes.pack [91, 34, 195, 169, 255, 34, 93]) :: Either String [String])
+
+  putStrLn "-- numbers that do not fit"
+  try "9223372036854775808" (decode "9223372036854775808" :: Either String Int)
+  try "-1" (decode "-1" :: Either String Word8)
+  try "1e400" (decode "1e400" :: Either String Double)
+  try "1e-400" (decode "1e-400" :: Either String Double)
+  try "1e999999999" (decode "1e999999999" :: Either String Integer)
+  json "1e999999999"
+
+  putStrLn "-- a key twice, and a byte order mark"
+  try "{\"a\": 1, \"a\": 2}" (decodeWith (field "a") "{\"a\": 1, \"\\u0061\": 2}" :: Either String Int)
+  try "a byte order mark" (decode "\xfeff\&[1]" :: Either String [Int])
+
+  putStrLn "-- deep"
+  let nested n = S.concat [S.replicate n "[", S.replicate n "]"]
+  print (fmap depth (decode (nested 10000)))
+  print (fmap depth (decode (nested 10001)))
+  print (fmap depth (decode (S.replicate 10000000 "[")))

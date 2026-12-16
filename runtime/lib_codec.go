@@ -9,6 +9,7 @@ import (
 	rt_sha512 "crypto/sha512"
 	rt_base64 "encoding/base64"
 	rt_hex "encoding/hex"
+	rt_strings "strings"
 )
 
 // --- runtime ---
@@ -69,3 +70,8 @@ func rt_base64DecodeBytes(s string) ([]byte, error) {
 func rt_hexEncodeBytes(b []byte) string { return rt_hex.EncodeToString(b) }
 
 func rt_hexDecodeBytes(s string) ([]byte, error) { return rt_hex.DecodeString(s) }
+
+// As the html package's EscapeString.
+func rt_escapeHtml(s string) string { return rt_htmlEscaper.Replace(s) }
+
+var rt_htmlEscaper = rt_strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&#34;", "'", "&#39;")
