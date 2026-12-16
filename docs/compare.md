@@ -422,7 +422,7 @@ release notes and from `$GOROOT/api`; the newest was tested with a program on 1.
 | --- | --- | --- |
 | `//line file:line` directives | Always; relative paths in 1.27 | **Done**: every line of the Go says which definition it comes from, and each statement of a `do` its line. A failure says `at shop.hgo:12` (an `error`, with the column), and a `pprof` profile points at the `.hgo`. |
 | `//go:embed` | 1.16 | **Done**: `foreign import go embed "logo.png" logo :: ByteString`, or a `String`, or a list of paths and contents for a directory or a pattern, with Go's rules on which files. The contents go in the generated Go, so it stays one file. |
-| WebAssembly: `js/wasm`, `wasip1`, `go:wasmexport` | 1.11; 1.21; 1.24 | Hög in the browser (Ebitengine supports it), and Hago as a WebAssembly module that exports functions. |
+| WebAssembly: `js/wasm`, `wasip1`, `go:wasmexport` | 1.11; 1.21; 1.24 | **Done** for programs: web pages with Vef, in Elm's style, and Hög's games ([In a browser](guide/12-calling-go.md#in-a-browser)). Hago as a module that exports functions waits for `foreign export`. |
 | 47 platforms with `GOOS`/`GOARCH` | — | Cross compiling as it is: the variables, given to `go build` on the Go that `hago build` writes. A `--target` of `hago build` would add nothing (decided 2026-12-16). |
 | `go fix` with modernisers | 1.26 | Run on the generated Go, it points out old constructions (a lint of the generator). |
 | `tool` and `toolchain` directives in `go.mod` | 1.24; 1.21 | A Hago project with a `go.mod` could fix the version of Go and bring `hago` as a tool. |
@@ -487,7 +487,7 @@ not worth it, nor dropping classes as Elm did.
 | Typed holes | No (there is `Debug.todo`) | `?name`: the compiler says the type expected | **yes**: `_` or `_name`, as in GHC | **Done**. It gives the type that is missing, what is in scope and what fits, for every hole of the module at once. |
 | `Debug.todo`, `Debug.log` | Yes | `Debug.Trace` (`spy`, `trace`) | **yes**: `Debug.Trace`, with `trace` and `todo` | **Done**. `hago build`, `run` and `check` warn of each use left in the program. |
 | A pipe operator | `\|>`, `<\|` | `#`, `<<<`, `>>>` | **yes**: `\|>` in the Prelude, besides `$` and `.` | **Done**. Elm's and F#'s was chosen over Haskell's `&`. A pipeline of list functions is fused into the same loop as the nested calls. |
-| An architecture for applications (TEA) | Model, update, view: it imposes it | Libraries (Halogen) | — : Hög is in LÖVE's style, as chosen | **Maybe**: an optional module of Hög with a pure `update` and `view`, for beginners. It does not replace LÖVE's style. |
+| An architecture for applications (TEA) | Model, update, view: it imposes it | Libraries (Halogen) | In libraries: [Vef](https://hago.ragnagrok.com/en/vef) for web pages, and `Hog.Play` for games | **Done**, as one way of writing a program and not the only one. Any `IO` is a command there, where Elm needs `Task` and a `Cmd` for each library. |
 | A canonical format | `elm-format`, without options | `purs-tidy` | **yes**: `hago fmt`, in gofmt's way | **Done**. It lays out the code and keeps the author's comments and line breaks. |
 | **Records** | | | | |
 | Functions over any record with a field | Extensible records: `{ r \| name : String }` | Row polymorphism: `{ name :: String \| r }` | **yes**: `{ name :: String } r => r -> String` | **Done**. It is a class per field, which the compiler makes: it reads and updates, and it is specialised, so it costs nothing at run time. |

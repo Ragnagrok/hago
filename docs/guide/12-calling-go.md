@@ -148,6 +148,20 @@ with `readFile`. A `ByteString` from a file is memory that nothing can write on:
 that writes on the bytes it is given ends the program, unless it is given a `copy`.
 ([`examples/embed-files.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/embed-files.hgo).)
 
+## In a browser
+
+Go compiles for WebAssembly, and so do Hago's programs. `GOOS` is given to `hago build` as well as
+to Go, since the Go of a program with threads is another there:
+
+```sh
+GOOS=js hago build Main.hgo -o main.go
+GOOS=js GOARCH=wasm go build -o page.wasm main.go
+```
+
+[Vef](https://hago.ragnagrok.com/en/vef) makes web pages this way, in the style of Elm, and
+[Hög](https://hago.ragnagrok.com/en/hog) games: each has a command that does both steps, and the
+page that starts the program. What calls the browser is Go's `syscall/js`.
+
 ## What the Go looks like
 
 `map` compiles to a generic Go function. A list is a pointer to its first cell, `nil` when it is

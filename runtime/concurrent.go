@@ -35,7 +35,7 @@ const (
 const rt_concurrent = true
 
 var _ = rt_reflect.Select
-var _ = rt_syscall.Exec
+var _ = rt_syscall.EINVAL
 
 // Thunks.
 // A thunk is computed the first time it is forced and remembered. Several
@@ -136,7 +136,9 @@ func rt_ready[T any](v T) *rt_thunk[T] { return &rt_thunk[T]{v: v, state: 2} }
 // When every goroutine is blocked, Go stops the program with "fatal error:
 // all goroutines are asleep - deadlock!", followed by the trace of each one.
 // Only GOTRACEBACK=none, read when the program starts, leaves the first line
-// alone, so the program starts itself again with it set.
+// alone, so the program starts itself again with it set. Not in a browser,
+// where Go has no Exec: these lines are left out when GOOS says so (Driver.hs).
+// --- starting again ---
 func init() {
 	if rt_os.Getenv("GOTRACEBACK") != "" {
 		return
@@ -148,6 +150,8 @@ func init() {
 	// Exec only returns if it fails; the program then runs with the traces.
 	rt_syscall.Exec(exe, rt_os.Args, append(rt_os.Environ(), "GOTRACEBACK=none"))
 }
+
+// --- started ---
 
 // Threads. A failure in any of them ends the program, as in the main one.
 func rt_forkIO(m IO[struct{}]) { go rt_runThread(func() { rt_run(m) }) }

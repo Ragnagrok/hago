@@ -163,6 +163,22 @@ else
   echo "FAIL examples/cancel-input.hgo printed:"; echo "${actual:-}"; failures=1
 fi
 
+# a program with threads for WebAssembly, which is told to hago too, since what
+# the runtime does when it starts does not exist there. Go's own script runs it
+# in node, if there is one.
+mkdir "$out/wasm"
+if GOOS=js "$hago" build examples/concurrent-channels.hgo -o "$out/wasm/main.go" && (cd "$out/wasm" && GOOS=js GOARCH=wasm go build -o prog.wasm main.go); then
+  if ! command -v node >/dev/null; then
+    echo "ok   examples/concurrent-channels.hgo is built for WebAssembly"
+  elif actual=$(cd "$out/wasm" && env -i PATH="$PATH" HOME="$HOME" "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./prog.wasm) && [ "$actual" == "$(cat examples/concurrent-channels.out)" ]; then
+    echo "ok   examples/concurrent-channels.hgo in WebAssembly"
+  else
+    echo "FAIL examples/concurrent-channels.hgo in WebAssembly printed:"; echo "${actual:-}"; failures=1
+  fi
+else
+  echo "FAIL examples/concurrent-channels.hgo is not built for WebAssembly"; failures=1
+fi
+
 # a server whose handlers fail, which says why and goes on, and which ends as
 # it should when the program is sent SIGTERM
 mkdir "$out/http-failures"

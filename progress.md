@@ -2019,6 +2019,18 @@ Then, the language: what building real programs found missing, and what was talk
       `http-chat.hgo`, `http-failures.hgo`, `http-leaving.hgo`, `failing/http-route.hgo`. Tried by hand: HTTPS with HTTP/2, clients that stop
       sending or reading, a second signal, a handler that never ends, and Go 1.25.)
 
+- [x] **Programs with threads for WebAssembly** (2026-12-16). Every program with the concurrent
+      runtime was refused by Go for `GOOS=js`: to silence the traces of a deadlock it starts
+      itself again with `syscall.Exec`, which is not there. Nothing had shown it, since Hög's
+      games use the sequential one. `hago build` leaves those lines out when `GOOS` is `js` or
+      `wasip1` (`withoutExec`, `Driver.hs`). One Go for all targets would have been better, but
+      Go has no name that exists everywhere for it, and a build tag would need a second file.
+      With it, threads, channels, `async` and cancellation print in node what they do here, but
+      for the count of goroutines at the end, where node's own is one more.
+      Found by Vef (github.com/Ragnagrok/vef), web pages in Elm's style, the first Hago package
+      of its own repository. What else it missed: `Data.Function` (`&`), `Data.Either`
+      (`rights`), a `replace` in `Data.String`, and `.&&.` in `Test.QuickCheck`.
+
 Rough edges found on the way, and fixed afterwards:
 
 - [x] **Errors in type signatures have a location.** A signature keeps where it starts, as the

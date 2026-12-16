@@ -334,7 +334,18 @@ compileFile dirs file = do
   either (const (pure ())) (warn dirs file) checked
   cwd <- getCurrentDirectory
   optimise <- (/= Just "0") <$> lookupEnv "HAGO_OPTIMISE"
-  either (fmap Left . quoteSource) (pure . Right) (checked >>= generateProgram optimise (sourceLines cwd) file)
+  wasm <- (`elem` [Just "js", Just "wasip1"]) <$> lookupEnv "GOOS"
+  let target source = if wasm then source {goText = withoutExec (goText source)} else source
+  either (fmap Left . quoteSource) (pure . Right . target) (checked >>= generateProgram optimise (sourceLines cwd) file)
+
+-- | The Go of a program for WebAssembly, which cannot start itself again:
+-- there syscall.Exec does not exist, so what calls it would not compile.
+withoutExec :: String -> String
+withoutExec = unlines . go . lines
+  where
+    go ls = case break (== "// --- starting again ---") ls of
+      (before, []) -> before
+      (before, rest) -> before ++ drop 1 (dropWhile (/= "// --- started ---") rest)
 
 -- | What a program that compiles is warned of.
 warn :: SearchPath -> FilePath -> [(Name, Checked)] -> IO ()
