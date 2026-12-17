@@ -175,8 +175,9 @@ fifth of a second is twenty samples, too few: profile a longer one, or join seve
 changes, so a profile need not be taken again after each edit, only when the time goes
 somewhere else.
 
-Measure it, since it is not always a gain (the same programs with and without a profile of ten
-runs, 2026-12-16):
+Measure it, since it is not always a gain, and the profile hago makes gives most of it already.
+These are the same programs with a profile of ten runs and with none, not even hago's
+(2026-12-16):
 
 | Program | With the profile |
 |---|---|
