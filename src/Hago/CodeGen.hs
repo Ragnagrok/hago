@@ -2399,7 +2399,7 @@ data RangeStep = By CExpr | Then CExpr
 data Step
   = SNext
   | SYield CExpr Step
-  | SEach Prod Step
+  | SEach Prod CExpr Step   -- ^ the elements of a list (or an Iter), and what it is
   | SIf CExpr Step Step
   | SLet [CBind] Step
   | SMatch [CExpr] [CRow] (CExpr -> Step)   -- ^ a case, and the step each body is
@@ -2506,7 +2506,7 @@ iterProdOf ctx e = case e of
     ("rt_iterIterate", [g, x]) -> PIterate g x
     ("rt_iterAppend", [a, b]) -> PAppend (iterProdOf ctx a) (iterProdOf ctx b)
     ("rt_iterFromList", [xs]) -> prodOf ctx xs
-    ("rt_iterConcatMap", [CLam [(x, _)] _ body, xs]) -> PFold x (iterProdOf ctx xs) (SEach (iterProdOf ctx body) SNext) PNil
+    ("rt_iterConcatMap", [CLam [(x, _)] _ body, xs]) -> PFold x (iterProdOf ctx xs) (SEach (iterProdOf ctx body) body SNext) PNil
     _ -> PSeq e
   CVar f _ _ | Just "rt_iterEmpty" <- foreignSym ctx f -> PNil
   CIf c a b _ -> PIf c (iterProdOf ctx a) (iterProdOf ctx b)
@@ -2584,8 +2584,8 @@ stepOf :: Ctx -> Name -> CExpr -> Maybe Step
 stepOf ctx r e = case e of
   _ | free e -> Just (SStop (prodOf ctx e))
   CForce (CVar v _ _) | v == r -> Just SNext
-  CApp (CVar "append" _ _) [q, t] | isTop ctx "append", free q -> SEach (prodOf ctx q) <$> lazyStep t
-  CApp (CVar "primAppend" (Inst [TCon "[]" _] _) _) [q, t] | isPrim ctx "primAppend", free q -> SEach (prodOf ctx q) <$> lazyStep t
+  CApp (CVar "append" _ _) [q, t] | isTop ctx "append", free q -> SEach (prodOf ctx q) q <$> lazyStep t
+  CApp (CVar "primAppend" (Inst [TCon "[]" _] _) _) [q, t] | isPrim ctx "primAppend", free q -> SEach (prodOf ctx q) q <$> lazyStep t
   CApp (CCon ":" _ _) [h, t] | free h -> SYield h <$> lazyStep t
   CIf c a b _ | free c -> SIf c <$> stepOf ctx r a <*> stepOf ctx r b
   CLet bs b _ | all (\(CBind _ _ _ x) -> free x) bs -> SLet bs <$> stepOf ctx r b
@@ -2634,7 +2634,7 @@ fusable p = sites p <= 8
     stepSites = \case
       SNext -> 0
       SYield _ s -> 1 + stepSites s
-      SEach q s -> sites q + stepSites s
+      SEach q _ s -> sites q + stepSites s
       SIf _ a b -> stepSites a + stepSites b
       SLet _ s -> stepSites s
       SMatch _ rows sf -> sum [stepSites (sf b) | CRow _ _ gs <- rows, (_, b) <- gs]
@@ -2914,7 +2914,7 @@ stops :: Step -> Bool
 stops = \case
   SStop _ -> True
   SYield _ s -> stops s
-  SEach _ s -> stops s
+  SEach _ _ s -> stops s
   SIf _ a b -> stops a || stops b
   SLet _ s -> stops s
   SMatch _ rows sf -> or [stops (sf b) | CRow _ _ gs <- rows, (_, b) <- gs]
@@ -2930,7 +2930,7 @@ genStep ctx lab st k = case st of
     b <- k c y
     rest <- genStep ctx lab s k
     pure (["{"] ++ ls ++ b ++ ["}"] ++ rest)
-  SEach p s -> (++) <$> genLoop ctx p k <*> genStep ctx lab s k
+  SEach p _ s -> (++) <$> genLoop ctx p k <*> genStep ctx lab s k
   SIf c a b -> do
     c' <- genExpr ctx c
     as <- genStep ctx lab a k
@@ -3048,12 +3048,13 @@ exitsOf ctx k = case k of
       CLet bs b _ -> all (\(CBind _ _ _ x) -> r `notElem` coreRefs x) bs && exits r b
       _ -> False
 
--- | Whether a step puts at most one element before its rest, as a
--- comprehension's does (see 'fuseFoldrLazy').
+-- | Whether a step puts at most one element or one list before its rest, as
+-- a comprehension's and concatMap's do (see 'fuseFoldrLazy').
 producer :: Step -> Bool
 producer = \case
   SNext -> True
   SYield _ SNext -> True
+  SEach _ _ SNext -> True
   SIf _ a b -> producer a && producer b
   SLet _ s -> producer s
   SMatch _ rows sf -> and [producer (sf b) | CRow _ _ gs <- rows, (_, b) <- gs]
@@ -3062,9 +3063,13 @@ producer = \case
 -- | A foldr that makes a list that is kept, a comprehension's: a loop
 -- over the cells that skips the elements the step drops, and for one it
 -- keeps, a cell whose tail goes on with the loop from the next cell, when
--- it is forced. listFoldr would call the step's curried closure on every
--- element and suspend the rest of the fold for each, kept or not. The end
--- z is computed first, as listFoldr's argument is.
+-- it is forced. Where the step gives a list, the loop goes on past an empty
+-- one, and one with elements is followed by the rest, suspended the same way.
+-- listFoldr would call the step's curried closure on every element and
+-- suspend the rest of the fold for each, kept or not, and an empty list would
+-- force the rest inside its own call: as many calls deep as there are empty
+-- lists in a row, which a browser's stack ends at some hundreds of. The end z
+-- is computed first, as listFoldr's argument is.
 fuseFoldrLazy :: Ctx -> Type -> CExpr -> CExpr -> CExpr -> Gen String
 fuseFoldrLazy ctx0 t k0 z xs0 = do
   (k, xs) <- renamed2 k0 xs0
@@ -3109,6 +3114,14 @@ fuseFoldrLazy ctx0 t k0 z xs0 = do
                        ++ "}, t1: rt_tailFrom(" ++ tl ++ ", " ++ goCall ++ ")}"
                    , "hg_c.c.F1 = &hg_c.t1"
                    , "return &hg_c.c" ]
+            SEach _ q _ -> do
+              q' <- genExpr c' q
+              v <- freshName "v"
+              let el = "[" ++ goTy ctx (elemOf res) ++ "]"
+              pure [ v ++ " := " ++ q'
+                   , "if " ++ v ++ " != nil {"
+                   , "return " ++ mangle "append" ++ el ++ "(" ++ v ++ ", rt_lazyFrom(" ++ c ++ ".F1, " ++ goCall ++ "))"
+                   , "}" ]
             SIf cond a b -> do
               cond' <- genExpr c' cond
               as <- step c' a
@@ -3122,7 +3135,7 @@ fuseFoldrLazy ctx0 t k0 z xs0 = do
               m <- freshName "M"
               ls <- genMatch (\c'' b -> (++ ["break " ++ m]) <$> step c'' (sf b)) c' ss rows
               pure ([m ++ ":", "for {"] ++ ls ++ ["}"])
-            _ -> error "fuseFoldrLazy: not a step that makes one element"
+            _ -> error "fuseFoldrLazy: not a step that makes one element or one list"
       ls <- step ctx' st
       let loop = [ "for ; " ++ c ++ " != nil; " ++ c ++ " = " ++ c ++ ".F1.force() {"
                  , mangle x ++ " := " ++ c ++ ".F0", "_ = " ++ mangle x ] ++ ls ++ ["}"]

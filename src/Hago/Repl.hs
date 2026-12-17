@@ -537,7 +537,7 @@ runGo s go = case (spRoot (sPath s), importsOutside (goText go)) of
   (root, _) -> do
     let file = sDir s </> "main.go"
         exe = sDir s </> "main"
-    writeGo file go (pure ())
+    _ <- writeGo file go (pure ())
     hFlush stdout
     built <- goBuild root file exe [] >>= runQuietly
     case built of

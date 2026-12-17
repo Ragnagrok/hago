@@ -30,7 +30,7 @@
 --
 -- Otherwise the call stays a call. Names bound in a copied body are
 -- renamed, so nothing in it can capture a variable of the arguments.
-module Hago.Inline (inlineSmall, renameBinders, freeVars) where
+module Hago.Inline (inlineSmall, renameBinders, freeVars, knownByName) where
 
 import Control.Monad (when)
 import Control.Monad.State
@@ -323,6 +323,11 @@ producers :: [Name]
 producers =
   [ "map", "filter", "take", "takeWhile", "drop", "dropWhile", "repeat", "iterate", "append"
   , "zip", "zipWith", "zip3", "zipWith3", "intsTo", "intsFrom" ]
+
+-- | The functions code generation finds by their names, of which there is
+-- one for every type.
+knownByName :: [Name]
+knownByName = folds ++ producers
 
 -- | The names a parameter goes by: itself, and the variables patterns bind
 -- it to.

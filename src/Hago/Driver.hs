@@ -13,6 +13,7 @@ import Data.Char (isAlphaNum, isDigit, isSpace, isUpper)
 import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, stripPrefix)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Maybe (listToMaybe, mapMaybe)
+import qualified Data.ByteString.Char8 as B
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Hago.CodeGen (Lines (..), Runtime (..), RuntimePart (..), generate, noLines, symbolPackage)
@@ -626,9 +627,13 @@ data GoSource = GoSource {goText :: String, goFiles :: [(String, FilePath)]}
 
 -- | Writes a program's Go, laid out by the action given (gofmt, which would
 -- take seconds over a big file's contents) before the contents of its files
--- go at its end.
-writeGo :: FilePath -> GoSource -> IO () -> IO ()
-writeGo out go layOut = writeFile out (goText go) >> layOut >> appendFiles out (goFiles go)
+-- go at its end, and gives it without them.
+writeGo :: FilePath -> GoSource -> IO () -> IO B.ByteString
+writeGo out go layOut = do
+  writeFile out (goText go) >> layOut
+  laidOut <- B.readFile out
+  appendFiles out (goFiles go)
+  pure laidOut
 
 -- | The checked program as one, specialised: what hago build makes Go of,
 -- and where hago check finds the errors only the whole program shows (the

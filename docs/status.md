@@ -177,7 +177,8 @@ For later ([the comparison](compare.md) says what each would take):
   for, and two ways of saying it, with errors among Haskell's hardest, are too many.
 - **Literate Haskell** (decided 2026-12-16). A Markdown file whose code is checked, as the
   book's chapters are, is already a program inside its explanation.
-- **A `hago build --target`** (decided 2026-12-16). `GOOS` and `GOARCH` given to `go build` do it.
+- **A `hago build --target`** (decided 2026-12-16). `GOOS` and `GOARCH` do it, given
+  to `hago build` as to `go build`.
 - **What of Haskell 2010 Hago leaves out** (decided 2026-12-05, after the audit): irrefutable
   patterns `~p` (laziness is `Lazy`); `default (...)` declarations (the defaults are `Int` and
   `Double`); datatype contexts (deprecated in Haskell too); modules that import each other (Go

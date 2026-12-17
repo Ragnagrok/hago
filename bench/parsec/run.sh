@@ -22,7 +22,7 @@ cabal install -v0 --lib megaparsec --package-env "$work/env" || exit 1
 for n in json expr; do
   extra=$([ $n == json ] && echo "-i examples")
   # shellcheck disable=SC2086
-  "$hago" build $extra "bench/parsec/$n.hgo" -o "$work/$n.go" && (cd "$work" && go build -o "hago-$n" "$n.go") || exit 1
+  "$hago" build $extra "bench/parsec/$n.hgo" -o "$work/hago-$n" || exit 1
 done
 for n in ParsecJson MegaJson ParsecExpr MegaExpr; do
   mkdir -p "$work/o-$n"

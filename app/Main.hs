@@ -6,11 +6,12 @@ import Hago.Diff (apiOf, packageModules, report, verdict)
 import Hago.Doc (documentLibrary)
 import Hago.Driver (SearchPath (..), checkFile, compileFile, interfacesOf, libraryInterfaces, packageSearchPath, quoteSource, reportError, searchPath, writeGo)
 import Hago.Format (format)
-import Hago.GoModule (goBuild, goModRoot, goPackageIn, importsOutside, modulePathOf, needsGoMod)
+import Hago.GoModule (goBuildFast, goModRoot, goPackageIn, importsOutside, modulePathOf, needsGoMod)
 import Hago.Repl (repl)
 import qualified Hago.Test as Test
 import Control.Exception (finally, try)
 import Control.Monad (filterM, when)
+import qualified Data.ByteString.Char8 as B
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace, toLower)
 import Data.List (dropWhileEnd, isPrefixOf)
 import Data.Maybe (fromMaybe, listToMaybe)
@@ -20,11 +21,12 @@ import System.Exit
 import System.FilePath (takeBaseName, takeDirectory, takeExtension, (<.>), (</>))
 import System.IO
 import System.IO.Error (ioeGetErrorString, ioeGetFileName)
-import System.Process (CreateProcess (..), getCurrentPid, proc, rawSystem, readCreateProcessWithExitCode, readProcessWithExitCode, waitForProcess, withCreateProcess)
+import System.Process (CreateProcess (..), getCurrentPid, proc, rawSystem, readCreateProcessWithExitCode, readProcessWithExitCode)
 
 usage :: String
 usage = unlines
-  [ "usage: hago build [-i DIR]... FILE.hgo [-o OUT.go]   compile to Go"
+  [ "usage: hago build [-i DIR]... FILE.hgo [-o OUT]      compile to Go, or to an executable if OUT does not end"
+  , "                                                     in .go (for another system, as go build: GOOS, GOARCH)"
   , "       hago run [-i DIR]... FILE.hgo [ARGS...]       compile and run, with the arguments given"
   , "       hago check [-i DIR]... FILE.hgo               type check a program or a module, without making Go"
   , "       hago test [-i DIR]... [-run REGEX] [-seed N] [-tests N] [FILE.hgo|DIR]..."
@@ -96,7 +98,8 @@ filesOf cmd rest = case cmd of
 dispatch :: [String] -> IO ()
 dispatch args = case args of
   "build" : rest | (dirs, [file]) <- includes rest -> withPath dirs file $ \path -> build path file (takeBaseName file ++ ".go") >> pure ()
-  "build" : rest | (dirs, [file, "-o", out]) <- includes rest -> withPath dirs file $ \path -> build path file out >> pure ()
+  "build" : rest | (dirs, [file, "-o", out]) <- includes rest -> withPath dirs file $ \path ->
+    if takeExtension out == ".go" then build path file out >> pure () else buildExecutable path file out
   "run" : rest | (dirs, file : progArgs) <- leadingIncludes rest, not ("-" `isPrefixOf` file) -> withPath dirs file $ \path -> run path file progArgs
   "check" : rest | (dirs, [file]) <- includes rest -> withPath dirs file $ \path -> checkFile path file >>= either (\err -> reportError err >> exitFailure) pure
   "test" : rest -> either (\e -> reportError ("hago test: " ++ e) >> exitFailure) (\o -> Test.runTests o >>= exitWith) (Test.options rest)
@@ -131,31 +134,43 @@ leadingIncludes = \case
 -- requires and replaces holds (see 'goBuild'); without one, it can only use
 -- Go's standard library. A default.pgo next to the program (see
 -- Debug.Profile) is the profile Go optimises for, as one next to a Go
--- program's main package is.
+-- program's main package is; without one, it is hago's (see
+-- 'goBuildFast').
 run :: SearchPath -> FilePath -> [String] -> IO ()
-run path file progArgs = do
+run path file progArgs = inTemporary "hago-run-" $ \dir -> do
+  let exe = dir </> takeBaseName file
+  built <- executable path file dir exe
+  case built of
+    ExitSuccess -> rawSystem exe progArgs
+    failure -> pure failure
+
+-- | Compiles a program to an executable, for the system and processor GOOS
+-- and GOARCH say, as go build does.
+buildExecutable :: SearchPath -> FilePath -> FilePath -> IO ()
+buildExecutable path file out = do
+  exe <- makeAbsolute out
+  inTemporary "hago-build-" $ \dir -> executable path file dir exe
+
+-- | What an action gives in a temporary directory of its own ends hago.
+inTemporary :: String -> (FilePath -> IO ExitCode) -> IO ()
+inTemporary name act = do
   pid <- getCurrentPid
-  let modRoot = spRoot path
-  dir <- (</> ("hago-run-" ++ show pid)) <$> getTemporaryDirectory
+  dir <- (</> (name ++ show pid)) <$> getTemporaryDirectory
+  createDirectoryIfMissing True dir
+  (act dir `finally` removeDirectoryRecursive dir) >>= exitWith
+
+-- | Compiles a program to an executable, with its Go in a directory.
+executable :: SearchPath -> FilePath -> FilePath -> FilePath -> IO ExitCode
+executable path file dir exe = do
   profile <- makeAbsolute (takeDirectory file </> "default.pgo")
   profiled <- doesFileExist profile
-  let exe = dir </> takeBaseName file
-  createDirectoryIfMissing True dir
-  code <- (do
-      out <- build path file (exe <.> "go")
-      go <- readFile out
-      case (modRoot, importsOutside go) of
-        (Nothing, pkgs@(_ : _)) -> do
-          hPutStrLn stderr (needsGoMod file (takeDirectory file) pkgs)
-          pure (ExitFailure 1)
-        _ -> do
-          command <- goBuild modRoot out exe ["-pgo=" ++ profile | profiled]
-          built <- withCreateProcess command (\_ _ _ h -> waitForProcess h)
-          case built of
-            ExitSuccess -> rawSystem exe progArgs
-            failure -> pure failure)
-    `finally` removeDirectoryRecursive dir
-  exitWith code
+  let out = dir </> takeBaseName file <.> "go"
+  go <- build path file out
+  case (spRoot path, importsOutside (B.unpack go)) of
+    (Nothing, pkgs@(_ : _)) -> do
+      hPutStrLn stderr (needsGoMod file (takeDirectory file) pkgs)
+      pure (ExitFailure 1)
+    (modRoot, _) -> goBuildFast modRoot out go exe (if profiled then Just profile else Nothing)
 
 -- | Compares the API of a package in two versions, each a directory or a
 -- git tag (any revision git knows) of the repository of the Go module the
@@ -264,7 +279,8 @@ fmt checking files = do
           | checking -> putStrLn (file ++ ": not formatted") >> pure False
           | otherwise -> length src `seq` writeFile file out >> pure True
 
-build :: SearchPath -> FilePath -> FilePath -> IO FilePath
+-- | Compiles a program to Go, and gives it, without the files it embeds.
+build :: SearchPath -> FilePath -> FilePath -> IO B.ByteString
 build path file out = do
   result <- compileFile path file
   case result of
@@ -272,7 +288,7 @@ build path file out = do
     Right go -> do
       written <- try (writeGo out go (layOut =<< findExecutable "gofmt"))
       case written of
-        Right () -> pure ()
+        Right laidOut -> pure laidOut
         -- one it embeds, which was there when it was looked for
         Left e | Just f <- ioeGetFileName e, f /= out -> reportError ("cannot read " ++ f ++ ", a file the program embeds: " ++ ioeGetErrorString e) >> exitFailure
         Left e -> do
@@ -281,7 +297,6 @@ build path file out = do
           isDir <- doesDirectoryExist out
           reportError ("cannot write " ++ out ++ ": " ++ (if isDir then "it is a directory" else if there then ioeGetErrorString e else "there is no directory " ++ dir))
           exitFailure
-      pure out
   where
     layOut = \case
       Just _ -> do

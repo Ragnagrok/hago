@@ -64,7 +64,9 @@ for p in "${progs[@]}"; do
   c=0
   for h in "$@"; do
     d=$work/$c/$n; mkdir -p "$d"
-    if ! HAGO_CACHE=$work/cache$c "$h" build "$src" -o "$d/main.go" >/dev/null 2>&1 || ! (cd "$d" && go build -o prog main.go); then
+    # a compiler from before hago build made executables writes Go there
+    if ! HAGO_CACHE=$work/cache$c "$h" build "$src" -o "$d/prog" >/dev/null 2>&1 \
+      || { [ ! -x "$d/prog" ] && ! { mv "$d/prog" "$d/main.go" && (cd "$d" && go build -o prog main.go); }; }; then
       echo "$label: compiler $c does not build it"; continue 2
     fi
     # shellcheck disable=SC2086

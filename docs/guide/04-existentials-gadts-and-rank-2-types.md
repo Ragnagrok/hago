@@ -27,10 +27,8 @@ the context gives.
 **They compile without dictionaries, too.** Hago sees the whole program, so it knows every type
 each constructor is given: `Shape` becomes one Go type for each (a `Circle` in a `Shape`, a
 `Square` in a `Shape`), and a match on it a copy of the alternative for each, with `area` called
-directly. The price is that a value must be made where its type is known, at a concrete type or
-in a function with a constraint on it (which has a copy for each type), and that a match on one
-cannot make a larger type from the one it opens (`Shape [x]` from `Shape x`), which would make
-types without end.
+directly. The price is that a match on one cannot make a larger type from the one it opens
+(`Shape [x]` from `Shape x`), which would make types without end.
 [`examples/existentials.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/existentials.hgo)
 shows them.
 

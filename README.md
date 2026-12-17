@@ -62,7 +62,7 @@ has to be installed.
 ```sh
 cabal build
 cabal run -v0 hago -- run examples/lazy.hgo                 # compile and run
-cabal run -v0 hago -- build examples/lazy.hgo -o lazy.go    # just compile
+cabal run -v0 hago -- build examples/lazy.hgo -o lazy       # just compile (to Go: -o lazy.go)
 cabal run -v0 hago -- check examples/lazy.hgo              # just type check
 cabal run -v0 hago -- test                                  # run the tests under the current directory
 cabal run -v0 hago -- repl                                  # evaluate expressions as you type them

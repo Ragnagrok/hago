@@ -1,0 +1,23 @@
+module Main where
+
+import qualified Data.Set as Set
+
+-- The lists of a concatMap and of a comprehension that are empty are gone
+-- past in a loop, however many there are in a row: each is not a call
+-- inside the one before.
+
+count :: Int
+count = 10000000
+
+pieces :: Int -> [Int]
+pieces n = if n `mod` 4000000 == 0 then [n, n + 1] else []
+
+main :: IO ()
+main = do
+  print (concatMap pieces [1 .. count])
+  print (take 3 (concat (map pieces [1 .. count])))
+  print [y | x <- [1 .. count], y <- pieces x, odd y]
+  print (take 2 [(x, y) | x <- [1 .. count], x `mod` 4000000 == 0, y <- [x ..]])
+  -- made only as far as it is asked for, with an end that fails
+  print (take 4 (concatMap pieces ([4000000, 5, 8000000] ++ error "not reached")))
+  print (concatMap pieces (Set.fromList [8000000, 1, 4000000]), concat (Just [1, 2, 3 :: Int]))

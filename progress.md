@@ -2046,7 +2046,7 @@ Then, the language: what building real programs found missing, and what was talk
       the same function (`preview` and `firstOf`, `views` and `foldMapOf`, `hasn't` and
       `nullOf`), which are lens's own.
 
-### What Go could still give (2026-12-17, measured, nothing of it done)
+### What Go could still give (2026-12-17, measured)
 
 Asked whether Go is used well, each suspicion was tried on its own. What does not help:
 
@@ -2061,11 +2061,6 @@ Asked whether Go is used well, each suspicion was tried on its own. What does no
 
 What does:
 
-- **A profile written by hago.** `go build -gcflags=-pgoprofile=FILE` takes a text (`GO
-  PREPROFILE V1`, then caller, callee, and the call's line in the caller with a weight), and
-  inlines what it names up to a cost of 2,000 in place of 80. With every call of the program
-  in it: `Data.Map` 21% less, `fib` with `map` 24%, `nfib` 13%, frequencies 5%, JSON 3% more.
-  The format is Go's own, and may change.
 - **One object for a lazy cell, not two:** the code and what it needs in the cell, as GHC's
   thunks. By hand in Go, 41 to 22 ms for a million cells, and 72 to 32 MB; taken from blocks of
   64 too, 16 ms.
@@ -2074,8 +2069,61 @@ What does:
 - **Functions of two arguments that are not curried:** 21.7 to 1.0 ns for a call to one that is
   not known.
 
-And a fault: `concat`, `concatMap` and some comprehensions call inside a call for each empty list
-in a row. A browser's stack ends at some 700 of them (Go's own, at millions).
+**The size of a page, with another compiler** (2026-12-17, measured, nothing of it done). Vef's
+table of rows is 746 KB compressed with brotli, of which 636 are what any Go program has.
+`wasm-opt` takes 1% off. TinyGo 0.45 takes it to 134 KB (`-opt=2`), or 117 (`-opt=z`), as fast
+as Go in the table's operations but appending 1,000 rows to 10,000 (123 ms, from 175), with 27 of
+Vef's 28 browser tests passing; a build takes 6 s, so it would be for publishing. What is in
+the way, from running each example in Node with it (78 of 128 print the same):
+
+- Its `int` is of 32 bits in WebAssembly, and Hago's `Int` is Go's `int`, of 64. `Int` would have
+  to be an `int64` there, in the runtime and in what is given to Go. It is most of the
+  differences, and wrong answers rather than errors, so it cannot be left for later.
+- The runtime of a program with threads does not link: something of `runtime/pprof` is missing.
+- Deep recursion (`examples/writer.hgo`) ends the program without a message, which is perhaps its
+  stack: not looked into.
+- `os.OpenInRoot`, which the HTTP server uses, is missing; it has no place in a browser.
+
+### A profile for Go, made without running the program (2026-12-17)
+
+- [x] **`Hago.Profile`.** Go inlines a function up to a cost of 80, and one a profile says is
+      hot up to 2,000. hago writes a profile in which every call between the program's own
+      functions is as hot as any other, from the Go it made, and gives it to the compiler for
+      the program alone (`-gcflags=-pgoprofile`; with `-pgo`, Go compiles its libraries for it
+      too, 2 s for each new profile). The form is the text of `go tool preprofile` (`GO
+      PREPROFILE V1`: a caller, a function it calls, and the call's line from the caller's first
+      with a weight), which is Go's own and may change: hago builds again without it then.
+      `check.sh` fails if the Go it runs with does not take it.
+- [x] **Which calls,** each measured: calls in what is copied into a function count as the
+      function's, at their own lines, so a function is given its callees' calls too (`Data.Map`
+      10% less without them, 32% with them; a third level adds nothing). Calls to the runtime,
+      and from closures, add nothing. A smaller limit (800, 400) loses half of it.
+- [x] **Copies of first-order polymorphic functions.** Go names the copies it makes of a generic
+      function by the shape of their types, so a profile cannot name `Data.Map`'s `balance`.
+      `Specialize` copies for each type the functions that neither take nor give functions, and
+      all the type parameters of one it copies already for some, but for the list functions that
+      code generation finds by name. Copying everything gave the same times and 40% more Go for
+      the JSON program, whose parsers are closures; this, 1%.
+- [x] **What it gave** (`bench/run.sh`, the median of nine): `Data.Map` and `Data.Set` 0.34 to
+      0.23 s, `fib` with `map` 0.12 to 0.08 s, `nfib` 0.33 to 0.29 s, the sieve on a map 2.6 to
+      2.3 s, frequencies on a map 0.20 to 0.17 s, the rest the same. `hago run` of the JSON
+      program takes 0.60 s, from 0.56 s.
+- [x] **`hago build -o NAME` makes an executable** when `NAME` does not end in `.go`, so that
+      what `hago run` builds with can be had without running; `GOOS` and `GOARCH` work as for
+      `go build`.
+- [x] **A type hidden in functions without a constraint.** `wrap x = Any x` was refused, since
+      each type hidden has to be known; now a function has a copy for each type it hides, itself
+      or through what it calls (`examples/existentials-any.hgo`, refused before).
+
+### Empty lists in a row (2026-12-17)
+
+- [x] `concat`, `concatMap` and a comprehension whose last generator is a list called inside a
+      call for each empty list in a row: some 700 ended a browser's stack, and ten million Go's.
+      A fold whose step gives one list before its rest is now the loop a comprehension of
+      elements already was (`fuseFoldrLazy`), so it goes on past the empty ones; a list with
+      elements is followed by the rest, suspended. `concatMap` goes over `toList` for every
+      container. Lists that are not empty take a fifth less time too
+      (`examples/empty-lists.hgo`).
 
 Rough edges found on the way, and fixed afterwards:
 

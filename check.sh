@@ -380,6 +380,18 @@ else
   echo "ok   hago run builds with the default.pgo next to the program"
 fi
 
+# hago build makes an executable when the name does not end in .go, with the
+# profile hago makes of the program, which this version of go has to take: it
+# is larger than the one go build makes of the same Go, with calls copied
+size() { wc -c <"$1"; }
+if output=$("$hago" build examples/map-in-place.hgo -o "$out/in-place" 2>&1) && [ -z "$output" ] && cmp -s <("$out/in-place") examples/map-in-place.out \
+  && "$hago" build examples/map-in-place.hgo -o "$out/in-place.go" && go build -ldflags="-s -w" -o "$out/in-place-plain" "$out/in-place.go" \
+  && [ "$(size "$out/in-place")" -gt "$(size "$out/in-place-plain")" ]; then
+  echo "ok   hago build makes an executable, with calls copied as its profile says"
+else
+  echo "FAIL hago build -o an executable gave:"; echo "$output"; failures=1
+fi
+
 # packages: the program's go.mod requires one, which a replace directive
 # points at a directory, as go get would at a version in Go's module cache
 # (and GOPROXY=off keeps go off the network); the package's modules and its

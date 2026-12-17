@@ -1,7 +1,7 @@
 # Performance
 
 These numbers come from one machine (an i7-12700K, Go 1.27, on its eight performance cores), as
-a reference and not as a benchmark: each is the median of nine runs, measured on 2026-12-07. The
+a reference and not as a benchmark: each is the median of nine runs, measured on 2026-12-17. The
 programs are in [`bench/`](https://github.com/Ragnagrok/hago/tree/main/bench) (and
 [`examples/`](https://github.com/Ragnagrok/hago/tree/main/examples)), and
 [`bench/run.sh`](https://github.com/Ragnagrok/hago/blob/main/bench/run.sh) measures them, with
@@ -10,8 +10,8 @@ the compiler of the tree or side by side with others (`bench/run.sh OLD_HAGO NEW
 | Program | Time | Peak memory |
 |---|---|---|
 | `nfib 40`, hand-written Go | 0.35 s | — |
-| `nfib 40 :: Int -> Int`, Hago | 0.35 s | — |
-| `nfib 40 :: (Ord a, Num a) => a -> a`, Hago, at `Int` | 0.35 s | — |
+| `nfib 40 :: Int -> Int`, Hago | 0.29 s | — |
+| `nfib 40 :: (Ord a, Num a) => a -> a`, Hago, at `Int` | 0.29 s | — |
 | sum of the squares of the multiples of 3 up to 3,000,000, through lazy lists | <0.01 s | ~2 MB |
 | the same with `Data.Iter` (`Iter.sum (Iter.map ... (Iter.from 1))`) | <0.01 s | ~2 MB |
 | the same over a `Data.Vector` of 3,000,000 elements | 0.02 s | ~73 MB |
@@ -27,22 +27,22 @@ the compiler of the tree or side by side with others (`bench/run.sh OLD_HAGO NEW
 | `mapM_` over a million elements in `StateT Int IO` | <0.01 s | ~2 MB |
 | fifty million additions of a `newtype Meters = Meters Double` | 0.02 s | ~2 MB |
 | the same with `data Meters = Meters Double` | 0.02 s | ~2 MB |
-| parse and pretty print 3.7 MB of JSON with [`examples/json.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/json.hgo) (`jq .`: 0.09 s, 28 MB) | 0.19 s | ~90 MB |
+| parse and pretty print 3.7 MB of JSON with [`examples/json.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/json.hgo) (`jq .`: 0.09 s, 28 MB) | 0.20 s | ~100 MB |
 | the same with [`Data.Json`](09-the-standard-library.md#json) (Go's `encoding/json`: 0.07 s, 34 MB) | 0.03 s | ~45 MB |
 | read the same into records with `deriving (FromJson)` (`encoding/json` into structs: 0.03 s, 14 MB) | 0.03 s | ~34 MB |
-| `fib 32` sixteen times with `map` | 0.12 s | — |
+| `fib 32` sixteen times with `map` | 0.08 s | — |
 | the same with `parMap`, on 16 processors | 0.02 s | — |
-| a million `Data.Map` inserts, then half a million deletes with `foldl`, and lookups | 0.35 s | ~81 MB |
-| the same with a `Data.Set` | 0.34 s | ~80 MB |
+| a million `Data.Map` inserts, then half a million deletes with `foldl`, and lookups | 0.23 s | ~81 MB |
+| the same with a `Data.Set` | 0.23 s | ~81 MB |
 | the primes up to a million, sieve of Eratosthenes on an `STVector` ([`examples/sieve.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/sieve.hgo)) | <0.01 s | ~3 MB |
-| the same with a `Data.Map` (the incremental sieve) | 0.22 s | ~37 MB |
+| the same with a `Data.Map` (the incremental sieve) | 0.19 s | ~37 MB |
 | the primes up to ten million, on an `STVector` | 0.03 s | ~11 MB |
 | the same on an `IOVector` | 0.03 s | ~12 MB |
 | the same on an `IOVector`, in a program with threads | 0.03 s | ~12 MB |
-| the same with a `Data.Map` | 2.5 s | ~37 MB |
+| the same with a `Data.Map` | 2.3 s | ~37 MB |
 | the same, hand-written Go | 0.03 s | ~12 MB |
 | how often each of a million numbers appears, in a `HashTable` in ST ([`examples/frequencies.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/frequencies.hgo)) | 0.10 s | ~35 MB |
-| the same with a `Data.Map` (its list fused into the fold) | 0.21 s | ~12 MB |
+| the same with a `Data.Map` (its list fused into the fold) | 0.17 s | ~12 MB |
 
 The JSON is the one
 [`bench/json-input.go`](https://github.com/Ragnagrok/hago/blob/main/bench/json-input.go) writes,
@@ -50,8 +50,18 @@ always the same: `go run bench/json-input.go > input.json`, then `hago run examp
 input.json`.
 
 - **Strict code at concrete types** compiles to the Go you would write by hand, and runs like it.
-  `nfib`'s function is the one in the hand-written program; the difference between the two is
-  where Go places it, which moves its time by a tenth from one build to another.
+  `nfib`'s function is the one in the hand-written program, and `go build` gives both the same
+  time; what `hago run` takes off it is the calls copied into it (the next point).
+- **Go copies in functions of twenty-five times the size it would.** It copies a function into
+  its callers when it is small, by a measure that suits Go written by hand: what comes of a
+  function with a few cases is over it. A profile raises the limit for the calls it says are
+  hot, so `hago run`, and `hago build` when it makes an executable, give `go build` one that
+  says so of every call between the program's functions, and of those inside what is copied
+  ([`src/Hago/Profile.hs`](https://github.com/Ragnagrok/hago/blob/main/src/Hago/Profile.hs)).
+  It took a third off `Data.Map`, `Data.Set` and `fib` with `map`, 14% off `nfib`, the same off
+  the sieve and the frequencies on a map, and nothing off JSON; building takes up to 0.05 s
+  more, and the executable is up to 10% larger. Go written by `hago build -o main.go` and built
+  with `go build` does not have it.
 - **Small functions are copied into their callers**
   ([`src/Hago/Inline.hs`](https://github.com/Ragnagrok/hago/blob/main/src/Hago/Inline.hs)): the
   library's wrappers (`when`, `unsafePrimIO`, the instances' methods of IO and ST, a vector's
@@ -74,7 +84,9 @@ input.json`.
   it runs; a call is not, even of constants, since keeping its result for the whole run could
   keep a long list alive.
 - **Constrained and constructor-polymorphic code** (`Num a =>`, `Monad m =>`) costs nothing
-  extra, because it is specialised. The price is code size: one copy per type it is used at.
+  extra, because it is specialised. The price is code size: one copy per type it is used at. So
+  is a polymorphic function that neither takes nor gives functions, as those that balance a map,
+  for Go to copy it into its callers; `map` is still one generic function.
 - **A list folded where it is made** (the pipeline of squares, the comprehension of triples,
   `mapM_` over a range) is a Go loop and allocates nothing (see
   [Lists, iterators and vectors](11-lists-iterators-and-vectors.md)). A list kept in a variable and
@@ -154,7 +166,8 @@ the library's by their names, and `-list` shows the lines in the `.hgo` files.
 
 Go can also optimise for a profile (profile-guided optimisation): it copies in the calls that
 took most of the time, even of functions too big to be copied otherwise. `hago run` builds with
-the `default.pgo` next to the program, if there is one, and `go build` with the one next to the
+the `default.pgo` next to the program, if there is one, in place of the one it makes, as
+`hago build` does when it makes an executable, and `go build` with the one next to the
 Go that `hago build` wrote. So: in the program's directory, run it once on its usual work with
 `withCPUProfile "default.pgo"`, take that out, and keep the file with the source. A run of a
 fifth of a second is twenty samples, too few: profile a longer one, or join several with
@@ -208,8 +221,8 @@ printer ported line by line onto `Data.Text`.
 
 | Program | Hago | GHC |
 |---|---|---|
-| `nfib 40` | 0.35 s | 0.35 s |
-| `nfib 40 :: (Ord a, Num a) => a -> a`, at `Int` | 0.35 s | 0.35 s |
+| `nfib 40` | 0.29 s | 0.35 s |
+| `nfib 40 :: (Ord a, Num a) => a -> a`, at `Int` | 0.29 s | 0.35 s |
 | sum of the squares of the multiples of 3 up to 3,000,000, through lazy lists | <0.01 s | <0.01 s |
 | the same over a `Data.Vector` (unboxed in GHC) | 0.03 s, 73 MB | <0.01 s, 4 MB |
 | Pythagorean triples up to 400, as a list comprehension | <0.01 s | <0.01 s |
@@ -222,30 +235,30 @@ printer ported line by line onto `Data.Text`.
 | two pure functions that end calling each other, a hundred million times | 0.03 s | 0.02 s |
 | `mapM_` over a million elements in `StateT Int IO` | <0.01 s | <0.01 s |
 | fifty million additions of a `Meters`, `newtype` or `data` | 0.02 s | 0.02 s |
-| JSON, 3.7 MB, the same combinators and printer | 0.19 s, 95 MB | 0.29 s, 93 MB |
-| `fib 32` sixteen times with `map` (GHC computes it once) | 0.12 s | 0.01 s |
-| the same, GHC without full laziness | 0.13 s | 0.13 s |
+| JSON, 3.7 MB, the same combinators and printer | 0.20 s, 101 MB | 0.29 s, 93 MB |
+| `fib 32` sixteen times with `map` (GHC computes it once) | 0.08 s | 0.01 s |
+| the same, GHC without full laziness | 0.08 s | 0.13 s |
 | the same with `parMap`, on 16 processors | 0.01 s | 0.03 s |
-| a million `Data.Map` inserts, half a million deletes, lookups | 0.35 s, 81 MB | 1.42 s, 218 MB |
-| a million `Data.Set` inserts, half a million deletes, lookups | 0.35 s, 81 MB | 1.16 s, 156 MB |
-| the primes up to a million with a `Data.Map` | 0.22 s, 37 MB | 0.18 s, 8 MB |
-| the same up to ten million | 2.5 s, 37 MB | 2.2 s, 9 MB |
+| a million `Data.Map` inserts, half a million deletes, lookups | 0.23 s, 81 MB | 1.42 s, 218 MB |
+| a million `Data.Set` inserts, half a million deletes, lookups | 0.23 s, 81 MB | 1.16 s, 156 MB |
+| the primes up to a million with a `Data.Map` | 0.19 s, 37 MB | 0.18 s, 8 MB |
+| the same up to ten million | 2.3 s, 37 MB | 2.2 s, 9 MB |
 | the primes up to ten million, on an `STVector` (`STUArray` in GHC) | 0.03 s, 12 MB | 0.04 s, 5 MB |
 | the same on an `IOVector` (`IOUArray`) | 0.03 s | 0.04 s |
 | the same, in a program with threads | 0.03 s | 0.04 s |
 | frequencies of a million numbers, in a hash table in ST | 0.14 s, 36 MB | 0.20 s, 44 MB |
-| the same with a `Data.Map` | 0.21 s, 12 MB | 0.53 s, 27 MB |
+| the same with a `Data.Map` | 0.17 s, 12 MB | 0.53 s, 27 MB |
 
 - **Even:** strict code at concrete types, newtypes, folds of lists made where they are
   folded (both make loops of them, in IO and in `StateT` too), recursive IO loops, functions
   that end calling each other, mutable arrays, in ST, in IO and in a program with threads,
   `parMap`.
 - **Hago ahead:** a `Data.Map` or a `Data.Set` built by a fold or a loop, which Hago builds in
-  place (three to four times faster, a third to a half of the memory); a `foldr` that is
+  place (five to six times faster, a third to a half of the memory); a `foldr` that is
   recursion, taken from the last element back (five times faster, with half the memory, or
   none over a range); the JSON parser and printer; the hash table; and memory where much is
   alive.
-- **GHC ahead:** the sieve on a map, by a sixth: the collector does almost nothing there (the
+- **GHC ahead:** the sieve on a map, by a twentieth: the collector does almost nothing there (the
   map holds the primes up to the square root), and what is left is the map's work and allocating
   its nodes and the lists it keeps, which GHC does by moving a pointer; and the vector of three
   million, which GHC keeps unboxed and fuses away. A program with little alive that allocates

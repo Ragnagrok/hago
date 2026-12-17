@@ -11,8 +11,7 @@ pids=()
 trap 'kill "${pids[@]}" 2>/dev/null; wait; rm -rf "$work"' EXIT
 hago=${1:-$(cabal list-bin -v0 exe:hago)}
 mkdir "$work/hago"
-"$hago" build bench/http-server.hgo -o "$work/hago/main.go"
-(cd "$work/hago" && go build -o ../hago-server main.go)
+"$hago" build bench/http-server.hgo -o "$work/hago-server"
 go build -o "$work/go-server" bench/http-server.go
 go build -o "$work/load" bench/http-load.go
 "$work/hago-server" 127.0.0.1:18081 & pids+=($!)

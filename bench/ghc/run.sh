@@ -72,7 +72,7 @@ for p in "${progs[@]}"; do
   IFS='|' read -r label src gname gflags args <<<"$p"
   n=$(echo "$label" | tr -c 'a-zA-Z0-9\n' '_')
   d=$work/hago/$n; mkdir -p "$d"
-  if ! HAGO_CACHE=$work/cache "$hago" build "$src" -o "$d/main.go" >/dev/null 2>&1 || ! (cd "$d" && go build -o prog main.go); then
+  if ! HAGO_CACHE=$work/cache "$hago" build "$src" -o "$d/prog" >/dev/null 2>&1; then
     echo "$label: hago does not build it"; continue
   fi
   # shellcheck disable=SC2086

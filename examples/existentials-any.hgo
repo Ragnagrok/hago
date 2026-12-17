@@ -1,0 +1,26 @@
+module Main where
+
+-- A type with nothing known of it, in functions without a constraint.
+data Any where
+  Any :: a -> Any
+
+class Wrap t where
+  wrapIn :: t -> a -> [Any]
+
+instance Wrap Int where
+  wrapIn n x = replicate n (Any x)
+
+wrap :: a -> Any
+wrap x = Any x
+
+wrapWith :: (a -> b) -> a -> [Any]
+wrapWith f x = [wrap (f x), Any x, wrap [x]]
+
+several :: (a -> b) -> a -> [Any]
+several f x = wrapWith f x ++ wrapIn (2 :: Int) (Just x)
+
+nothing :: Any -> Int
+nothing (Any _) = 1
+
+main :: IO ()
+main = print (sum (map nothing (several not True ++ several (+ 1) (1 :: Int))))

@@ -105,8 +105,8 @@ version to use. `hago run` looks for one next to the program and in the director
 and builds the program in that Go module, so what it requires and replaces holds, and the
 program can import the module's own Go packages
 ([`search-path/`](https://github.com/Ragnagrok/hago/tree/main/search-path) does). Without one,
-it names the packages and refuses. `hago build` only writes the Go file; building it is up to
-you. A [package](08-modules-and-packages.md#packages) of Hago modules can have Go code of its
+it names the packages and refuses, as `hago build` does when it makes an executable; when it
+writes Go, building it is up to you. A [package](08-modules-and-packages.md#packages) of Hago modules can have Go code of its
 own, which its modules import by the package's module path (`hago.test/shapes/glue.Distance` in
 [`packages/shapes/`](https://github.com/Ragnagrok/hago/tree/main/packages/shapes)).
 
@@ -150,16 +150,18 @@ that writes on the bytes it is given ends the program, unless it is given a `cop
 
 ## In a browser
 
-Go compiles for WebAssembly, and so do Hago's programs. `GOOS` is given to `hago build` as well as
-to Go, since the Go of a program with threads is another there:
+Go compiles for WebAssembly, and so do Hago's programs. `GOOS` and `GOARCH`
+say so to `hago build`:
 
 ```sh
-GOOS=js hago build Main.hgo -o main.go
-GOOS=js GOARCH=wasm go build -o page.wasm main.go
+GOOS=js GOARCH=wasm hago build Main.hgo -o page.wasm
 ```
 
+The Go of a program with threads is another there, so `hago build -o main.go` needs
+`GOOS` too.
+
 [Vef](https://hago.ragnagrok.com/en/vef) makes web pages this way, in the style of Elm, and
-[Hög](https://hago.ragnagrok.com/en/hog) games: each has a command that does both steps, and the
+[Hög](https://hago.ragnagrok.com/en/hog) games: each has a command that does this and makes the
 page that starts the program. What calls the browser is Go's `syscall/js`.
 
 ## What the Go looks like

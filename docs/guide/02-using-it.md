@@ -7,7 +7,8 @@ so no C library has to be installed.
 ```sh
 cabal build
 cabal run -v0 hago -- run examples/lazy.hgo                 # compile and run
-cabal run -v0 hago -- build examples/lazy.hgo -o lazy.go    # just compile (go build -ldflags="-s -w" lazy.go)
+cabal run -v0 hago -- build examples/lazy.hgo -o lazy       # just compile, to an executable
+cabal run -v0 hago -- build examples/lazy.hgo -o lazy.go    # or to Go
 cabal run -v0 hago -- check examples/lazy.hgo              # just type check
 cabal run -v0 hago -- test                                  # run the tests under the current directory
 cabal run -v0 hago -- doc                                   # the library's reference, into docs/library
@@ -29,8 +30,11 @@ well typed ones that end, which must compile, be Go that Go accepts and run, and
 both ways and in GHC. Each also gives three mutants, with one expression replaced by a literal
 of another type: what GHC rejects as ill typed, `hago check` must reject too.
 
-`hago run` gives `go build` the `default.pgo` next to the program, if there is one: a profile of
-the program, which Go optimises for (see [Performance](16-performance.md#profiles)).
+`hago build FILE -o NAME` makes an executable, for this system or for the one `GOOS` and
+`GOARCH` say, with what `GOFLAGS` adds; if `NAME` ends in `.go`, or there is none, it writes the
+Go, which `go build` takes anywhere. Both `hago run` and an executable are built with a profile
+hago makes, which has Go copy more calls than it does by itself, or with the `default.pgo` next
+to the program, if there is one (see [Performance](16-performance.md#profiles)).
 
 `hago check FILE` type checks a file and the modules it imports, and stops there: no Go is
 generated or built. It prints the first error as the compiler does and exits with 1, or exits

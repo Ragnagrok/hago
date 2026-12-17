@@ -7,15 +7,20 @@
 -- under a build tag nobody sets: go mod tidy reads it, and nothing compiles
 -- it. What the tidy needs (the requirements of those packages, their
 -- checksums) Go then finds by itself.
-module Hago.GoModule (goBuild, goModRoot, goPackageIn, modulePathOf, importsOutside, needsGoMod, keepInGoMod, removedByTidy) where
+module Hago.GoModule (goBuild, goBuildFast, goModRoot, goPackageIn, modulePathOf, importsOutside, needsGoMod, keepInGoMod, removedByTidy) where
 
 import Control.Exception (IOException, try)
 import Control.Monad (filterM)
-import Data.List (intercalate, isPrefixOf, isSuffixOf, nub, partition, sort, sortOn, stripPrefix)
-import Data.Maybe (listToMaybe, mapMaybe)
+import qualified Data.ByteString.Char8 as B
+import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort, sortOn, stripPrefix)
+import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory, makeRelativeToCurrentDirectory, renameFile)
 import System.FilePath (takeDirectory, takeFileName, (</>))
-import System.Process (CreateProcess (..), getCurrentPid, proc)
+import System.Environment (lookupEnv)
+import System.Exit (ExitCode (..))
+import System.IO (hIsEOF, hPutStrLn, stderr)
+import System.Process (CreateProcess (..), StdStream (..), getCurrentPid, proc, waitForProcess, withCreateProcess)
+import Hago.Profile (callProfile)
 
 -- | The directory of the nearest go.mod at or above a directory.
 goModRoot :: FilePath -> IO (Maybe FilePath)
@@ -208,3 +213,38 @@ goBuild root file exe flags = case root of
     -- through a symbolic link
     shown = ".hago" </> takeFileName file
     json str = "\"" ++ concatMap (\c -> if c `elem` ("\"\\" :: String) then ['\\', c] else [c]) str ++ "\""
+
+-- | Builds a program's Go file as 'goBuild', with Go's messages on stderr as
+-- they come, optimised for a profile: the one given, as go build's -pgo, or
+-- the one hago makes of the program (see 'callProfile'), which only the
+-- program is compiled with. With -pgo, Go's libraries are too, which takes
+-- it half a minute the first time.
+--
+-- The form of hago's profile is Go's own, which another version may change:
+-- then the program is built again without it.
+goBuildFast :: Maybe FilePath -> FilePath -> B.ByteString -> FilePath -> Maybe FilePath -> IO ExitCode
+goBuildFast root file go exe given = do
+  goflags <- fromMaybe "" <$> lookupEnv "GOFLAGS"
+  let calls = takeDirectory file </> "calls.pgo"
+      build flags = goBuild root file exe flags >>= \command ->
+        withCreateProcess command {std_err = CreatePipe} $ \_ _ err h -> do
+          told <- maybe (pure False) (echoing False) err
+          (,) told <$> waitForProcess h
+  case given of
+    Just profile -> snd <$> build ["-pgo=" ++ profile]
+    -- flags of the user's for the compiler, which ours would be in place of
+    Nothing | "gcflags" `isInfixOf` goflags || '\'' `elem` calls -> snd <$> build []
+    Nothing -> do
+      B.writeFile calls (callProfile go)
+      -- the threshold first, since go refuses flags that start with a quote
+      (told, code) <- build ["-gcflags=-d=pgoinlinecdfthreshold=100 '-pgoprofile=" ++ calls ++ "'"]
+      if code == ExitSuccess || not told then pure code else do
+        hPutStrLn stderr "hago: this version of go does not take the profile hago makes; building without it"
+        snd <$> build []
+  where
+    -- whether a message was about the profile
+    echoing told err = hIsEOF err >>= \end ->
+      if end then pure told else do
+        l <- B.hGetLine err
+        B.hPutStrLn stderr l
+        echoing (told || any (`B.isInfixOf` l) (map B.pack ["PGO", "pgoprofile", "pgoinline", "preprocessed profile"])) err

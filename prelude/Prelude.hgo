@@ -942,10 +942,12 @@ find :: Foldable t => (a -> Bool) -> t a -> Maybe a
 find p xs = foldr (\x rest -> if p x then Just x else rest) Nothing xs
 
 concat :: Foldable t => t [a] -> [a]
-concat xss = foldr (\xs rest -> xs ++ rest) [] xss
+concat xss = concatMap (\xs -> xs) xss
 
 concatMap :: Foldable t => (a -> [b]) -> t a -> [b]
-concatMap g xs = foldr (\x rest -> g x ++ rest) [] xs
+-- Over the list of the elements, whatever holds them: code generation makes
+-- a loop of that, which goes past the empty lists, however many in a row.
+concatMap g xs = listFoldr (\x rest -> g x ++ rest) [] (toList xs)
 
 traverse_ :: (Foldable t, Applicative f) => (a -> f b) -> t a -> f ()
 traverse_ g xs = foldr (\x rest -> g x *> rest) (pure ()) xs

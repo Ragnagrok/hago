@@ -25,6 +25,7 @@ import qualified Data.Map as M
 import Data.Maybe (fromMaybe, isJust)
 import qualified Data.Set as S
 import Hago.Core
+import Hago.Inline (knownByName)
 import Hago.Syntax (Lit (..), Loc, Name, showLoc, tupleArity, unqual)
 import Hago.TcMonad (pretty)
 
@@ -178,12 +179,55 @@ specializeWith seed prog = do
         , let mpreds = drop 1 ps
         , let t = norm (substTV (M.fromList (zip (clsVars ci) (instHead inst))) (zonk sub mt)) ]
       ents = M.fromList [(eName e, e) | e <- topEnts ++ instEnts]
+      -- the type parameters a function has a copy for each of
       hkParams e
-        | isValue e = eTParams e
-        | otherwise =
+        | eName e `elem` knownByName = needed
+        | isValue e || firstOrder (eType e) || not (null needed) = eTParams e
+        | otherwise = []
+        where
+          needed =
             [ v | v <- eTParams e
             , v `elem` headVars (eType e) || v `elem` dataHkVars (progData prog) (eType e)
-                || or [v `elem` concatMap tyVarsOf ts | (_, IsIn _ ts) <- eDicts e] ]
+                || or [v `elem` concatMap tyVarsOf ts | (_, IsIn _ ts) <- eDicts e]
+                || (eName e, v) `S.member` hidden ]
+      -- the type parameters of which a function makes a value that hides its
+      -- type, itself or through what it calls: a match on that value has a
+      -- copy for each type hidden, so each has to be known
+      hidden :: S.Set (Name, Name)
+      hidden
+        | all (null . ciExists) (progCons prog) = S.empty
+        | otherwise = grow (S.fromList [(eName e, v) | e <- M.elems ents, CCon k ts _ <- everything (eBody e), Just ci <- [M.lookup k (progCons prog)], not (null (ciExists ci))
+                                                     , t <- drop (length (ciParams ci)) ts, v <- tyVarsOf (zonk sub t)])
+        where
+          grow found =
+            let found' = S.union found (S.fromList [(f, v) | (f, v, to) <- flows, to `S.member` found])
+             in if S.size found' == S.size found then found else grow found'
+          -- each type parameter a function gives to another's
+          flows = [(eName e, v, to) | e <- M.elems ents, CVar x ref _ <- everything (eBody e), (t, to) <- given e x ref, v <- tyVarsOf (zonk sub t)]
+          given e x = \case
+            Inst ts _
+              | Just g <- M.lookup x ents -> zip ts (map ((,) x) (eTParams g))
+              -- a method: its own type parameters, in every instance
+              | Just c <- M.lookup x methodClass ->
+                  [ (t, (eName g, p))
+                  | inst <- progInsts prog, instClass inst == c, Just g <- [M.lookup (instMethodName (instId inst) x) ents]
+                  , (t, p) <- zip (drop (length (clsVars (classes M.! c))) ts) (drop (length (instVars inst)) (eTParams g)) ]
+            Inst _ _ -> []
+            SelfGroup -> [(TVar v, (x, v)) | v <- eTParams e]
+      -- a function that neither takes nor gives functions, alone or in a
+      -- parser or a state, has a copy for each type too: Go makes its copy
+      -- of a generic one by the size and shape of its types, and names it
+      -- by that, so a profile (see Hago.Profile) could not say which
+      -- calls of it to copy into their callers. Of the others, as a
+      -- parser's, the calls are to closures, and a copy would gain nothing
+      firstOrder t = let (ps, r) = splitFun (arrows t) t in not (any holdsFunction (r : ps))
+      holdsFunction = \case
+        TFun _ _ -> True
+        TCon c ts -> c `S.member` functionTypes || any holdsFunction ts
+        TApp f x -> holdsFunction f || holdsFunction x
+        _ -> False
+      functionTypes = S.fromList
+        ("IO" : [ciType ci | ci <- M.elems (progCons prog), (_, TFun _ _) <- ciFields ci])
       -- a polymorphic value, like xs :: [a] or table :: Num a => [a], is a
       -- template too: each copy at concrete types is computed once and shared
       isValue e = eArity e == 0 && arrows (eType e) == 0

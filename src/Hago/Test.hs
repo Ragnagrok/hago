@@ -245,7 +245,7 @@ buildProgram run path files units
       (Nothing, pkgs@(_ : _)) -> pure (Left (needsGoMod label (concatMap (takeDirectory . fiPath) (take 1 files)) pkgs))
       (root, _) -> do
         let file = ruDir run </> "main.go"
-        writeGo file go (pure ())
+        _ <- writeGo file go (pure ())
         (code, out, err) <- goBuild root file exe [] >>= (`readCreateProcessWithExitCode` "")
         pure $ case code of
           ExitSuccess -> Right ()
