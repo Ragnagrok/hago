@@ -22,7 +22,7 @@ import Control.Monad.State
 import qualified Data.IntMap as IM
 import Data.List (intercalate, isPrefixOf, stripPrefix, tails)
 import qualified Data.Map as M
-import Data.Maybe (fromMaybe, isJust)
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import qualified Data.Set as S
 import Hago.Core
 import Hago.Inline (knownByName)
@@ -277,13 +277,16 @@ specializeWith seed prog = do
                   ts' = map (ty rc) ts
                   ds' = map (dict rc) ds
                   t' = ty rc t
+                  -- a type of the call as it is written, for the error
+                  -- where its copies would be without end
+                  grown = listToMaybe [u | u <- map (zonk sub) ts, TVar v <- [u] ++ map TVar (tyVarsOf u), u /= TVar v]
               case (M.lookup x methodClass, ds') of
                 (Just c, DInst i its subs : rest) ->
-                  useEnt (instMethodName i x) (its ++ drop (length (clsVars (classes M.! c))) ts') (subs ++ rest) t'
+                  useEnt grown (instMethodName i x) (its ++ drop (length (clsVars (classes M.! c))) ts') (subs ++ rest) t'
                 (Just c, _) | isStatic c -> lift (Left ("cannot resolve " ++ c ++ " for " ++ x ++ " in " ++ eName cur))
                 (Just _, _) -> pure (CVar x (Inst ts' ds') t')
                 (Nothing, _)
-                  | M.member x ents -> useEnt x ts' ds' t'
+                  | M.member x ents -> useEnt grown x ts' ds' t'
                   | otherwise -> pure (CVar x (Inst ts' ds') t')
         CCon k ts t
           -- a value of a constructor that hides types: the constructor of
@@ -444,7 +447,7 @@ specializeWith seed prog = do
           (CSLet bs' :) <$> rwStmts rc' rest
 
       -- a call to a template: find or schedule the copy for these constructors
-      useEnt x ts0 ds t = do
+      useEnt grown x ts0 ds t = do
         let ent = ents M.! x
             hk = hkParams ent
             -- a type nothing fixes is (), as everywhere else
@@ -454,7 +457,7 @@ specializeWith seed prog = do
         -- before anything goes through the types: f at (a, a), then at
         -- ((a, a), (a, a)), doubles them at each copy
         unless (null hk || withinLimits ts ds) $
-          lift (Left (endlessTypes x (eLoc ent) Nothing))
+          lift (Left (endlessTypes x (eLoc ent) grown))
         if null hk
           then do
             needPlain x

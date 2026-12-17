@@ -1,4 +1,4 @@
--- expects: in pairs: the types it is used at never end
+-- expects: in pairs: the types it is used at never end: it calls itself, directly or through other functions, at a larger type each time ((a, a))
 -- With a constraint, at a type twice as large each time.
 pairs :: Show a => Int -> a -> String
 pairs n x = if n == 0 then show x else pairs (n - 1) (x, x)

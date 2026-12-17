@@ -1,4 +1,4 @@
--- expects: in size: the types it is used at never end
+-- expects: in size: the types it is used at never end: it calls itself, directly or through other functions, at a larger type each time ((a, a))
 -- Without a constraint: a generic Go function would need types without end.
 data Perfect a = Zero a | Succ (Perfect (a, a))
 
