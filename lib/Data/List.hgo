@@ -18,12 +18,9 @@ module Data.List
   , zip4, zipWith4, genericLength, foldl'
   ) where
 
-infix 5 \\
+import Data.Foldable (foldl')
 
--- foldl, under the name Haskell gives the one that computes as it goes:
--- Hago computes everything as it goes.
-foldl' :: Foldable t => (b -> a -> b) -> b -> t a -> b
-foldl' f z xs = foldl f z xs
+infix 5 \\
 
 -- Sorting ------------------------------------------------------------------------
 

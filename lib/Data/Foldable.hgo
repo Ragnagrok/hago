@@ -13,5 +13,6 @@ module Data.Foldable
 asum :: (Foldable t, Alternative f) => t (f a) -> f a
 asum xs = foldr (\x rest -> x <|> rest) empty xs
 
+-- foldl, under the name Haskell gives the one that computes as it goes.
 foldl' :: Foldable t => (b -> a -> b) -> b -> t a -> b
 foldl' f z xs = foldl f z xs

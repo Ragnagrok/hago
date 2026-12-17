@@ -1,0 +1,5 @@
+-- expects: Hint: its & is |> here, in the Prelude.
+import Data.Function ((&))
+
+main :: IO ()
+main = print (3 & (+ 1))

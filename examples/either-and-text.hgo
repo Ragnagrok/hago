@@ -1,0 +1,26 @@
+-- Data.Either, the parts of Data.String that work on pieces of a text, and
+-- foldl', which Data.List and Data.Foldable both give: it is the same one.
+import Data.Either (partitionEithers)
+import Data.Foldable
+import Data.List
+import qualified Data.String as String
+
+-- Every line that cannot be read, and not only the first.
+readAll :: String -> Either [String] [(String, Int)]
+readAll text = case partitionEithers (map entry (lines text)) of
+  ([], entries) -> Right entries
+  (errors, _) -> Left errors
+
+entry :: String -> Either String (String, Int)
+entry line = case String.splitOn "=" line of
+  [name, value] | Just n <- read (String.strip value) -> Right (String.strip name, n)
+  _ -> Left ("cannot read " ++ show line)
+
+main :: IO ()
+main = do
+  print (readAll "width = 3\nheight=4")
+  print (readAll "width = 3\nheight\ndepth = x")
+  print (foldl' (+) 0 [1 .. 10])
+  print (String.replace "a" "oo" "banana", String.isInfixOf "nan" "banana", String.isSuffixOf "na" "banana")
+  print (String.splitOn ", " "a, b,, c", String.splitOn "," "", String.strip "\t a b \n")
+  print (String.intercalate "-" (String.splitOn "." "1.2.3") |> String.replace "-" ".")

@@ -1,0 +1,6 @@
+Right [("width",3),("height",4)]
+Left ["cannot read \"height\"","cannot read \"depth = x\""]
+55
+("boonoonoo",True,True)
+(["a","b,","c"],[""],"a b")
+"1.2.3"

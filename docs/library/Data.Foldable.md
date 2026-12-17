@@ -18,6 +18,8 @@ Just 1, and asum of none is empty.
 foldl' :: Foldable t => (b -> a -> b) -> b -> t a -> b
 ```
 
+foldl, under the name Haskell gives the one that computes as it goes.
+
 ## Re-exported
 
 - From [Prelude](Prelude.md): `all`, `and`, `any`, `concat`, `concatMap`, `elem`, `find`, `foldl1`, `foldr1`, `forM_`, `for_`, `length`, `mapM_`, `maximum`, `minimum`, `notElem`, `or`, `product`, `sequenceA_`, `sequence_`, `sum`, `traverse_`, `Foldable`.

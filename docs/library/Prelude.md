@@ -833,8 +833,13 @@ leave it without parentheses.
 goAtoi :: String -> Either String Int
 goParseFloat :: String -> Int -> Either String Double
 goUnquote :: String -> Either String String
-fromRight :: Either e a -> Maybe a
 ```
+
+```haskell
+rightToMaybe :: Either e a -> Maybe a
+```
+
+What is right, without the reason when it is not.
 
 ```haskell
 readItems :: Read a => [a] -> [Char] -> Maybe ([a], [Char])

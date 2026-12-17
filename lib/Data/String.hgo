@@ -3,8 +3,8 @@
 -- list would, without making one. Most names are also the Prelude's names
 -- for lists, so this module is meant to be imported qualified.
 module Data.String
-  ( uncons, null, length, elem, isPrefixOf, stripPrefix, stripSuffix, concat, intercalate, replicate
-  , span, break, takeWhile, dropWhile
+  ( uncons, null, length, elem, isPrefixOf, isSuffixOf, isInfixOf, stripPrefix, stripSuffix, strip
+  , concat, intercalate, replicate, replace, splitOn, span, break, takeWhile, dropWhile
   ) where
 
 foreign import go "rt_firstRune" firstRune :: String -> Char
@@ -18,6 +18,9 @@ foreign import go "unicode/utf8.RuneCountInString" length :: String -> Int
 foreign import go "strings.HasPrefix" hasPrefix :: String -> String -> Bool
 foreign import go "strings.HasSuffix" hasSuffix :: String -> String -> Bool
 foreign import go "strings.TrimSuffix" trimSuffix :: String -> String -> String
+foreign import go "strings.Contains" contains :: String -> String -> Bool
+foreign import go "strings.ReplaceAll" replaceAll :: String -> String -> String -> String
+foreign import go "rt_splitString" splitAll :: String -> String -> [String]
 foreign import go "strings.ContainsRune" containsRune :: String -> Char -> Bool
 
 -- How many bytes the characters at the front that satisfy f take, and the
@@ -42,6 +45,13 @@ elem c s = containsRune s c
 isPrefixOf :: String -> String -> Bool
 isPrefixOf p s = hasPrefix s p
 
+isSuffixOf :: String -> String -> Bool
+isSuffixOf suffix s = hasSuffix s suffix
+
+-- Whether the first is somewhere in the second.
+isInfixOf :: String -> String -> Bool
+isInfixOf part s = contains s part
+
 stripPrefix :: String -> String -> Maybe String
 stripPrefix p s = if hasPrefix s p then Just (trimPrefix s p) else Nothing
 
@@ -50,6 +60,9 @@ stripPrefix p s = if hasPrefix s p then Just (trimPrefix s p) else Nothing
 -- a String with itself is immediate.
 stripSuffix :: String -> String -> Maybe String
 stripSuffix suffix s = if hasSuffix s suffix then Just (trimSuffix s suffix) else Nothing
+
+-- Without the white space at both ends.
+foreign import go "strings.TrimSpace" strip :: String -> String
 
 intercalate :: String -> [String] -> String
 intercalate sep xs = concat (go xs)
@@ -60,6 +73,16 @@ intercalate sep xs = concat (go xs)
 
 replicate :: Int -> String -> String
 replicate n s = repeatString s n
+
+-- replace old new s: s with every old in it made new, from left to right.
+replace :: String -> String -> String -> String
+replace old new s = replaceAll s old new
+
+-- The pieces between each separator, which intercalate puts together again:
+-- splitOn ", " "a, b, c" is ["a", "b", "c"]. For a separator that is a
+-- pattern, see Text.Regex.
+splitOn :: String -> String -> [String]
+splitOn sep s = splitAll s sep
 
 -- The longest run of characters at the front that satisfy f, and the rest,
 -- in one pass and without copying: both share the text.

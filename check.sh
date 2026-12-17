@@ -238,6 +238,17 @@ else
   echo "FAIL docs/library is not what hago doc makes; run it:"; diff -r "$out/docs" docs/library | head -20 || true; failures=1
 fi
 
+# one function, one definition: a name that two modules give with the same type
+# is ambiguous for whoever imports both, so one takes it from the other
+repeated=$(awk 'FNR == 1 { code = 0 }
+  /^```/ { code = !code; next }
+  code && /^[a-z_(][^ ]* ::/ { if ($0 in seen) print seen[$0] " and " FILENAME ": " $0; seen[$0] = FILENAME }' "$out"/docs/*.md)
+if [ -z "$repeated" ]; then
+  echo "ok   no function is defined in two modules of the library"
+else
+  echo "FAIL defined twice in the library:"; echo "${repeated//"$out/docs/"/}"; failures=1
+fi
+
 # hago fmt on a copy of every .hgo file but rejected/'s. It checks itself that
 # the syntax tree and the comments stay the same, and fails otherwise; here,
 # that running it again changes nothing

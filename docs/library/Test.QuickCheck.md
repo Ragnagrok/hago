@@ -191,6 +191,14 @@ infix 4 ===
 Equal, and both shown if they are not.
 
 ```haskell
+infixr 1 .&&.
+(.&&.) :: (Testable p, Testable q) => Lazy p -> Lazy q -> Property
+```
+
+Both hold. The second is not tested when the first fails, and what is
+shown is the one that failed: a === b .&&. c === d.
+
+```haskell
 counterexample :: Testable p => Lazy String -> p -> Property
 ```
 

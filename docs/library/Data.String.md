@@ -29,6 +29,16 @@ The first character and the rest, in constant time.
 null :: String -> Bool
 elem :: Char -> String -> Bool
 isPrefixOf :: String -> String -> Bool
+isSuffixOf :: String -> String -> Bool
+```
+
+```haskell
+isInfixOf :: String -> String -> Bool
+```
+
+Whether the first is somewhere in the second.
+
+```haskell
 stripPrefix :: String -> String -> Maybe String
 ```
 
@@ -41,9 +51,29 @@ left of s after reading some of it, this takes constant time: comparing
 a String with itself is immediate.
 
 ```haskell
+strip :: String -> String
+```
+
+Without the white space at both ends.
+
+```haskell
 intercalate :: String -> [String] -> String
 replicate :: Int -> String -> String
 ```
+
+```haskell
+replace :: String -> String -> String -> String
+```
+
+replace old new s: s with every old in it made new, from left to right.
+
+```haskell
+splitOn :: String -> String -> [String]
+```
+
+The pieces between each separator, which intercalate puts together again:
+splitOn ", " "a, b, c" is ["a", "b", "c"]. For a separator that is a
+pattern, see Text.Regex.
 
 ```haskell
 span :: (Char -> Bool) -> String -> (String, String)

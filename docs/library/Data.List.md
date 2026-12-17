@@ -8,13 +8,6 @@ Haskell's does, so that import qualified Data.List as L has L.map.
 
 Its source is [`lib/Data/List.hgo`](../../lib/Data/List.hgo).
 
-```haskell
-foldl' :: Foldable t => (b -> a -> b) -> b -> t a -> b
-```
-
-foldl, under the name Haskell gives the one that computes as it goes:
-Hago computes everything as it goes.
-
 ## Sorting
 
 ```haskell
@@ -211,4 +204,5 @@ genericLength :: Num n => [a] -> n
 
 ## Re-exported
 
+- From [Data.Foldable](Data.Foldable.md): `foldl'`.
 - From [Prelude](Prelude.md): `(!!)`, `(++)`, `all`, `and`, `any`, `break`, `concat`, `concatMap`, `cycle`, `drop`, `dropWhile`, `elem`, `filter`, `find`, `foldl1`, `foldr1`, `head`, `init`, `iterate`, `last`, `length`, `lines`, `lookup`, `map`, `maximum`, `minimum`, `notElem`, `or`, `product`, `repeat`, `replicate`, `reverse`, `scanl`, `scanl1`, `scanr`, `scanr1`, `span`, `splitAt`, `sum`, `tail`, `take`, `takeWhile`, `unlines`, `unwords`, `unzip`, `unzip3`, `words`, `zip`, `zip3`, `zipWith`, `zipWith3`.

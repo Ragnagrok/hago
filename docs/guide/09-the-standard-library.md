@@ -13,7 +13,7 @@ every name each one exports, with its type and what it does:
 | `Control.Monad.Writer` | `WriterT`, `Writer`, `MonadWriter` (`tell`), `runWriter`, `execWriter` |
 | `Control.Monad.Trans` | `MonadTrans` (`lift`), `MonadIO` (`liftIO`) |
 | `Data.Functor.Identity` | `Identity`, trampolined |
-| `Data.String` | `uncons` in constant time (a Go string is sliced, not copied), `length`, `elem`, `isPrefixOf`, `stripPrefix`, `stripSuffix`, `span`, `break`, `takeWhile` and `dropWhile` (slices, in one pass), `concat` in one pass, `intercalate`, `replicate`; import it qualified |
+| `Data.String` | `uncons` in constant time (a Go string is sliced, not copied), `length`, `elem`, `isPrefixOf`, `isSuffixOf`, `isInfixOf`, `stripPrefix`, `stripSuffix`, `strip`, `span`, `break`, `takeWhile` and `dropWhile` (slices, in one pass), `concat` in one pass, `intercalate`, `splitOn`, `replace`, `replicate`; import it qualified |
 | `Data.List` | `sort` (a stable merge sort), `sortBy`, `sortOn`, `nub`, `group`, `partition`, `intercalate` (of any `Monoid`, so of `String`s too), `intersperse`, `transpose`, `isPrefixOf` and friends, `tails`, `inits`, `subsequences`, `permutations`, `delete`, `\\`, `union`, `intersect`, `elemIndex`, `findIndex`, `unfoldr`, `mapAccumL`, `mapAccumR`, `unionBy`, `intersectBy`, `maximumBy` and `minimumBy` (with `Maybe`), `foldl'` (which is `foldl`: Hago computes as it goes), and the Prelude's list functions, so `L.map` works |
 | `Data.Char` | `toUpper`, `toLower`, Unicode's tests (`isPunctuation`, `isSymbol`, `isSeparator`...), `isAsciiUpper`, `isLatin1`, `GeneralCategory` and `generalCategory`, `digitToInt` and `intToDigit` (with `Maybe`) |
 | `Control.Applicative` | `ZipList`, `liftA3`, `optional` (`Applicative` and `Alternative` are in the Prelude) |
@@ -25,6 +25,7 @@ every name each one exports, with its type and what it does:
 | `Data.Sequence` | sequences with `<\|`, `\|>`, `><`, `lookup` and `!?` (with `Maybe`), `update`, `insertAt`, `deleteAt`, `splitAt`, `take`, `drop`, `viewl`, `viewr`, all in logarithmic time: a balanced tree by position, not containers' finger tree, which Hago's specialisation cannot copy; import it qualified |
 | `Data.Foldable` | `Foldable` and its functions, the Prelude's, under that name, with `foldl'` and `asum` |
 | `Data.Maybe` | `isJust`, `isNothing`, `catMaybes`, `mapMaybe`, `listToMaybe`, `maybeToList`, `fromMaybe` (no `fromJust`) |
+| `Data.Either` | `lefts`, `rights`, and `partitionEithers`, for the errors of a whole input and not only the first |
 | `Data.Bits` | `.&.`, `.\|.`, `xor`, `complement`, `shiftL`, `shiftR`, `testBit`, `setBit`, `clearBit`, `popCount`, `bit`, `rotate`, `countLeadingZeros`, for `Int`, `Integer` and the integers below |
 | `Data.Word`, `Data.Int` | `Word8` to `Word64` and `Word`, `Int8` to `Int64`: Go's integers of those sizes, which wrap around; `Num`, `Integral`, `Enum`, `Bounded`, `Bits` |
 | `Data.Vector` | `Vector a`, a Go slice Hago never changes: `fromList`, `!?`, `generate`, `map`, `imap`, `filter`, `foldl`, `slice` (without copying), `sort`, `sortOn`, `zipWith`, `Foldable`; import it qualified |
@@ -54,7 +55,7 @@ every name each one exports, with its type and what it does:
 | `Control.Exception` | `try`, `evaluate`, `bracket`, `bracket_`, `finally`, `onException`: see [Failures and cleanup](13-failures-and-cleanup.md) |
 | `Debug.Trace` | `trace`, `traceShow`, `traceId`, `traceShowId`, `traceM`, `traceShowM`: a message on standard error when a value is computed, in the order of the code (Hago is strict, and the message comes before what its value computes); and `todo`, which type checks as anything and, reached, fails with `TODO:` and its place, as Elm's `Debug.todo`. `hago build`, `run` and `check` warn of each one left in the program |
 | `Debug.Profile` | `withCPUProfile`: an action, and a profile of where its time went, for `go tool pprof` and for `go build`: see [Performance](16-performance.md#profiles) |
-| `Test.QuickCheck` | properties tested on random values, as Haskell's QuickCheck: `quickCheck`, `quickCheckWith` (`replay` repeats a run), `Arbitrary` (`arbitrary`, `shrink`) for numbers, `Char`, `String`, lists, `Maybe`, `Either`, tuples; `Gen` (`choose`, `elements`, `oneof`, `frequency`, `listOf`, `sized`, `suchThat`), `forAll`, `==>`, `===`, `counterexample`, and `ioProperty` for a test that runs an action. A failing argument is shrunk to a smaller one that still fails, and a property that fails with an error does not hold; one without arguments is tested once. `hago test` finds a project's properties and runs them ([Tests](02-using-it.md#tests)); `runTests` checks a list of them by name, for a test suite that is a program ([`examples/properties.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/properties.hgo)) |
+| `Test.QuickCheck` | properties tested on random values, as Haskell's QuickCheck: `quickCheck`, `quickCheckWith` (`replay` repeats a run), `Arbitrary` (`arbitrary`, `shrink`) for numbers, `Char`, `String`, lists, `Maybe`, `Either`, tuples; `Gen` (`choose`, `elements`, `oneof`, `frequency`, `listOf`, `sized`, `suchThat`), `forAll`, `==>`, `===`, `.&&.`, `counterexample`, and `ioProperty` for a test that runs an action. A failing argument is shrunk to a smaller one that still fails, and a property that fails with an error does not hold; one without arguments is tested once. `hago test` finds a project's properties and runs them ([Tests](02-using-it.md#tests)); `runTests` checks a list of them by name, for a test suite that is a program ([`examples/properties.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/properties.hgo)) |
 | `System.Random` | `StdGen` (SplitMix64), `mkStdGen`, `randomR`, `random`, `randomRs`, `randoms`, `split`; in IO `newStdGen`, `randomRIO`, seeded by the clock or by `HAGO_RANDOM_SEED` |
 | `Control.Concurrent` | `forkIO`, `threadDelay`, `yield`, `getNumCapabilities`; `MVar` with `takeMVar`, `putMVar`, `readMVar`, the `try` versions, `modifyMVar_`, `modifyMVar`, `withMVar` |
 | `Control.Concurrent.Channel` | Go's channels: `newChannel` (with the size of its buffer), `send`, `receive` (`Nothing` once closed), `close`, `receiveAll`, and `select` over `onReceive`, `onSend` and `after` |
@@ -66,6 +67,12 @@ every name each one exports, with its type and what it does:
 | `Data.HashTable` | `HashTable s k v` (`IOHashTable k v`), a Go map: `new`, `fromList`, `insert`, `insertWith`, `alter`, `lookup` (with `Maybe`), `member`, `delete`, `size`, `toList`; keys are the types Go compares by value (`Key`), and types of one field over them; import it qualified |
 | `Data.Symbol` | `Symbol`, a string compared and hashed by pointer (Go's `unique`): `intern`, `unintern`; its order is the string's; a key of `Data.HashTable` |
 | `Data.Memo` | `memoWeak`, a function that remembers its results only while something holds them, on Go's weak pointers: see [Mutable state](15-mutable-state.md) |
+
+**One function has one definition.** Where two modules give the same one, as `Data.List` and
+`Data.Foldable` do with `foldl'`, it is the same, so importing both is not ambiguous. A name that is
+in several, as `filter` is in `Data.Map` and `Data.Set`, is for another type in each. What the
+language or the Prelude already says has no second name: Haskell's `&` is `|>`, and an import of
+`Data.Function` is told so.
 
 The Prelude reads and writes files and standard input: `getContents` and `interact` (which
 read the whole input first), and `readFile`, `writeFile` and `appendFile`, which return an

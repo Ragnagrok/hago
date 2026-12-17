@@ -16,7 +16,7 @@ foreign import go "strconv.ParseInt" parseInt :: String -> Int -> Int -> Either 
 
 -- | A number of the given size in bits, as show writes it.
 readSized :: Int -> (Int -> a) -> Int -> [Char] -> Maybe (a, [Char])
-readSized bits from = readParens (readNumber (\t -> fmap (\w -> from (toIntOf w)) (fromRight (parseInt t 10 bits))))
+readSized bits from = readParens (readNumber (\t -> fmap (\w -> from (toIntOf w)) (rightToMaybe (parseInt t 10 bits))))
 foreign import go "rt_toInt" toIntOf :: a -> Int
 foreign import go "rt_integralToDouble" toDoubleOf :: a -> Double
 foreign import go "rt_quotOf" quotOf :: a -> a -> a

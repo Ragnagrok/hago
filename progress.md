@@ -2031,6 +2031,52 @@ Then, the language: what building real programs found missing, and what was talk
       of its own repository. What else it missed: `Data.Function` (`&`), `Data.Either`
       (`rights`), a `replace` in `Data.String`, and `.&&.` in `Test.QuickCheck`.
 
+- [x] **What the library lacked, and no more** (2026-12-17). Asked to fill the gaps Vef found
+      without names that say the same twice, it was looked at whole first: 1,156 names in 72
+      modules, 116 of them in more than one, and all but one for different types. That one was
+      a bug: `foldl'` was defined in `Data.List` and again in `Data.Foldable`, so importing
+      both made it ambiguous. `check.sh` now fails if two modules define the same name with
+      the same type. Added: `Data.Either` (`lefts`, `rights`, `partitionEithers`), `replace`,
+      `splitOn`, `strip`, `isSuffixOf` and `isInfixOf` in `Data.String`, and `.&&.` in
+      `Test.QuickCheck`. Not added: `Data.Function`, since its `&` was there as `|>`, which is
+      what Vef had missed; importing it, `Data.Functor`, `Data.Traversable` or `Data.Text` now
+      says where what they have is. The Prelude's `fromRight` is `rightToMaybe`, its name in
+      Haskell: there `fromRight` takes a default. (`examples/either-and-text.hgo`,
+      `rejected/haskell-module.hgo`.) Left as they are: the pairs of `Control.Lens` that are
+      the same function (`preview` and `firstOf`, `views` and `foldMapOf`, `hasn't` and
+      `nullOf`), which are lens's own.
+
+### What Go could still give (2026-12-17, measured, nothing of it done)
+
+Asked whether Go is used well, each suspicion was tried on its own. What does not help:
+
+- **A copy of every polymorphic function for each type,** and so no Go generics (one line in
+  `Specialize.hs`: every type parameter in `hkParams`, but for the functions that
+  `CodeGen.hs` knows by name). The examples print the same, and the times are the same or
+  within 3%; `hago build` takes a third longer (0.29 s to 0.38 s for `json.hgo`). It would be
+  the base of keeping functions and sums by their type.
+- **The collector:** with `GOGC=off` none of eight programs is clearly faster, since Go
+  collects on other processors. On one processor JSON takes 24% more.
+- **`-B`, `GOAMD64=v3`, `-l=4`, `runtimefreegc`:** within the noise, but `nfib` 14% with `-l=4`.
+
+What does:
+
+- **A profile written by hago.** `go build -gcflags=-pgoprofile=FILE` takes a text (`GO
+  PREPROFILE V1`, then caller, callee, and the call's line in the caller with a weight), and
+  inlines what it names up to a cost of 2,000 in place of 80. With every call of the program
+  in it: `Data.Map` 21% less, `fib` with `map` 24%, `nfib` 13%, frequencies 5%, JSON 3% more.
+  The format is Go's own, and may change.
+- **One object for a lazy cell, not two:** the code and what it needs in the cell, as GHC's
+  thunks. By hand in Go, 41 to 22 ms for a million cells, and 72 to 32 MB; taken from blocks of
+  64 too, 16 ms.
+- **A sum's tag in the low bits of its pointer,** which is a pointer inside the object and so
+  one Go's collector takes: by hand, rewriting a tree 7.3 to 4.9 ms, in half the memory.
+- **Functions of two arguments that are not curried:** 21.7 to 1.0 ns for a call to one that is
+  not known.
+
+And a fault: `concat`, `concatMap` and some comprehensions call inside a call for each empty list
+in a row. A browser's stack ends at some 700 of them (Go's own, at millions).
+
 Rough edges found on the way, and fixed afterwards:
 
 - [x] **Errors in type signatures have a location.** A signature keeps where it starts, as the

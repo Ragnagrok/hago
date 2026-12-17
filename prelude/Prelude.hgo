@@ -1331,31 +1331,32 @@ foreign import go "strconv.Atoi" goAtoi :: String -> Either String Int
 foreign import go "strconv.ParseFloat" goParseFloat :: String -> Int -> Either String Double
 foreign import go "rt_readLiteral" goUnquote :: String -> Either String String
 
-fromRight :: Either e a -> Maybe a
-fromRight (Right x) = Just x
-fromRight (Left _) = Nothing
+-- What is right, without the reason when it is not.
+rightToMaybe :: Either e a -> Maybe a
+rightToMaybe (Right x) = Just x
+rightToMaybe (Left _) = Nothing
 
 instance Read Int where
-  readsPrec = readParens (readNumber (\t -> fromRight (goAtoi t)))
-  readWhole s = readPlain False (\t -> fromRight (goAtoi t)) s
+  readsPrec = readParens (readNumber (\t -> rightToMaybe (goAtoi t)))
+  readWhole s = readPlain False (\t -> rightToMaybe (goAtoi t)) s
 
 instance Read Integer where
-  readsPrec = readParens (readNumber (\t -> fromRight (integerParse t)))
-  readWhole s = readPlain False (\t -> fromRight (integerParse t)) s
+  readsPrec = readParens (readNumber (\t -> rightToMaybe (integerParse t)))
+  readWhole s = readPlain False (\t -> rightToMaybe (integerParse t)) s
 
 instance Read Double where
-  readsPrec = readParens (readNumber (\t -> fromRight (goParseFloat t 64)))
-  readWhole s = readPlain True (\t -> fromRight (goParseFloat t 64)) s
+  readsPrec = readParens (readNumber (\t -> rightToMaybe (goParseFloat t 64)))
+  readWhole s = readPlain True (\t -> rightToMaybe (goParseFloat t 64)) s
 
 instance Read Float where
-  readsPrec = readParens (readNumber (\t -> fmap goFloat32 (fromRight (goParseFloat t 32))))
-  readWhole s = readPlain True (\t -> fmap goFloat32 (fromRight (goParseFloat t 32))) s
+  readsPrec = readParens (readNumber (\t -> fmap goFloat32 (rightToMaybe (goParseFloat t 32))))
+  readWhole s = readPlain True (\t -> fmap goFloat32 (rightToMaybe (goParseFloat t 32))) s
 
 instance Read Char where
   readsPrec = readParens (\_ s -> do
     (t, rest) <- lexToken s
     c <- case t of
-      '\'' : _ -> fromRight (goUnquote (pack t))
+      '\'' : _ -> rightToMaybe (goUnquote (pack t))
       _ -> Nothing
     case unpack c of
       [x] -> Just (x, rest)
@@ -1365,7 +1366,7 @@ instance Read String where
   readsPrec = readParens (\_ s -> do
     (t, rest) <- lexToken s
     str <- case t of
-      '"' : _ -> fromRight (goUnquote (pack t))
+      '"' : _ -> rightToMaybe (goUnquote (pack t))
       _ -> Nothing
     pure (str, rest))
 

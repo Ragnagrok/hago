@@ -26,7 +26,7 @@ module Test.QuickCheck
   ( Gen, generate, sample, choose, elements, oneof, frequency, sized, getSize, resize
   , listOf, listOf1, vectorOf, suchThat
   , Arbitrary (..), shrinkIntegral, shrinkList
-  , Property, Testable (..), forAll, forAllShrink, (==>), (===), counterexample, ioProperty
+  , Property, Testable (..), forAll, forAllShrink, (==>), (===), (.&&.), counterexample, ioProperty
   , Args (..), stdArgs, Result (..), isSuccess
   , quickCheck, quickCheckWith, quickCheckResult, quickCheckWithResult, runTests
   ) where
@@ -36,6 +36,7 @@ import System.Exit (exitFailure)
 import Data.Char (isDigit, isLower, isUpper, toLower)
 
 infixr 0 ==>
+infixr 1 .&&.
 infix 4 ===
 
 -- Generators ----------------------------------------------------------------------------
@@ -345,6 +346,21 @@ c ==> p = if c then property p else Property (pure (Rose (Outcome Discard False 
 -- Equal, and both shown if they are not.
 (===) :: (Eq a, Show a) => a -> a -> Property
 x === y = counterexample (show x ++ (if x == y then " == " else " /= ") ++ show y) (x == y)
+
+-- Both hold. The second is not tested when the first fails, and what is
+-- shown is the one that failed: a === b .&&. c === d.
+(.&&.) :: (Testable p, Testable q) => Lazy p -> Lazy q -> Property
+p .&&. q = Property (Gen (\n g -> let (g1, g2) = split g in both (protect (runProperty (property p) n g1)) (protect (runProperty (property q) n g2))))
+
+-- The smaller arguments to try are those of the one that failed.
+both :: Rose -> Lazy Rose -> Rose
+both a b = case verdictOf (rootOf a) of
+  Pass -> case verdictOf (rootOf b) of
+    Pass -> Rose (Outcome Pass (varies a || varies b) [] []) []
+    _ -> Rose (rootOf b) (map (\b' -> both a b') (childrenOf b))
+  _ -> Rose (rootOf a) (map (\a' -> both a' b) (childrenOf a))
+  where
+    varies (Rose (Outcome _ v _ _) _) = v
 
 -- The property, with a line to show when it fails.
 counterexample :: Testable p => Lazy String -> p -> Property

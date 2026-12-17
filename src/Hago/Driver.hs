@@ -45,6 +45,15 @@ import System.FilePath (joinPath, splitDirectories, splitSearchPath, takeDirecto
 preludeSource :: String
 preludeSource = $(embedFile "prelude/Prelude.hgo")
 
+-- | Modules of Haskell's that Hago does not have, and where what they give is.
+haskellModules :: M.Map Name String
+haskellModules = M.fromList
+  [ ("Data.Function", "its & is |> here, in the Prelude.")
+  , ("Data.Functor", "<$>, <$ and fmap are in the Prelude, and void in Control.Monad.")
+  , ("Data.Traversable", "traverse, sequenceA and forM are in the Prelude, and mapAccumL in Data.List.")
+  , ("Data.Text", "String is not a list here but Go's string, as compact as a Text: its functions are in Data.String.")
+  ]
+
 -- | The standard library, compiled into hago: a program's own module of the
 -- same name comes first.
 libraryModules :: M.Map Name String
@@ -119,6 +128,7 @@ libraryModules = M.fromList
   , ("Data.IntMap.Strict", $(embedFile "lib/Data/IntMap/Strict.hgo"))
   , ("Data.Map.Strict", $(embedFile "lib/Data/Map/Strict.hgo"))
   , ("Data.Sequence", $(embedFile "lib/Data/Sequence.hgo"))
+  , ("Data.Either", $(embedFile "lib/Data/Either.hgo"))
   , ("Data.Foldable", $(embedFile "lib/Data/Foldable.hgo")) ]
 
 -- | The runtime copied into every program: runtime.go, and the thunks of
@@ -770,6 +780,7 @@ loadAll virtual first roots firstFile
             let candidates = maybe [root </> moduleFile name | root <- spDirs roots] pure path
                 at = maybe "" ((++ ": ") . showLoc) from
                 notFound more = at ++ "cannot find module " ++ name ++ " (looked for " ++ intercalate ", " candidates ++ more
+                  ++ maybe "" ("\n\nHint: " ++) (M.lookup name haskellModules)
             onDisk <- filterM doesFileExist candidates
             found <- case (M.lookup name virtual, onDisk, M.lookup name libraryModules) of
               (Just v, _, _) -> pure (Right v)

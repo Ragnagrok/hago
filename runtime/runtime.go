@@ -798,6 +798,8 @@ func rt_takeBytes(n int, s string) string { return s[:n] }
 
 func rt_dropBytes(n int, s string) string { return s[n:] }
 
+func rt_splitString(s, sep string) List[string] { return rt_stringList(rt_strings.Split(s, sep)) }
+
 func rt_concatStrings(l List[string]) string {
 	if l == nil {
 		return ""
