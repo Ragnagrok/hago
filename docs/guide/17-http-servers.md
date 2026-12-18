@@ -255,12 +255,13 @@ the same name, a value with its type says which: `api :: Api Call`, `api = calls
 `api.add`.
 
 What travels is JSON ([`Data.Json`](09-the-standard-library.md#json)), read at the type the record
-says, so what a client sends can only be such a value: a server that reads more than data from a
-client is how most of the failures of 2025 and 2026 in React's server functions and its
-neighbours happened. Each call is a `POST` to `/calls/NAME` whose body is
-`application/json`, which a form of another site cannot send, and a script of another site has
-to ask the server first, which it does not allow. A body that is not what the call takes is a
-400, a call without a user a 401, and one the test refuses a 403
+says, so what a client sends can only be such a value. (React's server functions read from the
+client more than data, and in December 2025 [that let it run code in the
+server](https://react.dev/blog/2025/12/03/critical-security-vulnerability-in-react-server-components).)
+Each call is a `POST` to `/calls/NAME` whose body is `application/json`, which a form of another
+site cannot send, and a script of another site has to ask the server first, which it does not
+allow. A body that is not what the call takes is a 400, a call without a user a 401, and one the
+test refuses a 403
 ([`examples/http-calls.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/http-calls.hgo)).
 
 ## Tests
