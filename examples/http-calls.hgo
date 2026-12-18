@@ -1,0 +1,62 @@
+-- Calls with types (Network.HTTP.Call): a record of them is the whole list of
+-- what the server answers, and the server's answer to each says who may call
+-- it. Asked here without a network, with answer, and then over one, as a
+-- client asks.
+import Control.Concurrent
+import Control.Concurrent.Async
+import Data.Json
+import Network.HTTP (request, withBody, withHeader)
+import Network.HTTP.Call
+import Network.HTTP.Server
+
+data Everything = Everything deriving (Show, ToJson, FromJson)
+
+data Task = Task {title :: String, done :: Bool} deriving (Show, ToJson, FromJson)
+
+-- What a client and the server agree on: in a program of both, a module
+-- that both import.
+data Api f = Api
+  { tasks :: f Everything [Task]
+  , add :: f String (Either String Task)
+  }
+  deriving (Calls)
+
+data User = User {name :: String, admin :: Bool}
+
+server :: MVar [Task] -> Api (Answer User)
+server box =
+  Api
+    { tasks = Anyone (\Everything -> readMVar box)
+    , add = Only (.admin) (\_ title -> create title)
+    }
+  where
+    create title
+      | title == "" = pure (Left "a task needs a title")
+      | otherwise = modifyMVar box (\ts -> let t = Task title False in pure (ts ++ [t], Right t))
+
+-- Who a request is from: a real server reads a session's cookie.
+signedIn :: Request -> IO (Maybe User)
+signedIn r = pure $ case header "Authorization" r of
+  Just "ana" -> Just (User "ana" True)
+  Just "bob" -> Just (User "bob" False)
+  _ -> Nothing
+
+main :: IO ()
+main = do
+  box <- newMVar []
+  let routes' = callRoutes signedIn (server box)
+      asked who c body = answer routes' (maybe id (withHeader "Authorization") who (withBody "application/json" body (request "POST" (callPath c))))
+      show' r = putStrLn (show r.status ++ " " ++ r.body)
+  asked Nothing calls.tasks (encode Everything) >>= show'
+  asked Nothing calls.add (encode "Learn Hago") >>= show'
+  asked (Just "bob") calls.add (encode "Learn Hago") >>= show'
+  asked (Just "ana") calls.add (encode "Learn Hago") >>= show'
+  asked (Just "ana") calls.add (encode "") >>= show'
+  -- only what the call takes, as JSON
+  asked (Just "ana") calls.add "3" >>= show'
+  answer routes' (withBody "text/plain" "\"Everything\"" (request "POST" "/calls/tasks")) >>= show'
+  -- over a network, as a client
+  listen "127.0.0.1:0" >>= either putStrLn (\l -> withAsync (serveOn defaultSettings l routes') $ \_ -> do
+    let at = "http://" ++ address l
+    call at calls.tasks Everything >>= print
+    call at calls.add "Write the docs" >>= print)

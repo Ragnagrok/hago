@@ -2069,21 +2069,6 @@ What does:
 - **Functions of two arguments that are not curried:** 21.7 to 1.0 ns for a call to one that is
   not known.
 
-**The size of a page, with another compiler** (2026-12-17, measured, nothing of it done). Vef's
-table of rows is 746 KB compressed with brotli, of which 636 are what any Go program has.
-`wasm-opt` takes 1% off. TinyGo 0.45 takes it to 134 KB (`-opt=2`), or 117 (`-opt=z`), as fast
-as Go in the table's operations but appending 1,000 rows to 10,000 (123 ms, from 175), with 27 of
-Vef's 28 browser tests passing; a build takes 6 s, so it would be for publishing. What is in
-the way, from running each example in Node with it (78 of 128 print the same):
-
-- Its `int` is of 32 bits in WebAssembly, and Hago's `Int` is Go's `int`, of 64. `Int` would have
-  to be an `int64` there, in the runtime and in what is given to Go. It is most of the
-  differences, and wrong answers rather than errors, so it cannot be left for later.
-- The runtime of a program with threads does not link: something of `runtime/pprof` is missing.
-- Deep recursion (`examples/writer.hgo`) ends the program without a message, which is perhaps its
-  stack: not looked into.
-- `os.OpenInRoot`, which the HTTP server uses, is missing; it has no place in a browser.
-
 ### A profile for Go, made without running the program (2026-12-17)
 
 - [x] **`Hago.Profile`.** Go inlines a function up to a cost of 80, and one a profile says is
@@ -2114,6 +2099,50 @@ the way, from running each example in Node with it (78 of 128 print the same):
 - [x] **A type hidden in functions without a constraint.** `wrap x = Any x` was refused, since
       each type hidden has to be known; now a function has a copy for each type it hides, itself
       or through what it calls (`examples/existentials-any.hgo`, refused before).
+
+### Pages built with TinyGo, and an Int of 64 bits there (2026-12-18)
+
+- [x] **Why:** Vef's table of rows is 746 KB compressed with brotli, of which 636 are what any Go
+      program has. `wasm-opt` takes 1% off. TinyGo 0.45 makes it 137 KB, as fast in the table's
+      operations (the median of eleven: 1,000 rows made in 61 ms, from 60; 10,000 in 499, from
+      521), and starts in half the time; a build takes some 5 s.
+- [x] **`HAGO_INT=64`:** TinyGo's `int` has 32 bits in WebAssembly, so `Int` as `int` gave wrong
+      answers without a word. Now `Int` can be Go's `int64`, and `Word` its `uint64`, which
+      `CodeGen` writes and the runtime names `rt_Int`: an alias of `int` otherwise, so the Go of
+      a program is what it was. What Go's standard library takes and gives is converted at the
+      call, by the package of the symbol (`standardInt`); another package names Hago's `Int`, as
+      Vef's does by build tags. Tried first and not kept: `rt_Int` for every `int` of the
+      runtime, which moved the conversions to its insides, 1,600 of them.
+- [x] **Checked without TinyGo:** every example is built with `HAGO_INT=64` for `GOARCH=386`,
+      whose `int` has 32 bits too, and run, and prints the same (`examples/int-width.hgo` has
+      Ints beyond them). It found `Word`, reading an `Int`, and an exponent of JSON's.
+- **With TinyGo itself,** in Node, 105 of 130 examples print the same, and Vef's 28 pages pass
+  their browser tests. The others: 7 use files or run
+  other programs, 4 use the HTTP server (`os.OpenInRoot`), 3 recurse
+  deeper than a browser lets any program; and 11 stop threads, whose scope is in the labels Go
+  keeps in each goroutine (`runtime_getProfLabel`), which TinyGo does not have. A table by
+  TinyGo's task (`internal/task.Current`) could do, but a goroutine would have to be given its
+  maker's, which Go does by itself.
+
+### Calls with types between a server and its clients (2026-12-17)
+
+- [x] **`Network.HTTP.Call`:** a record over what each field is, `data Api f = Api {add :: f New
+      Task}`, which a client and the server import. The server fills it with `Answer`s
+      (`Anyone`, `Signed`, `Only`), so one it does not answer does not compile; `callRoutes`
+      makes a `POST /calls/NAME` route of each, which reads JSON at the type the field says and
+      refuses (415) a body that is not `application/json`, so that another site's form cannot
+      make a call. `call` makes one with Go's client; Vef's `ask`, with the browser's. Option A
+      of the analysis of 2026-12-17, after a prototype that ran in a browser.
+- [x] **`deriving (Calls)`** names each call after its field and makes the list of routes, so no
+      name is written twice and no route can be left out (`Hago.Derive`, by the class's internal
+      name, as `Data.Json`'s). The record has to be of one constructor, over one parameter, every
+      field that parameter of two types (`rejected/calls-not-a-record.hgo`).
+- [x] **`()` is JSON:** `[]`, as an empty tuple, for a call that takes nothing.
+- [x] **A program gets the parts of the runtime of the types it has, not of every type of the
+      modules it imports.** A Vef page that imported the module of calls, whose `Response` can
+      hold what a server writes to, got Go's whole HTTP server: 1.22 MB compressed instead of
+      0.81. The Go of data types the program never has is left out too, but the Prelude's, which
+      the runtime may name.
 
 ### Empty lists in a row (2026-12-17)
 

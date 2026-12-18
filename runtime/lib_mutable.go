@@ -62,7 +62,7 @@ func rt_atomicModifyIORef[A, T, B any](r *rt_IORef[A], f func(A) T, fst func(T) 
 type rt_STRef[S, A any] struct{ v A }
 
 // The type parameters are in the order Hago's types first mention them.
-func rt_newSTRef[A, S any](x A) *rt_STRef[S, A]     { return &rt_STRef[S, A]{x} }
+func rt_newSTRef[A, S any](x A) *rt_STRef[S, A]      { return &rt_STRef[S, A]{x} }
 func rt_readSTRef[S, A any](r *rt_STRef[S, A]) A     { return r.v }
 func rt_writeSTRef[S, A any](r *rt_STRef[S, A], x A) { r.v = x }
 
@@ -87,13 +87,13 @@ type rt_MVector[S, A any] struct {
 // An index outside the vector ends the program, as it does in Go: the index
 // comes from the algorithm, and a vector read out of its bounds is a bug in
 // it, which no result could repair.
-func rt_mvecCheck(i, n int) {
+func rt_mvecCheck(i, n rt_Int) {
 	if i < 0 || i >= n {
 		panic(rt_fmt.Sprintf("index out of range: %d, in a vector of length %d", i, n))
 	}
 }
 
-func rt_mvecReplicate[A, S any](shared bool, n int, x A) *rt_MVector[S, A] {
+func rt_mvecReplicate[A, S any](shared bool, n rt_Int, x A) *rt_MVector[S, A] {
 	xs := make([]A, max(n, 0))
 	for i := range xs {
 		xs[i] = x
@@ -101,28 +101,28 @@ func rt_mvecReplicate[A, S any](shared bool, n int, x A) *rt_MVector[S, A] {
 	return &rt_MVector[S, A]{xs, rt_newLock(shared)}
 }
 
-func rt_mvecGenerate[A, S any](shared bool, n int, f func(int) A) *rt_MVector[S, A] {
+func rt_mvecGenerate[A, S any](shared bool, n rt_Int, f func(rt_Int) A) *rt_MVector[S, A] {
 	xs := make([]A, max(n, 0))
 	for i := range xs {
-		xs[i] = f(i)
+		xs[i] = f(rt_Int(i))
 	}
 	return &rt_MVector[S, A]{xs, rt_newLock(shared)}
 }
 
-func rt_mvecLength[S, A any](v *rt_MVector[S, A]) int { return len(v.xs) }
+func rt_mvecLength[S, A any](v *rt_MVector[S, A]) rt_Int { return rt_Int(len(v.xs)) }
 
 // Reading and writing have a path small enough for Go to inline, taken
 // when there is no lock and the index is in range (uint(i) < len is both
 // tests, and Go then checks nothing more), and the rest apart.
-func rt_mvecRead[S, A any](v *rt_MVector[S, A], i int) A {
+func rt_mvecRead[S, A any](v *rt_MVector[S, A], i rt_Int) A {
 	if v.mu == nil && uint(i) < uint(len(v.xs)) {
 		return v.xs[i]
 	}
 	return rt_mvecReadSlow(v, i)
 }
 
-func rt_mvecReadSlow[S, A any](v *rt_MVector[S, A], i int) A {
-	rt_mvecCheck(i, len(v.xs))
+func rt_mvecReadSlow[S, A any](v *rt_MVector[S, A], i rt_Int) A {
+	rt_mvecCheck(i, rt_Int(len(v.xs)))
 	if v.mu == nil {
 		return v.xs[i]
 	}
@@ -132,15 +132,15 @@ func rt_mvecReadSlow[S, A any](v *rt_MVector[S, A], i int) A {
 	return x
 }
 
-func rt_mvecReadMaybe[S, A any](v *rt_MVector[S, A], i int) (A, error) {
-	if i < 0 || i >= len(v.xs) {
+func rt_mvecReadMaybe[S, A any](v *rt_MVector[S, A], i rt_Int) (A, error) {
+	if i < 0 || i >= rt_Int(len(v.xs)) {
 		var zero A
 		return zero, rt_outOfRange
 	}
 	return rt_mvecRead(v, i), nil
 }
 
-func rt_mvecWrite[S, A any](v *rt_MVector[S, A], i int, x A) {
+func rt_mvecWrite[S, A any](v *rt_MVector[S, A], i rt_Int, x A) {
 	if v.mu == nil && uint(i) < uint(len(v.xs)) {
 		v.xs[i] = x
 		return
@@ -148,8 +148,8 @@ func rt_mvecWrite[S, A any](v *rt_MVector[S, A], i int, x A) {
 	rt_mvecWriteSlow(v, i, x)
 }
 
-func rt_mvecWriteSlow[S, A any](v *rt_MVector[S, A], i int, x A) {
-	rt_mvecCheck(i, len(v.xs))
+func rt_mvecWriteSlow[S, A any](v *rt_MVector[S, A], i rt_Int, x A) {
+	rt_mvecCheck(i, rt_Int(len(v.xs)))
 	if v.mu == nil {
 		v.xs[i] = x
 		return
@@ -159,8 +159,8 @@ func rt_mvecWriteSlow[S, A any](v *rt_MVector[S, A], i int, x A) {
 	v.mu.Unlock()
 }
 
-func rt_mvecModify[S, A any](v *rt_MVector[S, A], f func(A) A, i int) {
-	rt_mvecCheck(i, len(v.xs))
+func rt_mvecModify[S, A any](v *rt_MVector[S, A], f func(A) A, i rt_Int) {
+	rt_mvecCheck(i, rt_Int(len(v.xs)))
 	if v.mu == nil {
 		v.xs[i] = f(v.xs[i])
 		return
@@ -170,9 +170,9 @@ func rt_mvecModify[S, A any](v *rt_MVector[S, A], f func(A) A, i int) {
 	v.xs[i] = f(v.xs[i])
 }
 
-func rt_mvecSwap[S, A any](v *rt_MVector[S, A], i, j int) {
-	rt_mvecCheck(i, len(v.xs))
-	rt_mvecCheck(j, len(v.xs))
+func rt_mvecSwap[S, A any](v *rt_MVector[S, A], i, j rt_Int) {
+	rt_mvecCheck(i, rt_Int(len(v.xs)))
+	rt_mvecCheck(j, rt_Int(len(v.xs)))
 	if v.mu != nil {
 		v.mu.Lock()
 		defer v.mu.Unlock()
@@ -262,10 +262,10 @@ func rt_tableDelete[S any, K comparable, V any](t *rt_HashTable[S, K, V], k K) {
 	t.unlock()
 }
 
-func rt_tableSize[S any, K comparable, V any](t *rt_HashTable[S, K, V]) int {
+func rt_tableSize[S any, K comparable, V any](t *rt_HashTable[S, K, V]) rt_Int {
 	m := t.m.(map[K]V)
 	t.lock()
-	n := len(m)
+	n := rt_Int(len(m))
 	t.unlock()
 	return n
 }

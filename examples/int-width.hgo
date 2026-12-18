@@ -1,0 +1,33 @@
+module Main where
+
+-- An Int has 64 bits wherever the program runs: check.sh runs this one where
+-- Go's int has 32 too (HAGO_INT=64).
+
+import Data.Bits
+import Data.Json
+import qualified Data.Map as Map
+import qualified Data.Time as Time
+import qualified Data.Vector as V
+import Data.Word
+import System.Random
+
+data Event = Event {at :: Int, name :: String}
+  deriving (Show, ToJson, FromJson)
+
+big :: Int
+big = 1795000000123
+
+main :: IO ()
+main = do
+  print (big, -big, big * 1000, big `div` 7, big `mod` 7, -big `div` 7, -big `mod` 7)
+  print (read "1795000000123" == Just big, read "[1,-9000000000]" :: Maybe [Int])
+  print (decode "{\"at\": 1795000000123, \"name\": \"now\"}" :: Either String Event)
+  putStrLn (encode (Event big "now"))
+  print (toInteger big * toInteger big, fromIntegral (toInteger big) == big)
+  print (truncate (fromIntegral big / 3 :: Double) :: Int, round (3.0e12 :: Double) :: Int)
+  print (take 3 [big ..], [big, big + 2 .. big + 5], sum [big .. big + 3])
+  print (shiftL 1 40 :: Int, testBit big 40, popCount big, big .&. 0x7FFFFFFF00000000)
+  print (Map.toList (Map.fromListWith (+) [(big, 1), (big + 1, 2), (big, 3 :: Int)]))
+  print (V.toList (V.map (+ big) (V.fromList [1, 2, 3])))
+  print (Time.utc (Time.fromUnix 4102444800))
+  print (fst (randomR (0, big) (mkStdGen 5000000000)), maxBound :: Word)

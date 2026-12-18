@@ -1329,7 +1329,7 @@ readNumber number d s = case lexToken s of
       x <- number (sign ++ pack t)
       pure (x, rest)
 
-foreign import go "strconv.Atoi" goAtoi :: String -> Either String Int
+foreign import go "rt_atoi" goAtoi :: String -> Either String Int
 foreign import go "strconv.ParseFloat" goParseFloat :: String -> Int -> Either String Double
 foreign import go "rt_readLiteral" goUnquote :: String -> Either String String
 

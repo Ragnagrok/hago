@@ -102,6 +102,7 @@ libraryModules = M.fromList
   , ("System.Process", $(embedFile "lib/System/Process.hgo"))
   , ("Network.HTTP", $(embedFile "lib/Network/HTTP.hgo"))
   , ("Network.HTTP.Server", $(embedFile "lib/Network/HTTP/Server.hgo"))
+  , ("Network.HTTP.Call", $(embedFile "lib/Network/HTTP/Call.hgo"))
   , ("Data.String", $(embedFile "lib/Data/String.hgo"))
   , ("Data.Array", $(embedFile "lib/Data/Array.hgo"))
   , ("Data.Char", $(embedFile "lib/Data/Char.hgo"))
@@ -345,9 +346,10 @@ compileFile dirs file = do
   either (const (pure ())) (warn dirs file) checked
   cwd <- getCurrentDirectory
   optimise <- (/= Just "0") <$> lookupEnv "HAGO_OPTIMISE"
+  int64 <- int64Wanted
   wasm <- (`elem` [Just "js", Just "wasip1"]) <$> lookupEnv "GOOS"
   let target source = if wasm then source {goText = withoutExec (goText source)} else source
-  either (fmap Left . quoteSource) (pure . Right . target) (checked >>= generateProgram optimise (sourceLines cwd) file)
+  either (fmap Left . quoteSource) (pure . Right . target) (checked >>= generateProgram optimise int64 (sourceLines cwd) file)
 
 -- | The Go of a program for WebAssembly, which cannot start itself again:
 -- there syscall.Exec does not exist, so what calls it would not compile.
@@ -582,10 +584,11 @@ compileTests compiled tests source = locateEmbeds compiled >>= either (pure . Le
     compileWith ifaces = do
       cwd <- getCurrentDirectory
       optimise <- (/= Just "0") <$> lookupEnv "HAGO_OPTIMISE"
+      int64 <- int64Wanted
       let result = do
             m <- parseModule "<tests>" source
             ifMain <- compileModule (mconcat (map snd ifaces)) ("<tests>", m)
-            generateProgram optimise (sourceLines cwd) "<tests>" ([(n, eachTime (ifChecked i)) | (n, i) <- ifaces] ++ [("Main", ifChecked ifMain)])
+            generateProgram optimise int64 (sourceLines cwd) "<tests>" ([(n, eachTime (ifChecked i)) | (n, i) <- ifaces] ++ [("Main", ifChecked ifMain)])
       case result of
         Right _ -> warnDebug [(n, ifChecked i) | (n, i) <- ifaces]
         Left _ -> pure ()
@@ -615,11 +618,16 @@ duplicateInstances file checked =
 -- functions and constants stay where they are, lists are not fused into
 -- loops and maps are not built in place. What makes a call at the end a
 -- loop stays, since without it a program may run out of stack.
-generateProgram :: Bool -> Lines -> FilePath -> [(Name, Checked)] -> Either String GoSource
-generateProgram optimise lns file modules = do
+generateProgram :: Bool -> Bool -> Lines -> FilePath -> [(Name, Checked)] -> Either String GoSource
+generateProgram optimise int64 lns file modules = do
   prog <- specializeProgram file modules
   let passes = if optimise then floatStatics . liftLocals . inlineSmall . etaValues else uniqueBinders
-  pure (uncurry GoSource (generate optimise runtime lns (reachableFromMain (tailBools (passes (eraseNewtypes prog))))))
+  pure (uncurry GoSource (generate optimise int64 runtime lns (reachableFromMain (tailBools (passes (eraseNewtypes prog))))))
+
+-- | Whether Int is to be Go's int64 and not its int (HAGO_INT=64), for a
+-- compiler whose int has 32 bits: TinyGo, in WebAssembly.
+int64Wanted :: IO Bool
+int64Wanted = (== Just "64") <$> lookupEnv "HAGO_INT"
 
 -- | A program in Go, without the contents of the files it embeds: the
 -- variables they go in, and where each file is.

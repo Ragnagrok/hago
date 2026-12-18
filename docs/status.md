@@ -93,7 +93,9 @@ added since, what fits a strict language compiled by specialisation.
 - HTTP: a client (`Network.HTTP`), and a server over Go's `net/http` (`Network.HTTP.Server`),
   with the routes of Go 1.22, files, streams, limits by default, handlers that are functions and
   stop when who asked goes away, and tests without a network
-  ([HTTP servers](guide/17-http-servers.md)).
+  ([HTTP servers](guide/17-http-servers.md)); and calls with types between a server and its
+  clients, a record of them that both import, with who may make each
+  ([Calls with types](guide/17-http-servers.md#calls-with-types)).
 - From Go's runtime: symbols compared by pointer (`Data.Symbol`), functions that remember their
   results only while they are in use (`Data.Memo`), and profiles of the processor's time, which
   `hago run` also builds for ([Profiles](guide/16-performance.md#profiles)).

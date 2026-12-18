@@ -1,0 +1,9 @@
+200 []
+401 add needs a user signed in
+403 add is not for this user
+200 {"type":"Right","value":{"title":"Learn Hago","done":false}}
+200 {"type":"Left","value":"a task needs a title"}
+400 not what add takes: expected a string, not a number
+415 a call's body is JSON, sent as application/json
+Right [Task {title = "Learn Hago", done = False}]
+Left (Refused 401 "add needs a user signed in")

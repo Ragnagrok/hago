@@ -168,7 +168,7 @@ func rt_runThread(body func()) {
 	body()
 }
 
-func rt_threadDelay(micros int) {
+func rt_threadDelay(micros rt_Int) {
 	s := rt_listen()
 	if s == nil {
 		rt_time.Sleep(rt_micros(micros))
@@ -184,7 +184,7 @@ func rt_threadDelay(micros int) {
 }
 
 // So many microseconds, or as many as a Duration holds.
-func rt_micros(n int) rt_time.Duration {
+func rt_micros(n rt_Int) rt_time.Duration {
 	return rt_time.Duration(min(n, (1<<63-1)/1000)) * rt_time.Microsecond
 }
 
@@ -501,7 +501,7 @@ func rt_under[A any](s *rt_scope, m *rt_thunk[IO[A]]) (a A, stopped bool) {
 
 // System.Timeout: as Haskell's, no limit if it is negative, and at 0 the
 // action does not start.
-func rt_timeout[A any](micros int, m *rt_thunk[IO[A]]) (a A, err error) {
+func rt_timeout[A any](micros rt_Int, m *rt_thunk[IO[A]]) (a A, err error) {
 	if micros < 0 {
 		return rt_run(m.force()), nil
 	}
@@ -741,7 +741,7 @@ func (r *rt_stdinReader) Read(p []byte) (int, error) {
 	return n, got.err
 }
 
-func rt_numCapabilities() int { return rt_runtime.GOMAXPROCS(0) }
+func rt_numCapabilities() rt_Int { return rt_Int(rt_runtime.GOMAXPROCS(0)) }
 
 // An MVar is a box that is empty or holds one value. Taking from an empty
 // one, or putting into a full one, waits.
@@ -889,7 +889,7 @@ func rt_tryPutMVar[T any](m *rt_MVar[T], v T) bool {
 // for a receive), and closing one tells the receivers nothing more will come.
 type rt_Channel[T any] chan T
 
-func rt_newChannel[T any](size int) rt_Channel[T] {
+func rt_newChannel[T any](size rt_Int) rt_Channel[T] {
 	if size < 0 {
 		panic("newChannel: a negative size")
 	}
@@ -990,7 +990,7 @@ func rt_onSend[B, A any](c rt_Channel[B], v B, sent IO[A]) rt_Case[A] {
 	}
 }
 
-func rt_after[A any](micros int, then IO[A]) rt_Case[A] {
+func rt_after[A any](micros rt_Int, then IO[A]) rt_Case[A] {
 	timer := rt_time.After(rt_micros(micros))
 	return rt_Case[A]{
 		rt_reflect.SelectCase{Dir: rt_reflect.SelectRecv, Chan: rt_reflect.ValueOf(timer)},

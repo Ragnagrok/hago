@@ -422,7 +422,7 @@ release notes and from `$GOROOT/api`; the newest was tested with a program on 1.
 | --- | --- | --- |
 | `//line file:line` directives | Always; relative paths in 1.27 | **Done**: every line of the Go says which definition it comes from, and each statement of a `do` its line. A failure says `at shop.hgo:12` (an `error`, with the column), and a `pprof` profile points at the `.hgo`. |
 | `//go:embed` | 1.16 | **Done**: `foreign import go embed "logo.png" logo :: ByteString`, or a `String`, or a list of paths and contents for a directory or a pattern, with Go's rules on which files. The contents go in the generated Go, so it stays one file. |
-| WebAssembly: `js/wasm`, `wasip1`, `go:wasmexport` | 1.11; 1.21; 1.24 | **Done** for programs: web pages with Vef, in Elm's style, and Hög's games ([In a browser](guide/12-calling-go.md#in-a-browser)). Hago as a module that exports functions waits for `foreign export`. |
+| WebAssembly: `js/wasm`, `wasip1`, `go:wasmexport` | 1.11; 1.21; 1.24 | **Done** for programs: web pages with Vef, in Elm's style, and Hög's games, and with TinyGo, a fifth of the size ([In a browser](guide/12-calling-go.md#in-a-browser)). Hago as a module that exports functions waits for `foreign export`. |
 | 47 platforms with `GOOS`/`GOARCH` | — | Cross compiling as it is: the variables, given to `hago build`, or to `go build` on the Go it writes. A `--target` of `hago build` would add nothing (decided 2026-12-16). |
 | `go fix` with modernisers | 1.26 | Run on the generated Go, it points out old constructions (a lint of the generator). |
 | `tool` and `toolchain` directives in `go.mod` | 1.24; 1.21 | A Hago project with a `go.mod` could fix the version of Go and bring `hago` as a tool. |
@@ -453,7 +453,7 @@ those.
 | Time | `time` | `time` | **yes**: `Data.Time` | — |
 | Files and directories | `directory`, `filepath` | `os`, `io/fs`, `os.Root` (1.24), `path/filepath` | **yes**: `System.IO`, `System.Directory`, `System.FilePath` | `os.Root` for safe access under a directory. |
 | Processes | `process` | `os/exec` | **yes**: `readProcess` | — |
-| HTTP | `http-client`, `warp`, `servant` | `net/http` (routes with a method and wildcards, 1.22) | **yes**: `Network.HTTP`, and `Network.HTTP.Server`, with 1.22's routes, handlers that are functions, limits by default and tests without a network | Routes are not checked by their types, as `servant`'s are. No WebSockets. |
+| HTTP | `http-client`, `warp`, `servant` | `net/http` (routes with a method and wildcards, 1.22) | **yes**: `Network.HTTP`, and `Network.HTTP.Server`, with 1.22's routes, handlers that are functions, limits by default and tests without a network; calls with types between a server and its clients (`Network.HTTP.Call`), a record of them, as tRPC's | Routes written by hand are not checked by their types, as `servant`'s are; calls are. No WebSockets. |
 | Logging | `katip`, `co-log` | `log/slog` | **no** | A direct wrapper. |
 | Cryptography and hashes | `crypton`, `hashable` | `crypto/*`, `hash/*` | **partly**: SHA, base64, hex | HMAC and Ed25519 are direct wrappers. |
 | Identifiers | `uuid` | `uuid` (1.27) | **no** | A direct wrapper. |

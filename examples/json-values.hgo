@@ -145,3 +145,6 @@ main = do
   print (decode "\"\\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\uD83D\\uDE00\"" :: Either String String)
   putStrLn (encode (Time.utc (Time.fromUnix 0)))
   print (fmap Time.utc (decode "\"2026-12-16T09:30:00.25-03:00\""))
+  -- () is an empty array
+  putStrLn (encode ((), [()]))
+  print (decode "[]" :: Either String (), decode "{}" :: Either String ())

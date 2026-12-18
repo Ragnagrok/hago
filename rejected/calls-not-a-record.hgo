@@ -1,0 +1,7 @@
+-- expects: Calls is for a record of one constructor, over one type parameter, whose every field is that parameter of two types
+import Network.HTTP.Call
+
+data Api f = Api {tasks :: f () [String], count :: Int} deriving (Calls)
+
+main :: IO ()
+main = pure ()

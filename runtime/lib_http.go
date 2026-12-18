@@ -101,7 +101,7 @@ func rt_httpHeaderList[P any](h rt_http.Header, host string, pair func(string, s
 func rt_httpSameName(a, b string) bool { return rt_strings.EqualFold(a, b) }
 
 // A request, and what mk makes of its answer, with the whole body.
-func rt_httpDo[P, R any](method, url string, headers List[P], name, value func(P) string, body string, pair func(string, string) P, mk func(int, List[P], string) R) (R, error) {
+func rt_httpDo[P, R any](method, url string, headers List[P], name, value func(P) string, body string, pair func(string, string) P, mk func(rt_Int, List[P], string) R) (R, error) {
 	ctx := rt_scoped(rt_context.Background())
 	var none R
 	q, err := rt_http.NewRequestWithContext(ctx, method, url, rt_strings.NewReader(body))
@@ -123,5 +123,5 @@ func rt_httpDo[P, R any](method, url string, headers List[P], name, value func(P
 		rt_stopIfEnded(ctx)
 		return none, err
 	}
-	return mk(r.StatusCode, rt_httpHeaderList(r.Header, "", pair), rt_httpText(b)), nil
+	return mk(rt_Int(r.StatusCode), rt_httpHeaderList(r.Header, "", pair), rt_httpText(b)), nil
 }

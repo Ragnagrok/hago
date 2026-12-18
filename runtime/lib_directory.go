@@ -163,12 +163,12 @@ func rt_copyFile(from, to string) error {
 	return err
 }
 
-func rt_getFileSize(path string) (int, error) {
+func rt_getFileSize(path string) (rt_Int, error) {
 	info, err := rt_os.Stat(path)
 	if err != nil {
 		return 0, err
 	}
-	return int(info.Size()), nil
+	return rt_Int(info.Size()), nil
 }
 
 func rt_getModificationTime(path string) (rt_time.Time, error) {

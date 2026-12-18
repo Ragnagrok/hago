@@ -347,9 +347,9 @@ func (n *rt_jsonNode) after(i int) int {
 	return i + 1
 }
 
-func rt_jsonKind(at rt_JsonAt) int { return int(at.node().kind) }
+func rt_jsonKind(at rt_JsonAt) rt_Int { return rt_Int(at.node().kind) }
 
-func rt_jsonPlace(at rt_JsonAt) int { return at.i }
+func rt_jsonPlace(at rt_JsonAt) rt_Int { return rt_Int(at.i) }
 
 // A number's text, or a string's as it is written.
 func rt_jsonText(at rt_JsonAt) string { n := at.node(); return at.doc.text[n.start:n.end] }
@@ -395,11 +395,11 @@ func rt_jsonStringAt(at rt_JsonAt) string {
 // one after a value; at the end, the place is the array's or object's end.
 func rt_jsonFirst(at rt_JsonAt) rt_JsonAt { return rt_JsonAt{at.doc, at.i + 1} }
 func rt_jsonNext(at rt_JsonAt) rt_JsonAt  { return rt_JsonAt{at.doc, at.node().after(at.i)} }
-func rt_jsonEnd(at rt_JsonAt) int         { return at.node().end }
+func rt_jsonEnd(at rt_JsonAt) rt_Int      { return rt_Int(at.node().end) }
 
 // The value of an object's key, the last one if it is there more than once,
 // or -1.
-func rt_jsonFind(key string, at rt_JsonAt) int {
+func rt_jsonFind(key string, at rt_JsonAt) rt_Int {
 	nodes, found := at.doc.nodes, -1
 	for i, end := at.i+1, at.node().end; i < end; {
 		k := &nodes[i]
@@ -408,13 +408,14 @@ func rt_jsonFind(key string, at rt_JsonAt) int {
 		}
 		i = nodes[i+1].after(i + 1)
 	}
-	return found
+	return rt_Int(found)
 }
 
-func rt_jsonGo(i int, at rt_JsonAt) rt_JsonAt { return rt_JsonAt{at.doc, i} }
+func rt_jsonGo(i rt_Int, at rt_JsonAt) rt_JsonAt { return rt_JsonAt{at.doc, int(i)} }
 
 // Where a value is in its document, as jq writes it: .users[3].age.
-func rt_jsonPath(place int, at rt_JsonAt) string {
+func rt_jsonPath(placed rt_Int, at rt_JsonAt) string {
+	place := int(placed)
 	var sb rt_strings.Builder
 	for i := 0; i < place; {
 		n := rt_JsonAt{at.doc, i}
@@ -455,15 +456,15 @@ func rt_jsonIsName(s string) bool {
 }
 
 // How many elements an array has, and room for them.
-func rt_jsonCount(at rt_JsonAt) int {
+func rt_jsonCount(at rt_JsonAt) rt_Int {
 	n := 0
 	for i, end := at.i+1, at.node().end; i < end; n++ {
 		i = at.doc.nodes[i].after(i)
 	}
-	return n
+	return rt_Int(n)
 }
 
-func rt_jsonRoom[T any](n int) []T { return make([]T, 0, n) }
+func rt_jsonRoom[T any](n rt_Int) []T { return make([]T, 0, n) }
 
 // One more element, for the array being read, which nothing else sees yet.
 func rt_jsonPush[T any](x T, v []T) []T { return append(v, x) }
@@ -495,7 +496,7 @@ func rt_jsonWhole(s string) (string, error) {
 	sign, digits, exp, err := rt_jsonParts(s)
 	switch {
 	case err == nil && exp >= 0 && exp <= 9999:
-		return sign + digits + rt_strings.Repeat("0", exp), nil
+		return sign + digits + rt_strings.Repeat("0", int(exp)), nil
 	case exp < 0:
 		return "", rt_errors.New("expected a whole number, not " + rt_jsonShort(s))
 	}
@@ -517,12 +518,12 @@ func rt_jsonShort(s string) string {
 // A number as a sign, digits without zeros at either end, and how many
 // places they are moved by: 1.50 is 15 and -1. Two that are equal have the
 // same parts, and zero, with a sign too, is 0 and 0.
-func rt_jsonParts(s string) (sign, digits string, exp int, err error) {
+func rt_jsonParts(s string) (sign, digits string, exp int64, err error) {
 	if s[0] == '-' {
 		sign, s = "-", s[1:]
 	}
 	if e := rt_strings.IndexAny(s, "eE"); e >= 0 {
-		exp, err = rt_strconv.Atoi(s[e+1:])
+		exp, err = rt_strconv.ParseInt(s[e+1:], 10, 64)
 		exp = min(max(exp, -1<<40), 1<<40)
 		s = s[:e]
 	}
@@ -533,7 +534,7 @@ func rt_jsonParts(s string) (sign, digits string, exp int, err error) {
 	}
 	n := len(digits)
 	digits = rt_strings.TrimRight(digits, "0")
-	return sign, digits, exp - len(fraction) + n - len(digits), err
+	return sign, digits, exp + int64(n-len(fraction)-len(digits)), err
 }
 
 func rt_jsonSameNumber(a, b string) bool {
@@ -608,11 +609,11 @@ func rt_jsonOut(b []byte) string { return rt_unsafe.String(rt_unsafe.SliceData(b
 
 func rt_jsonPut(s string, b []byte) []byte { return append(b, s...) }
 
-func rt_jsonPutInt(n int, b []byte) []byte { return rt_strconv.AppendInt(b, int64(n), 10) }
+func rt_jsonPutInt(n rt_Int, b []byte) []byte { return rt_strconv.AppendInt(b, int64(n), 10) }
 
 // A number as JavaScript and Go write it, the shortest that reads back as
 // the same double (bits 64) or float (32), or null if it is not finite.
-func rt_jsonPutDouble(bits int, x float64, b []byte) []byte {
+func rt_jsonPutDouble(bits rt_Int, x float64, b []byte) []byte {
 	a := rt_math.Abs(x)
 	if !(a <= rt_math.MaxFloat64) {
 		return append(b, "null"...)
@@ -622,9 +623,9 @@ func rt_jsonPutDouble(bits int, x float64, b []byte) []byte {
 		least, most = float64(float32(least)), float64(float32(most))
 	}
 	if a == 0 || a >= least && a < most {
-		return rt_strconv.AppendFloat(b, x, 'f', -1, bits)
+		return rt_strconv.AppendFloat(b, x, 'f', -1, int(bits))
 	}
-	b = rt_strconv.AppendFloat(b, x, 'e', -1, bits)
+	b = rt_strconv.AppendFloat(b, x, 'e', -1, int(bits))
 	// 1e-07 is 1e-7
 	if n := len(b); b[n-4] == 'e' && b[n-2] == '0' {
 		b[n-2] = b[n-1]

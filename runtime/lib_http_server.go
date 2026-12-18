@@ -115,7 +115,7 @@ func rt_httpGoRequest(o *rt_httpOrigin, method, url string, host *rt_thunk[strin
 
 // What found makes of the handler of the route that takes a request, or own
 // of the mux's answer.
-func rt_httpFind[H, A, P any](m *rt_httpMux[H], o *rt_httpOrigin, method, url string, host *rt_thunk[string], pair func(string, string) P, found func(H, *rt_httpOrigin) A, own func(int, List[P], string) A) A {
+func rt_httpFind[H, A, P any](m *rt_httpMux[H], o *rt_httpOrigin, method, url string, host *rt_thunk[string], pair func(string, string) P, found func(H, *rt_httpOrigin) A, own func(rt_Int, List[P], string) A) A {
 	w := &rt_httpRecorder{header: rt_http.Header{}}
 	r, err := rt_httpGoRequest(o, method, url, host)
 	if err != nil {
@@ -123,7 +123,7 @@ func rt_httpFind[H, A, P any](m *rt_httpMux[H], o *rt_httpOrigin, method, url st
 	} else if h, ok := m.pick(&rt_httpExchange{w: w, r: r}); ok {
 		return found(h, &rt_httpOrigin{r, o})
 	}
-	return own(w.status, rt_httpHeaderList(w.header, "", pair), string(w.body))
+	return own(rt_Int(w.status), rt_httpHeaderList(w.header, "", pair), string(w.body))
 }
 
 // The part of the path that a route's {name} took. Go gives "" for a name
@@ -258,14 +258,14 @@ func rt_httpCookie(name, line string) (string, error) {
 	return "", rt_httpMissing
 }
 
-func rt_httpSetCookie(name, value, path string, maxAge int, aged, secure, httpOnly bool, sameSite int) string {
+func rt_httpSetCookie(name, value, path string, maxAge rt_Int, aged, secure, httpOnly bool, sameSite rt_Int) string {
 	if !rt_httpIsToken(name) {
 		panic("not the name of a cookie: " + rt_showString(name))
 	}
 	c := &rt_http.Cookie{Name: name, Value: rt_httpEscape(value, " \",;\\%"), Path: path, Secure: secure, HttpOnly: httpOnly}
 	if aged {
 		// Go's 0 is no limit, and -1 is Max-Age=0
-		c.MaxAge = maxAge
+		c.MaxAge = int(maxAge)
 		if maxAge <= 0 {
 			c.MaxAge = -1
 		}
@@ -354,15 +354,15 @@ func rt_httpRequest[P, R any](e *rt_httpExchange, pair func(string, string) P, m
 
 // Puts the status and the headers of an answer, and says whether a body goes
 // after them.
-func rt_httpStart[P any](e *rt_httpExchange, status int, headers List[P], name, value func(P) string) bool {
+func rt_httpStart[P any](e *rt_httpExchange, status rt_Int, headers List[P], name, value func(P) string) bool {
 	rt_httpHead(e, status, headers, name, value)
-	e.WriteHeader(status)
+	e.WriteHeader(int(status))
 	return e.r.Method != "HEAD" && status != 204 && status != 304
 }
 
-func rt_httpHead[P any](e *rt_httpExchange, status int, headers List[P], name, value func(P) string) {
+func rt_httpHead[P any](e *rt_httpExchange, status rt_Int, headers List[P], name, value func(P) string) {
 	if status < 200 || status > 999 {
-		panic("not the status of an answer: " + rt_strconv.Itoa(status))
+		panic("not the status of an answer: " + rt_strconv.Itoa(int(status)))
 	}
 	h := e.w.Header()
 	rt_httpSetHeaders(h, headers, name, value)
@@ -372,13 +372,13 @@ func rt_httpHead[P any](e *rt_httpExchange, status int, headers List[P], name, v
 	}
 }
 
-func rt_httpSend[P any](e *rt_httpExchange, status int, headers List[P], name, value func(P) string, body string) {
+func rt_httpSend[P any](e *rt_httpExchange, status rt_Int, headers List[P], name, value func(P) string, body string) {
 	rt_httpHead(e, status, headers, name, value)
 	// Go counts a short one by itself, and would send a long one in chunks
 	if len(body) >= 2048 && status != 204 && status != 304 {
 		e.w.Header()["Content-Length"] = []string{rt_strconv.Itoa(len(body))}
 	}
-	e.WriteHeader(status)
+	e.WriteHeader(int(status))
 	if body != "" && status != 204 && status != 304 {
 		rt_io.WriteString(e.w, body)
 	}
@@ -475,7 +475,7 @@ func rt_httpEmbeddedFiles[P any](dir string, files List[P], name func(P) string,
 	return f
 }
 
-func rt_httpSendFile[P any](e *rt_httpExchange, status int, headers List[P], nameOf, value func(P) string, files *rt_httpFiles, name string) {
+func rt_httpSendFile[P any](e *rt_httpExchange, status rt_Int, headers List[P], nameOf, value func(P) string, files *rt_httpFiles, name string) {
 	content, modified, tag, isDir := files.open(name)
 	if closer, ok := content.(rt_io.Closer); ok {
 		defer closer.Close()
@@ -508,7 +508,7 @@ func rt_httpSendFile[P any](e *rt_httpExchange, status int, headers List[P], nam
 	r := e.r
 	if status != 200 {
 		// a page for an error is sent whole
-		e.status = status
+		e.status = int(status)
 		r = &rt_http.Request{Method: r.Method, Header: rt_http.Header{}}
 	}
 	rt_http.ServeContent(e, r, name, modified, content)
@@ -593,7 +593,7 @@ func rt_httpRecord[P any](method, url string, headers List[P], name, value func(
 	return &rt_httpExchange{w: &rt_httpRecorder{header: rt_http.Header{}}, r: r, stopping: rt_context.Background()}
 }
 
-func rt_httpRecorded[P, R any](e *rt_httpExchange, pair func(string, string) P, mk func(int, List[P], string) R) R {
+func rt_httpRecorded[P, R any](e *rt_httpExchange, pair func(string, string) P, mk func(rt_Int, List[P], string) R) R {
 	e.finish()
 	w := e.w.(*rt_httpRecorder)
 	if e.r.Method == "HEAD" {
@@ -604,7 +604,7 @@ func rt_httpRecorded[P, R any](e *rt_httpExchange, pair func(string, string) P, 
 			delete(w.header, n)
 		}
 	}
-	return mk(w.status, rt_httpHeaderList(w.header, "", pair), rt_httpText(w.body))
+	return mk(rt_Int(w.status), rt_httpHeaderList(w.header, "", pair), rt_httpText(w.body))
 }
 
 // --- the server ---
@@ -642,7 +642,7 @@ var rt_httpStopping = rt_errors.New("the server is stopping")
 // SIGTERM. Then it takes no more requests, and waits for those in progress
 // so long as stop says; those left are cancelled, and have a second to clean up.
 // A second signal ends the program at once, as it does in any other.
-func rt_httpServe(l rt_net.Listener, maxHeader, read, write, idle, stop int, cert, key string, signals bool, handle func(*rt_httpExchange) IO[struct{}]) error {
+func rt_httpServe(l rt_net.Listener, maxHeader, read, write, idle, stop rt_Int, cert, key string, signals bool, handle func(*rt_httpExchange) IO[struct{}]) error {
 	base, cancel := rt_context.WithCancel(rt_context.Background())
 	defer cancel()
 	stopping, begin := rt_context.WithCancelCause(base)
@@ -651,7 +651,7 @@ func rt_httpServe(l rt_net.Listener, maxHeader, read, write, idle, stop int, cer
 		Handler:           s,
 		ReadHeaderTimeout: s.read,
 		IdleTimeout:       rt_httpMicros(idle),
-		MaxHeaderBytes:    maxHeader,
+		MaxHeaderBytes:    int(maxHeader),
 		BaseContext:       func(rt_net.Listener) rt_context.Context { return base },
 	}
 	thread := rt_scoped(rt_context.Background())
@@ -694,7 +694,7 @@ func rt_httpServe(l rt_net.Listener, maxHeader, read, write, idle, stop int, cer
 	return err
 }
 
-func rt_httpMicros(n int) rt_time.Duration { return rt_time.Duration(n) * rt_time.Microsecond }
+func rt_httpMicros(n rt_Int) rt_time.Duration { return rt_time.Duration(n) * rt_time.Microsecond }
 
 func (s *rt_httpServer) ServeHTTP(w rt_http.ResponseWriter, r *rt_http.Request) {
 	s.running.Add(1)
@@ -752,7 +752,7 @@ var rt_httpAnswered = rt_errors.New("answered")
 // so a handler is given a whole request, a client that goes away is noticed
 // whatever the handler does (Go looks for it only after the body), and there
 // is one place for the limit. An error if it was answered here.
-func rt_httpTake[H any](m *rt_httpMux[H], e *rt_httpExchange, limit int) (H, error) {
+func rt_httpTake[H any](m *rt_httpMux[H], e *rt_httpExchange, limit rt_Int) (H, error) {
 	// the deadline stays if the body was not read whole, for what net/http
 	// reads of it afterwards
 	has, limited := e.r.Body != nil && e.r.Body != rt_http.NoBody, e.read > 0
@@ -769,7 +769,7 @@ func rt_httpTake[H any](m *rt_httpMux[H], e *rt_httpExchange, limit int) (H, err
 	}
 	status := 413
 	if e.r.ContentLength <= int64(limit) {
-		status = e.readBody(limit)
+		status = e.readBody(int(limit))
 	}
 	if status == 0 {
 		if limited {
@@ -811,6 +811,6 @@ func (e *rt_httpExchange) readBody(limit int) int {
 }
 
 // A line about a request, for logged.
-func rt_httpLog(method, url string, status int, start rt_time.Time) {
+func rt_httpLog(method, url string, status rt_Int, start rt_time.Time) {
 	rt_fmt.Fprintf(rt_os.Stderr, "%s %s %s %d %.1f ms\n", start.Format("2006-01-02 15:04:05"), method, url, status, float64(rt_time.Since(start).Microseconds())/1000)
 }

@@ -382,7 +382,7 @@ type rt_cancelled struct{}
 func (rt_cancelled) String() string { return "the thread was cancelled" }
 
 // exitWith, at any type: it never returns.
-func rt_exitAny[T any](status int) T { panic(rt_exit{status}) }
+func rt_exitAny[T any](status rt_Int) T { panic(rt_exit{int(status)}) }
 
 func rt_lookupEnv(name string) (string, error) {
 	if v, ok := rt_os.LookupEnv(name); ok {
@@ -476,27 +476,27 @@ var rt_categories = []*rt_unicode.RangeTable{
 	rt_unicode.Cc, rt_unicode.Cf, rt_unicode.Cs, rt_unicode.Co,
 }
 
-func rt_generalCategory(r rune) int {
+func rt_generalCategory(r rune) rt_Int {
 	for i, t := range rt_categories {
 		if rt_unicode.Is(t, r) {
-			return i
+			return rt_Int(i)
 		}
 	}
-	return len(rt_categories)
+	return rt_Int(len(rt_categories))
 }
 
 // Unicode's separators (Z): spaces, and line and paragraph separators.
 func rt_isSeparator(r rune) bool { return rt_unicode.In(r, rt_unicode.Z) }
 
 // The next character of standard input, or -1 at its end.
-func rt_getChar() int {
+func rt_getChar() rt_Int {
 	rt_stdinMu.Lock()
 	defer rt_stdinMu.Unlock()
 	r, _, err := rt_stdin.ReadRune()
 	if err != nil {
 		return -1
 	}
-	return int(r)
+	return rt_Int(r)
 }
 
 // Files, standard input and the command line, called through foreign
@@ -718,35 +718,35 @@ func rt_getProgName() string { return rt_filepath.Base(rt_os.Args[0]) }
 // SplitMix64 (Steele, Lea and Flood, 2014), for System.Random: a generator
 // is its state, the next state adds a constant, and a value is the state
 // mixed. Ints are used as the 64 bits they hold.
-func rt_splitmixStep(s int) int { return int(uint64(s) + 0x9e3779b97f4a7c15) }
+func rt_splitmixStep(s rt_Int) rt_Int { return rt_Int(uint64(s) + 0x9e3779b97f4a7c15) }
 
-func rt_splitmixMix(s int) int {
+func rt_splitmixMix(s rt_Int) rt_Int {
 	z := uint64(s)
 	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
 	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
-	return int(z ^ (z >> 31))
+	return rt_Int(z ^ (z >> 31))
 }
 
 // x mod n, with x read as unsigned, for n > 0.
-func rt_unsignedMod(x, n int) int { return int(uint64(x) % uint64(n)) }
+func rt_unsignedMod(x, n rt_Int) rt_Int { return rt_Int(uint64(x) % uint64(n)) }
 
 // A Double in [0, 1) from the top 53 bits.
-func rt_unitDouble(x int) float64 { return float64(uint64(x)>>11) / (1 << 53) }
+func rt_unitDouble(x rt_Int) float64 { return float64(uint64(x)>>11) / (1 << 53) }
 
 // The generator randomRIO and newStdGen draw from: seeded by the clock, or
 // by HAGO_RANDOM_SEED, which makes a run repeatable. It is stepped
 // atomically, so goroutines that draw at once each get their own number.
 var rt_globalSeed = func() uint64 {
 	if s := rt_os.Getenv("HAGO_RANDOM_SEED"); s != "" {
-		if n, err := rt_strconv.Atoi(s); err == nil {
-			return uint64(rt_splitmixMix(n))
+		if n, err := rt_strconv.ParseInt(s, 10, 64); err == nil {
+			return uint64(rt_splitmixMix(rt_Int(n)))
 		}
 	}
-	return uint64(rt_splitmixMix(int(rt_time.Now().UnixNano())))
+	return uint64(rt_splitmixMix(rt_Int(rt_time.Now().UnixNano())))
 }()
 
-func rt_nextGlobalSeed() int {
-	return rt_splitmixMix(int(rt_atomic.AddUint64(&rt_globalSeed, 0x9e3779b97f4a7c15)))
+func rt_nextGlobalSeed() rt_Int {
+	return rt_splitmixMix(rt_Int(rt_atomic.AddUint64(&rt_globalSeed, 0x9e3779b97f4a7c15)))
 }
 
 func rt_stringList(ss []string) List[string] {
@@ -784,19 +784,20 @@ func rt_dropRune(s string) string {
 	}
 	return ""
 }
+
 // Data.String.span: the bytes the runes at the front that satisfy f take.
-func rt_spanBytes(f func(rune) bool, s string) int {
+func rt_spanBytes(f func(rune) bool, s string) rt_Int {
 	for i, r := range s {
 		if !f(r) {
-			return i
+			return rt_Int(i)
 		}
 	}
-	return len(s)
+	return rt_Int(len(s))
 }
 
-func rt_takeBytes(n int, s string) string { return s[:n] }
+func rt_takeBytes(n rt_Int, s string) string { return s[:n] }
 
-func rt_dropBytes(n int, s string) string { return s[n:] }
+func rt_dropBytes(n rt_Int, s string) string { return s[n:] }
 
 func rt_splitString(s, sep string) List[string] { return rt_stringList(rt_strings.Split(s, sep)) }
 
@@ -819,14 +820,14 @@ func rt_concatStrings(l List[string]) string {
 }
 
 // Haskell's div and mod round towards negative infinity.
-func rt_div(a, b int) int {
+func rt_div(a, b rt_Int) rt_Int {
 	q := a / b
 	if a%b != 0 && (a < 0) != (b < 0) {
 		q--
 	}
 	return q
 }
-func rt_mod(a, b int) int {
+func rt_mod(a, b rt_Int) rt_Int {
 	m := a % b
 	if m != 0 && (m < 0) != (b < 0) {
 		m += b
@@ -864,7 +865,7 @@ func rt_val[T any](x T) T { return x }
 // compile); Go inlines them.
 func rt_floatToDouble(x float32) float64 { return float64(x) }
 func rt_doubleToFloat(x float64) float32 { return float32(x) }
-func rt_intToFloat(x int) float32        { return float32(x) }
+func rt_intToFloat(x rt_Int) float32     { return float32(x) }
 
 // Doubles print as Haskell's show does: the shortest digits that read back as
 // the same number, in fixed notation from 0.1 up to 10^7 and as d.ddde<n>
@@ -915,7 +916,7 @@ func rt_showFloating(x float64, bits int) string {
 
 // Integer: a *big.Int that is never changed once made, so values can be shared.
 
-func rt_integerFromInt(n int) *rt_big.Int { return rt_big.NewInt(int64(n)) }
+func rt_integerFromInt(n rt_Int) *rt_big.Int { return rt_big.NewInt(int64(n)) }
 
 func rt_integerFromString(s string) *rt_big.Int {
 	z, _ := new(rt_big.Int).SetString(s, 10)
@@ -987,9 +988,9 @@ func rt_integerMul(a, b *rt_big.Int) *rt_big.Int  { return new(rt_big.Int).Mul(a
 func rt_integerNeg(a *rt_big.Int) *rt_big.Int     { return new(rt_big.Int).Neg(a) }
 func rt_integerQuot(a, b *rt_big.Int) *rt_big.Int { return new(rt_big.Int).Quo(a, b) }
 func rt_integerRem(a, b *rt_big.Int) *rt_big.Int  { return new(rt_big.Int).Rem(a, b) }
-func rt_integerCompare(a, b *rt_big.Int) int      { return a.Cmp(b) }
+func rt_integerCompare(a, b *rt_big.Int) rt_Int   { return rt_Int(a.Cmp(b)) }
 func rt_integerShow(a *rt_big.Int) string         { return a.String() }
-func rt_integerToInt(a *rt_big.Int) int           { return int(a.Int64()) }
+func rt_integerToInt(a *rt_big.Int) rt_Int        { return rt_Int(a.Int64()) }
 
 func rt_integerToDouble(a *rt_big.Int) float64 {
 	f, _ := new(rt_big.Float).SetInt(a).Float64()
@@ -1028,27 +1029,27 @@ func rt_vecToList[T any](v []T) List[T] {
 	return l
 }
 
-func rt_vecLength[T any](v []T) int { return len(v) }
+func rt_vecLength[T any](v []T) rt_Int { return rt_Int(len(v)) }
 
 var rt_outOfRange = rt_fmt.Errorf("out of range")
 
-func rt_vecIndex[T any](v []T, i int) (T, error) {
-	if i < 0 || i >= len(v) {
+func rt_vecIndex[T any](v []T, i rt_Int) (T, error) {
+	if i < 0 || i >= rt_Int(len(v)) {
 		var zero T
 		return zero, rt_outOfRange
 	}
 	return v[i], nil
 }
 
-func rt_vecGenerate[T any](n int, f func(int) T) []T {
+func rt_vecGenerate[T any](n rt_Int, f func(rt_Int) T) []T {
 	v := make([]T, max(n, 0))
 	for i := range v {
-		v[i] = f(i)
+		v[i] = f(rt_Int(i))
 	}
 	return v
 }
 
-func rt_vecReplicate[T any](n int, x T) []T {
+func rt_vecReplicate[T any](n rt_Int, x T) []T {
 	v := make([]T, max(n, 0))
 	for i := range v {
 		v[i] = x
@@ -1064,10 +1065,10 @@ func rt_vecMap[A, B any](f func(A) B, v []A) []B {
 	return w
 }
 
-func rt_vecImap[A, B any](f func(int, A) B, v []A) []B {
+func rt_vecImap[A, B any](f func(rt_Int, A) B, v []A) []B {
 	w := make([]B, len(v))
 	for i, x := range v {
-		w[i] = f(i, x)
+		w[i] = f(rt_Int(i), x)
 	}
 	return w
 }
@@ -1103,9 +1104,9 @@ func rt_vecConcat[T any](vs List[[]T]) []T {
 
 // The n elements from i on, or as many as there are. The slice shares the
 // array, which nothing ever changes.
-func rt_vecSlice[T any](i, n int, v []T) []T {
-	i = min(max(i, 0), len(v))
-	return v[i:min(i+max(n, 0), len(v))]
+func rt_vecSlice[T any](i, n rt_Int, v []T) []T {
+	i = min(max(i, 0), rt_Int(len(v)))
+	return v[i:min(i+max(n, 0), rt_Int(len(v)))]
 }
 
 func rt_vecReverse[T any](v []T) []T {
@@ -1146,16 +1147,16 @@ func rt_vecFromIter[T any](s rt_iter.Seq[T]) []T { return rt_slices.Collect(s) }
 // one by one to a function of the consumer's, which says whether it wants
 // more. Each stage of a pipeline is one function; no value is allocated per
 // element. Consuming an Iter twice computes it twice.
-func rt_iterFrom(n int) rt_iter.Seq[int] {
-	return func(yield func(int) bool) {
+func rt_iterFrom(n rt_Int) rt_iter.Seq[rt_Int] {
+	return func(yield func(rt_Int) bool) {
 		for i := n; yield(i); i++ {
 		}
 	}
 }
 
 // From a to b, both included.
-func rt_iterRange(a, b int) rt_iter.Seq[int] {
-	return func(yield func(int) bool) {
+func rt_iterRange(a, b rt_Int) rt_iter.Seq[rt_Int] {
+	return func(yield func(rt_Int) bool) {
 		for i := a; i <= b && yield(i); i++ {
 		}
 	}
@@ -1239,12 +1240,12 @@ func rt_iterDropWhile[T any](p func(T) bool, s rt_iter.Seq[T]) rt_iter.Seq[T] {
 	}
 }
 
-func rt_iterTake[T any](n int, s rt_iter.Seq[T]) rt_iter.Seq[T] {
+func rt_iterTake[T any](n rt_Int, s rt_iter.Seq[T]) rt_iter.Seq[T] {
 	return func(yield func(T) bool) {
 		if n <= 0 {
 			return
 		}
-		i := 0
+		i := rt_Int(0)
 		for x := range s {
 			i++
 			if !yield(x) || i >= n {
@@ -1254,9 +1255,9 @@ func rt_iterTake[T any](n int, s rt_iter.Seq[T]) rt_iter.Seq[T] {
 	}
 }
 
-func rt_iterDrop[T any](n int, s rt_iter.Seq[T]) rt_iter.Seq[T] {
+func rt_iterDrop[T any](n rt_Int, s rt_iter.Seq[T]) rt_iter.Seq[T] {
 	return func(yield func(T) bool) {
-		i := 0
+		i := rt_Int(0)
 		for x := range s {
 			i++
 			if i > n && !yield(x) {
@@ -1376,7 +1377,7 @@ func rt_ratMake(n, d *rt_big.Int) *rt_big.Rat {
 	return new(rt_big.Rat).SetFrac(n, d)
 }
 
-func rt_ratFromInt(n int) *rt_big.Rat             { return new(rt_big.Rat).SetInt64(int64(n)) }
+func rt_ratFromInt(n rt_Int) *rt_big.Rat          { return new(rt_big.Rat).SetInt64(int64(n)) }
 func rt_ratFromInteger(n *rt_big.Int) *rt_big.Rat { return new(rt_big.Rat).SetInt(n) }
 
 // The exact value of a Double: 0.1 is 3602879701896397 % 36028797018963968.
@@ -1400,7 +1401,7 @@ func rt_ratQuo(a, b *rt_big.Rat) *rt_big.Rat {
 	return new(rt_big.Rat).Quo(a, b)
 }
 
-func rt_ratCompare(a, b *rt_big.Rat) int          { return a.Cmp(b) }
+func rt_ratCompare(a, b *rt_big.Rat) rt_Int       { return rt_Int(a.Cmp(b)) }
 func rt_ratNumerator(a *rt_big.Rat) *rt_big.Int   { return new(rt_big.Int).Set(a.Num()) }
 func rt_ratDenominator(a *rt_big.Rat) *rt_big.Int { return new(rt_big.Int).Set(a.Denom()) }
 
@@ -1419,21 +1420,21 @@ func rt_timeAdd(seconds float64, t rt_time.Time) rt_time.Time {
 	return t.Add(rt_time.Duration(seconds * float64(rt_time.Second)))
 }
 
-func rt_timeFromUnix(seconds int) rt_time.Time           { return rt_time.Unix(int64(seconds), 0).UTC() }
-func rt_timeUnix(t rt_time.Time) int                     { return int(t.Unix()) }
+func rt_timeFromUnix(seconds rt_Int) rt_time.Time        { return rt_time.Unix(int64(seconds), 0).UTC() }
+func rt_timeUnix(t rt_time.Time) rt_Int                  { return rt_Int(t.Unix()) }
 func rt_timeUTC(t rt_time.Time) rt_time.Time             { return t.UTC() }
 func rt_timeLocal(t rt_time.Time) rt_time.Time           { return t.Local() }
 func rt_timeFormat(layout string, t rt_time.Time) string { return t.Format(layout) }
 
 func rt_timeParse(layout, s string) (rt_time.Time, error) { return rt_time.Parse(layout, s) }
 
-func rt_timeYear(t rt_time.Time) int    { return t.Year() }
-func rt_timeMonth(t rt_time.Time) int   { return int(t.Month()) }
-func rt_timeDay(t rt_time.Time) int     { return t.Day() }
-func rt_timeHour(t rt_time.Time) int    { return t.Hour() }
-func rt_timeMinute(t rt_time.Time) int  { return t.Minute() }
-func rt_timeSecond(t rt_time.Time) int  { return t.Second() }
-func rt_timeWeekday(t rt_time.Time) int { return int(t.Weekday()) }
+func rt_timeYear(t rt_time.Time) rt_Int    { return rt_Int(t.Year()) }
+func rt_timeMonth(t rt_time.Time) rt_Int   { return rt_Int(t.Month()) }
+func rt_timeDay(t rt_time.Time) rt_Int     { return rt_Int(t.Day()) }
+func rt_timeHour(t rt_time.Time) rt_Int    { return rt_Int(t.Hour()) }
+func rt_timeMinute(t rt_time.Time) rt_Int  { return rt_Int(t.Minute()) }
+func rt_timeSecond(t rt_time.Time) rt_Int  { return rt_Int(t.Second()) }
+func rt_timeWeekday(t rt_time.Time) rt_Int { return rt_Int(t.Weekday()) }
 
 // Building a tree in place (Data.Map): a node keeps the owner that made it.
 // A fold that builds a map gets an owner of its own, active while it runs,
@@ -1445,8 +1446,8 @@ type rt_owner struct{ active bool }
 
 var rt_noOwner *rt_owner
 
-func rt_newOwner() *rt_owner     { return &rt_owner{active: true} }
-func rt_endOwner(o *rt_owner)    { o.active = false }
+func rt_newOwner() *rt_owner      { return &rt_owner{active: true} }
+func rt_endOwner(o *rt_owner)     { o.active = false }
 func rt_owns(o, n *rt_owner) bool { return o != nil && o == n && o.active }
 
 // *dst becomes *src, and dst is returned: a node changed in place. src does
@@ -1454,4 +1455,25 @@ func rt_owns(o, n *rt_owner) bool { return o != nil && o == n && o.active }
 func rt_overwrite[P ~*E, E any](dst, src P) P {
 	*dst = *src
 	return dst
+}
+
+// An Int from its digits: Go's Atoi where its int has 64 bits, which is the
+// quicker for a short one.
+func rt_atoi(s string) (rt_Int, error) {
+	if rt_strconv.IntSize == 64 {
+		n, err := rt_strconv.Atoi(s)
+		return rt_Int(n), err
+	}
+	n, err := rt_strconv.ParseInt(s, 10, 64)
+	return rt_Int(n), err
+}
+
+// A slice of Go's ints as one of Hago's Int, where that is int64 (see
+// HAGO_INT): a copy.
+func rt_intsFrom(xs []int) []rt_Int {
+	ys := make([]rt_Int, len(xs))
+	for i, x := range xs {
+		ys[i] = rt_Int(x)
+	}
+	return ys
 }

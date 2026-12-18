@@ -51,7 +51,7 @@ func rt_bytesDecodeLenient(b []byte) string {
 // slice's capacity ends with it, as that of every one made here does, so
 // that Go code that appends to it copies it instead of writing on bytes
 // that are another ByteString's.
-func rt_bytesSlice(i, j int, b []byte) []byte { return b[i:j:j] }
+func rt_bytesSlice(i, j rt_Int, b []byte) []byte { return b[i:j:j] }
 
 func rt_bytesPack(l List[byte]) []byte {
 	var b []byte
@@ -73,9 +73,9 @@ func rt_bytesUnpack(b []byte) List[byte] {
 	return &Cons[byte]{b[0], rt_lazy(func() List[byte] { return rt_bytesUnpack(b[1:]) })}
 }
 
-func rt_bytesEqual(a, b []byte) bool  { return rt_bytes.Equal(a, b) }
-func rt_bytesCompare(a, b []byte) int { return rt_bytes.Compare(a, b) }
-func rt_bytesClone(b []byte) []byte   { return rt_slices.Clip(rt_bytes.Clone(b)) }
+func rt_bytesEqual(a, b []byte) bool     { return rt_bytes.Equal(a, b) }
+func rt_bytesCompare(a, b []byte) rt_Int { return rt_Int(rt_bytes.Compare(a, b)) }
+func rt_bytesClone(b []byte) []byte      { return rt_slices.Clip(rt_bytes.Clone(b)) }
 
 func rt_bytesJoin(sep []byte, l List[[]byte]) []byte {
 	var parts [][]byte
@@ -92,24 +92,24 @@ func rt_bytesSort(b []byte) []byte {
 }
 
 // Where something is first or last, or -1.
-func rt_bytesIndex(part, b []byte) int       { return rt_bytes.Index(b, part) }
-func rt_bytesIndexByte(x byte, b []byte) int { return rt_bytes.IndexByte(b, x) }
-func rt_bytesLastByte(x byte, b []byte) int  { return rt_bytes.LastIndexByte(b, x) }
-func rt_bytesCountByte(x byte, b []byte) int { return rt_bytes.Count(b, []byte{x}) }
+func rt_bytesIndex(part, b []byte) rt_Int       { return rt_Int(rt_bytes.Index(b, part)) }
+func rt_bytesIndexByte(x byte, b []byte) rt_Int { return rt_Int(rt_bytes.IndexByte(b, x)) }
+func rt_bytesLastByte(x byte, b []byte) rt_Int  { return rt_Int(rt_bytes.LastIndexByte(b, x)) }
+func rt_bytesCountByte(x byte, b []byte) rt_Int { return rt_Int(rt_bytes.Count(b, []byte{x})) }
 
-func rt_bytesIndexFunc(p func(byte) bool, b []byte) int {
+func rt_bytesIndexFunc(p func(byte) bool, b []byte) rt_Int {
 	for i, x := range b {
 		if p(x) {
-			return i
+			return rt_Int(i)
 		}
 	}
 	return -1
 }
 
-func rt_bytesLastFunc(p func(byte) bool, b []byte) int {
+func rt_bytesLastFunc(p func(byte) bool, b []byte) rt_Int {
 	for i := len(b) - 1; i >= 0; i-- {
 		if p(b[i]) {
-			return i
+			return rt_Int(i)
 		}
 	}
 	return -1

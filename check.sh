@@ -32,7 +32,8 @@ export JOBS=${JOBS:-$(nproc)}
 # the runtime, in both versions (see runtime/concurrent.go), vetted while the
 # compiler builds
 if [ "$fuzz" != only ]; then
-  (cd runtime && go vet runtime.go thunk_sequential.go lib_*.go && go vet -tags hago_concurrent runtime.go concurrent.go lib_*.go) &
+  (cd runtime && go vet runtime.go int.go thunk_sequential.go lib_*.go && go vet -tags hago_concurrent runtime.go int.go concurrent.go lib_*.go \
+    && export GOARCH=386 && go vet -tags hago_int64 runtime.go int64.go thunk_sequential.go lib_*.go && go vet -tags hago_int64,hago_concurrent runtime.go int64.go concurrent.go lib_*.go) &
   vet=$!
 fi
 cabal build -v0 exe:hago
@@ -92,6 +93,23 @@ example() {
 }
 export -f example
 each example $examples || true
+
+# every example again with Int as Go's int64 (HAGO_INT=64), as for TinyGo,
+# whose int has 32 bits in WebAssembly: built here with Go for a processor of
+# 32 bits, whose int has them too, and run, it prints the same. Only what
+# fails is said
+example64() {
+  name=$1
+  mkdir -p "$out/int64/$name"
+  if ! HAGO_INT=64 "$hago" build "examples/$name.hgo" -o "$out/int64/$name/main.go" >/dev/null 2>&1; then
+    echo "FAIL examples/$name.hgo doesn't compile with HAGO_INT=64"; return
+  fi
+  if ! actual=$(cd "$out/int64/$name" && GOARCH=386 go run main.go 2>&1) || [ "$actual" != "$(cat "examples/$name.out")" ]; then
+    echo "FAIL examples/$name.hgo with HAGO_INT=64 printed:"; echo "$actual"
+  fi
+}
+export -f example64
+if each example64 $examples; then echo "ok   every example with Int as int64 (HAGO_INT=64), where Go's int has 32 bits"; fi
 
 # the concurrent examples again under Go's race detector, which fails a
 # program that touches memory from two goroutines without synchronising. It

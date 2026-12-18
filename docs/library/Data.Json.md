@@ -229,6 +229,7 @@ infixr 8 .=
 ## Instances for the types the language has
 
 ```haskell
+instance FromJson ()
 instance (FromJson a, FromJson b) => FromJson (a, b)
 instance (FromJson a, FromJson b, FromJson c) => FromJson (a, b, c)
 instance (FromJson a, FromJson b, FromJson c, FromJson d) => FromJson (a, b, c, d)
@@ -241,6 +242,7 @@ instance FromJson Int
 instance FromJson Integer
 instance FromJson String
 instance FromJson a => FromJson [a]
+instance ToJson ()
 instance (ToJson a, ToJson b) => ToJson (a, b)
 instance (ToJson a, ToJson b, ToJson c) => ToJson (a, b, c)
 instance (ToJson a, ToJson b, ToJson c, ToJson d) => ToJson (a, b, c, d)

@@ -1,0 +1,10 @@
+-- expects: missing field add
+import Network.HTTP.Call
+
+data Api f = Api {tasks :: f () [String], add :: f String Int} deriving (Calls)
+
+server :: Api (Answer ())
+server = Api {tasks = Anyone (\_ -> pure ["one"])}
+
+main :: IO ()
+main = pure ()

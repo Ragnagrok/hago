@@ -149,6 +149,12 @@ instance ToJson Json where
 instance ToJson Number where
   toJson n = JNumber n
 
+-- () is [], as an empty tuple, which is what a call that takes nothing
+-- sends (Network.HTTP.Call).
+instance ToJson () where
+  toJson _ = JArray []
+  put _ out = putText "[]" out
+
 instance ToJson Bool where
   toJson b = JBool b
   put b out = putText (if b then "true" else "false") out
@@ -574,6 +580,11 @@ tree x = case kind x of
 
 instance FromJson Number where
   decoder = number (\s -> Right (Number s))
+
+instance FromJson () where
+  decoder = Decoder (\x -> case kind x of
+    5 -> Right ()
+    _ -> wanted "an empty array, as () is written" x)
 
 instance FromJson Bool where
   decoder = Decoder (\x -> case kind x of

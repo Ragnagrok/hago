@@ -164,6 +164,27 @@ The Go of a program with threads is another there, so `hago build -o main.go` ne
 [Hög](https://hago.ragnagrok.com/en/hog) games: each has a command that does this and makes the
 page that starts the program. What calls the browser is Go's `syscall/js`.
 
+### With TinyGo
+
+[TinyGo](https://tinygo.org) compiles the same Go to a page a fifth of the size: Vef's table of
+rows is 137 KB compressed, and 746 with Go, as fast. It takes some seconds, so it is for
+publishing:
+
+```sh
+HAGO_INT=64 GOOS=js hago build Main.hgo -o main.go
+tinygo build -target=wasm -no-debug -opt=2 -stack-size=1MB -o page.wasm main.go
+```
+
+Its `int` has 32 bits in WebAssembly, and Hago's `Int` has 64 wherever a program runs, so
+`HAGO_INT=64` makes `Int` Go's `int64`, and `Word` its `uint64`. A function of Go's standard
+library that a program [imports](#calling-go) with an `Int` is given an `int`, converted. One of
+another package has to take an `int64` there, which an alias in two files with build tags says
+(`type Int = int`, and `type Int = int64` with `//go:build tinygo`).
+
+What TinyGo does not have: threads that are stopped (`timeout`, `race`, `withAsync`, `cancel`) do
+not link, nor does an HTTP server; and a program that fails in deep recursion may say less than
+with Go.
+
 ## What the Go looks like
 
 `map` compiles to a generic Go function. A list is a pointer to its first cell, `nil` when it is

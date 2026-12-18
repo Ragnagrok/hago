@@ -46,6 +46,7 @@ every name each one exports, with its type and what it does:
 | `System.Process` | `readProcess`: runs a program with arguments and input, and gives its output |
 | `Network.HTTP` | the client, over Go's `net/http`: `get` and `post`, giving a `Response` with its `status`, `headers` and `body`, and `send` for any other `Request` (`request`, `withHeader`, `withBody`); `postBytes` and `bodyBytes` for a body in bytes; import it qualified |
 | `Network.HTTP.Server` | a server, with Go's routes: `serve`, `route`, `files`, `text`, `json`, `stream`, `answer` for tests...: see [HTTP servers](17-http-servers.md) |
+| `Network.HTTP.Call` | calls with types between a server and its clients, a record of them that both import, with `deriving (Calls)`: see [Calls with types](17-http-servers.md#calls-with-types) |
 | `System.Environment` | `getArgs`, `getProgName`, `lookupEnv` (with `Maybe`) |
 | `System.IO` | `stdin`, `stdout`, `stderr`, and files through a `Handle`: `withFile` (which always closes the file, and gives the error of opening, reading or writing it as a value), `openFile`, `hGetLine`, `hGetContents`, `hPutStrLn`, `hIsEOF`, `hClose`... |
 | `System.FilePath` | the names of files taken apart and put together, as Haskell's filepath: `</>`, `<.>`, `-<.>`, `takeFileName`, `takeDirectory`, `takeBaseName`, `takeExtension`, `splitExtension`, `splitPath`, `splitDirectories`, `normalise`, `makeRelative`, `isAbsolute`... The module says where Go's `path/filepath` does otherwise |

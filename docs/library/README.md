@@ -66,6 +66,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Debug.Profile](Debug.Profile.md) | Profiles: where a program spends its time, as Go's pprof reads it. |
 | [Debug.Trace](Debug.Trace.md) | Messages from pure code, to see what a program does while it runs: each is written on standard error when the value it is attached to is computed. |
 | [Network.HTTP](Network.HTTP.md) | Asking web servers for pages, with Go's net/http: get and post, and send for any other request, with the whole answer read. |
+| [Network.HTTP.Call](Network.HTTP.Call.md) | Calls from a client to a server, with types: a record of them, which both sides import, is the whole list of what the server answers. |
 | [Network.HTTP.Server](Network.HTTP.Server.md) | An HTTP server, over Go's net/http. |
 | [Numeric](Numeric.md) | Numbers as text in other bases and with a given number of decimals, and text read back as numbers: Haskell's Numeric. |
 | [System.Directory](System.Directory.md) | Files and directories: listing, making, moving, copying and removing them, as Haskell's directory package does, over Go's os. |

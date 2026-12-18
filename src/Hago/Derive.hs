@@ -127,6 +127,18 @@ instanceFor precedenceOf d cls = either (Left . ((showLoc (ddLoc d) ++ ": cannot
     -- as Ix's
     "Data.Json.ToJson" -> jsonTypeField cons >> plainInstance (toJsonMethods cons)
     "Data.Json.FromJson" -> jsonTypeField cons >> plainInstance (fromJsonMethods cons)
+    -- a record of calls (Network.HTTP.Call): each field named after itself,
+    -- and the server's answer to each one of them
+    "Network.HTTP.Call.Calls" -> case (ps, cons) of
+      ([f], [ConDecl k fields labels@(_ : _)])
+        | length labels == length fields, all (call f . snd) fields ->
+            let as = vars "a" (length labels)
+             in Right (DInstance Nothing [] cls [STCon n []]
+                  [ DBind "Network.HTTP.Call.calls" [Clause [] (plain (app (ECon k) [EApp (EVar "Network.HTTP.Call.named") (str (unqual l)) | l <- labels]))]
+                  , DBind "Network.HTTP.Call.answers" [Clause [conPat k as]
+                      (plain (list [app (EVar "Network.HTTP.Call.endpoint") [str (unqual l), EVar a] | (l, a) <- zip labels as]))] ])
+      _ -> Left ("Calls is for a record of one constructor, over one type parameter, whose every field is that parameter of two types, as "
+        ++ "data Api f = Api {add :: f New Task}")
     _ -> notDerivable
   where
     -- a class deriving cannot write may have an instance at the type wrapped
@@ -166,9 +178,13 @@ instanceFor precedenceOf d cls = either (Left . ((showLoc (ddLoc d) ++ ": cannot
       _ -> notDerivable
     notDerivable
       | cls `elem` ["ToJson", "FromJson"] = Left (cls ++ " is not in scope: import Data.Json (" ++ cls ++ ")")
+      | cls == "Calls" = Left "Calls is not in scope: import Network.HTTP.Call (Calls)"
       | cls `elem` ["ToJSON", "FromJSON"] = Left ("Hago's class is " ++ take (length cls - 3) cls ++ "son, of Data.Json")
-      | otherwise = Left ("only Eq, Ord, Show, Read, Enum, Bounded, Ix, Functor, Foldable, Traversable, ToJson and FromJson can be derived" ++ newtypeHint)
+      | otherwise = Left ("only Eq, Ord, Show, Read, Enum, Bounded, Ix, Functor, Foldable, Traversable, ToJson, FromJson and Calls can be derived" ++ newtypeHint)
     none = ECase (EVar "v") []
+    call f = \case
+      STApp (STVar g) [a, b] -> g == f && not (mentions f a) && not (mentions f b)
+      _ -> False
     -- the class for each parameter a field has: a phantom one, as the u of
     -- newtype Length u = Length Double, needs nothing
     plainInstance methods = Right (DInstance Nothing [(cls, [STVar p]) | p <- ps, any (mentions p . snd) (concatMap conFields cons)] cls [STCon n (map STVar ps)] methods)
@@ -219,6 +235,10 @@ app = foldl EApp
 
 op :: Name -> Expr -> Expr -> Expr
 op o a b = app (EVar o) [a, b]
+
+-- | A list written out, as [a, b] is.
+list :: [Expr] -> Expr
+list = foldr (\x acc -> app (ECon ":") [x, acc]) (ECon "[]")
 
 str :: String -> Expr
 str = ELit . LStr
@@ -433,7 +453,6 @@ toJsonMethods cons =
     name k = EApp (ECon "Data.Json.JString") (str (unqual k))
     objectOf ms = EApp (ECon "Data.Json.JObject") (list [app (ECon (tupleCon 2)) [str l, v] | (l, v) <- ms])
     arrayOf vs = EApp (ECon "Data.Json.JArray") (list vs)
-    list = foldr (\x acc -> app (ECon ":") [x, acc]) (ECon "[]")
     -- the pieces of the text: what is always the same, or a field
     text c@(ConDecl k fs labels) = case jsonForm cons c of
       JsonName -> [Left (quoted (unqual k))]

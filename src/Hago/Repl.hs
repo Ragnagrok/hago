@@ -524,7 +524,7 @@ evaluateExpr s input = do
           | otherwise -> putStrLn =<< (locate m err >>= reportExpr)
         Right (_, _, virtual) -> do
           checked <- checkProgram (sessionDirs s) virtual "<main>"
-          case checked >>= generateProgram True noLines "<main>" of
+          case checked >>= generateProgram True False noLines "<main>" of
             Left err -> putStrLn =<< reportExpr err
             Right go -> void (runGo s go)
 
@@ -842,7 +842,7 @@ bindAction s input patText p blanked = do
         Left err -> s <$ (putStrLn =<< report s 0 0 "" err)
         Right (_, _, virtual) -> do
           checked <- checkProgram (sessionDirs s) virtual "<main>"
-          case checked >>= generateProgram True noLines "<main>" of
+          case checked >>= generateProgram True False noLines "<main>" of
             Left err -> s <$ (putStrLn =<< report s 0 0 "" err)
             Right go -> do
               code <- runGo s go

@@ -219,6 +219,50 @@ another thread. It works until a client leaves:
   that it left behind cannot write in the answer to someone else
   ([`examples/http-leaving.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/http-leaving.hgo)).
 
+## Calls with types
+
+`Network.HTTP.Call` is for a server and its clients written in Hago, as a page in
+[Vef](https://hago.ragnagrok.com/en/vef) and its server. A record that both import lists the
+calls, with what each takes and gives:
+
+```haskell
+data Api f = Api
+  { tasks :: f () [Task]
+  , add   :: f String (Either String Task)
+  }
+  deriving (Calls)
+```
+
+The server gives an answer for each, and says who may make it: `Anyone`, anyone `Signed` in, or
+`Only` those the test lets. A record without an answer for one of them does not compile.
+
+```haskell
+server :: MVar [Task] -> Api (Answer User)
+server box = Api
+  { tasks = Anyone (\() -> readMVar box)
+  , add   = Only (.admin) (\user title -> create box user title)
+  }
+
+main = serve ":8080" (callRoutes signedIn (server box))
+```
+
+`signedIn :: Request -> IO (Maybe User)` says who a request is from, from its cookie. A client
+calls them by name, as fields of `calls`, which `deriving (Calls)` makes, with each call named
+after its field: `call "https://example.com" calls.add "Learn Hago"` gives the `Either String
+Task`, or why there is none (`Unreachable`, `Refused` with the status, `Unreadable`). In a
+browser, Vef's `ask calls.add title` makes the same call. Where another record has a field of
+the same name, a value with its type says which: `api :: Api Call`, `api = calls`, and then
+`api.add`.
+
+What travels is JSON ([`Data.Json`](09-the-standard-library.md#json)), read at the type the record
+says, so what a client sends can only be such a value: a server that reads more than data from a
+client is how most of the failures of 2025 and 2026 in React's server functions and its
+neighbours happened. Each call is a `POST` to `/calls/NAME` whose body is
+`application/json`, which a form of another site cannot send, and a script of another site has
+to ask the server first, which it does not allow. A body that is not what the call takes is a
+400, a call without a user a 401, and one the test refuses a 403
+([`examples/http-calls.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/http-calls.hgo)).
+
 ## Tests
 
 `answer` gives what a client would get, without a server or a network, so

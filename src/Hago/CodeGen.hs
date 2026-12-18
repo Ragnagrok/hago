@@ -60,6 +60,10 @@ data Ctx = Ctx
     -- ^ the values computed on demand, read through their cell (see 'lazyValues')
   , cxOptimise :: Bool
     -- ^ whether lists are fused into loops and maps built in place
+  , cxInt64 :: Bool
+    -- ^ whether Int is Go's int64 and not its int, and Word its uint64, for a
+    -- compiler whose int has 32 bits (TinyGo, in WebAssembly): the runtime
+    -- names Int rt_Int
   , cxLine :: Maybe (Int, FilePath)
     -- ^ the line the Go being made is at: its definition's, or the mark's
     -- it is under (see 'atMark')
@@ -163,8 +167,8 @@ noLines = Lines (const Nothing) Nothing
 
 -- | The Go program, but for the contents of the files it embeds: the names
 -- of the variables they go in, and where they are (see 'Hago.Files.appendFiles').
-generate :: Bool -> Runtime -> Lines -> Program -> (String, [(String, FilePath)])
-generate optimise runtime lns prog = flip (,) [(v, f) | (f, v) <- M.toList fileVars] $
+generate :: Bool -> Bool -> Runtime -> Lines -> Program -> (String, [(String, FilePath)])
+generate optimise int64 runtime lns prog = flip (,) [(v, f) | (f, v) <- M.toList fileVars] $
   unlines (header ++ concurrentConsts ++ [rtCore runtime concurrent] ++ map rpSource parts ++ tupleDecls ++ dataDecls ++ hkDecls ++ foreignUses ++ filter (not . null) fileLists
     ++ zipWith (\b t -> located (tbLoc b) t) topBinds tops ++ loopFns ++ initBlock ++ mainFn)
   where
@@ -195,8 +199,15 @@ generate optimise runtime lns prog = flip (,) [(v, f) | (f, v) <- M.toList fileV
     -- *rt_fileHandle). A type that a module imported only names, as
     -- Data.HashTable does Symbol, brings nothing
     foreignTypes = [dropWhile (== '*') s | (n, di) <- M.toList (progData prog), Just s <- [diForeign di], S.member n written]
-    written = S.fromList (concatMap (typeCons . zonk (progSubst prog))
-      (typesIn (progBinds prog) ++ map fType used ++ [t | ci <- M.elems (progCons prog), (_, t) <- ciFields ci]))
+    -- the types the program's code has, and those their constructors hold,
+    -- not every type of the modules it imports: a page that imports a module
+    -- of calls, whose Response holds what a server writes to, does not get
+    -- Go's server
+    written = grow (S.fromList (concatMap (typeCons . zonk (progSubst prog)) (typesIn (progBinds prog) ++ map fType used)))
+    grow found =
+      let more = S.fromList [c | n <- S.toList found, Just di <- [M.lookup n (progData prog)], k <- diCons di
+                                , Just ci <- [M.lookup k (progCons prog)], (_, t) <- ciFields ci, c <- typeCons (zonk (progSubst prog) t)]
+       in if more `S.isSubsetOf` found then found else grow (S.union found more)
     typeCons = \case
       TCon c ts -> c : concatMap typeCons ts
       TFun a b -> typeCons a ++ typeCons b
@@ -226,7 +237,7 @@ generate optimise runtime lns prog = flip (,) [(v, f) | (f, v) <- M.toList fileV
         ++ concurrentImports
         ++ partImports
         ++ [show p | p <- foreignPkgs]
-        ++ [")"]
+        ++ [")", "", "// Hago's Int, which the runtime names", "type rt_Int = " ++ (if int64 then "int64" else "int")]
     baseImports =
       [ "rt_bufio \"bufio\""
       , "rt_errors \"errors\""
@@ -290,6 +301,7 @@ generate optimise runtime lns prog = flip (,) [(v, f) | (f, v) <- M.toList fileV
       , cxLazy = lazyValues
       , cxLine = Nothing
       , cxOptimise = optimise
+      , cxInt64 = int64
       , cxEmbeds = M.fromList embedded
       }
     -- a struct for each size of tuple the program uses
@@ -303,9 +315,12 @@ generate optimise runtime lns prog = flip (,) [(v, f) | (f, v) <- M.toList fileV
       TApp f x -> tupleSizes f ++ tupleSizes x
       _ -> []
     unboxed = dataReprs prog
-    dataDecls = concatMap (genData prog unboxed)
-      [(n, d) | (n, d) <- M.toList (progData prog), n `notElem` ["[]", "Bool"], null (hkPositions prog n), diForeign d == Nothing]
-    hkDecls = concatMap (genHkData prog) (hkInstances prog)
+    dataDecls = concatMap (genData int64 prog unboxed)
+      [ (n, d) | (n, d) <- M.toList (progData prog), n `notElem` ["[]", "Bool"], null (hkPositions prog n), diForeign d == Nothing
+      -- the Prelude's, which the runtime may name, and those of the
+      -- library and the program that the program has
+      , '.' `notElem` n || S.member n written ]
+    hkDecls = concatMap (genHkData int64 prog) (hkInstances prog)
     (loopFns, tops, inits, mainRun) = flip evalState (GS 0 False [] [] []) $ do
       loops <- forM topLoops $ \bs -> case bs of
         [] -> pure Nothing
@@ -488,7 +503,7 @@ goTy ctx = render . zonk (progSubst (cxProg ctx))
     render = \case
       TVar v -> tyVar v
       TMeta _ -> "struct{}"
-      TCon "Int" [] -> "int"
+      TCon "Int" [] -> intTy ctx
       TCon "Double" [] -> "float64"
       TCon "Float" [] -> "float32"
       TCon "Integer" [] -> "*rt_big.Int"
@@ -506,11 +521,19 @@ goTy ctx = render . zonk (progSubst (cxProg ctx))
              in n ++ (if null args then "" else "[" ++ commas (map render args) ++ "]")
       TCon c [t] | Just "[]" <- M.lookup c (progData (cxProg ctx)) >>= diForeign -> "[]" ++ render t
       TCon c ts | Just sym <- M.lookup c (progData (cxProg ctx)) >>= diForeign ->
-        goTypeSymbol sym ++ (if null ts then "" else "[" ++ commas (map render ts) ++ "]")
+        (if cxInt64 ctx && sym == "uint" then "uint64" else goTypeSymbol sym) ++ (if null ts then "" else "[" ++ commas (map render ts) ++ "]")
       TCon c [] -> typeName c
       TCon c ts -> typeName c ++ "[" ++ commas (map render ts) ++ "]"
       TFun a b -> "func(" ++ render a ++ ") " ++ render b
       TApp _ _ -> error "codegen: a type application survived specialisation"
+
+-- | Go's type of Hago's Int, and its greatest and least values.
+intTy :: Ctx -> String
+intTy ctx = if cxInt64 ctx then "int64" else "int"
+
+maxInt, minInt :: Ctx -> String
+maxInt ctx = if cxInt64 ctx then "int64(^uint64(0)>>1)" else "int(^uint(0)>>1)"
+minInt ctx = "-" ++ maxInt ctx ++ " - 1"
 
 typeArgs :: Ctx -> [Type] -> String
 typeArgs _ [] = ""
@@ -594,8 +617,8 @@ hkInstances prog = go [] (concatMap found allTypes)
           s = M.fromList (zip [p | (p, k) <- zip (diParams di) (diKinds di), k > 0] canon)
        in [substTV s t | k <- diCons di, (_, t) <- ciFields (progCons prog M.! k)]
 
-genHkData :: Program -> (Name, [Type]) -> [String]
-genHkData prog (c, canon) =
+genHkData :: Bool -> Program -> (Name, [Type]) -> [String]
+genHkData int64 prog (c, canon) =
   ["type " ++ name ++ tparamList params ++ " interface{ " ++ marker ++ "() }"] ++ concatMap con (diCons di)
   where
     di = progData prog M.! c
@@ -604,7 +627,7 @@ genHkData prog (c, canon) =
     s = M.fromList (zip hkParams canon)
     name = instName c canon
     marker = "is" ++ name
-    ctx = Ctx M.empty Nothing [] params prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty True Nothing M.empty
+    ctx = Ctx M.empty Nothing [] params prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty True int64 Nothing M.empty
     recv k = name ++ "_" ++ suffix k ++ (if null params then "" else "[" ++ commas (map tyVar params) ++ "]")
     suffix = conSuffix
     con k =
@@ -686,8 +709,8 @@ dataReprs prog = M.unions [byValueReprs, pointers, onePointers]
       TFun _ _ -> 1
       _ -> 2
 
-genData :: Program -> M.Map Name Repr -> (Name, DataInfo) -> [String]
-genData prog unboxed (n, DataInfo ps _ ks _ _)
+genData :: Bool -> Program -> M.Map Name Repr -> (Name, DataInfo) -> [String]
+genData int64 prog unboxed (n, DataInfo ps _ ks _ _)
   | n == "()" || tupleArity n /= Nothing = []
   | Just Pointer <- M.lookup n unboxed, [k] <- [k | k <- ks, not (null (ciFields (progCons prog M.! k)))] =
       let ci = progCons prog M.! k
@@ -726,7 +749,7 @@ genData prog unboxed (n, DataInfo ps _ ks _ _)
           | old `isPrefixOf` str, not (isAlphaNum before || before == '_') = new ++ go '[' (drop (length old) str)
           | otherwise = ch : go ch rest
     recv k = conStruct prog k ++ (if null ps then "" else "[" ++ commas (map tyVar ps) ++ "]")
-    ctx = Ctx M.empty Nothing [] ps prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty True Nothing M.empty
+    ctx = Ctx M.empty Nothing [] ps prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty True int64 Nothing M.empty
     con k =
       let ci = progCons prog M.! k
           fields = [ "F" ++ show i ++ " " ++ goTy ctx (if lz then tLazy t else t) | (i, (lz, t)) <- zip [0 :: Int ..] (ciFields ci)]
@@ -1240,6 +1263,7 @@ genExpr ctx e = case e of
     pure $ case lineFile (cxLines ctx) file of
       Just p | not ("<hago>" `isPrefixOf` p) -> "rt_errorAt" ++ typeArgs ctx targs ++ "(" ++ m ++ ", " ++ genLit (LStr (p ++ ":" ++ place)) ++ ")"
       _ -> "rt_error" ++ typeArgs ctx targs ++ "(" ++ m ++ ")"
+  CLit (LInt n) | cxInt64 ctx -> pure ("int64(" ++ show n ++ ")")
   CLit l -> pure (genLit l)
   CNum n t _ -> pure (numLit ctx n t)
   CVar x ref t -> genVar ctx x ref t
@@ -1606,6 +1630,7 @@ genPrim ctx x targs as = case (x, as) of
   ("primDiv", [a, b]) -> pure ("rt_div(" ++ a ++ ", " ++ b ++ ")")
   ("primMod", [a, b]) -> pure ("rt_mod(" ++ a ++ ", " ++ b ++ ")")
   ("primShow", [a]) -> pure $ case targs of
+    [TCon "Int" []] | cxInt64 ctx -> "rt_strconv.FormatInt(" ++ a ++ ", 10)"
     [TCon "Int" []] -> "rt_strconv.Itoa(" ++ a ++ ")"
     [TCon "Double" []] -> "rt_showDouble(" ++ a ++ ")"
     [TCon "Float" []] -> "rt_showFloat(" ++ a ++ ")"
@@ -1613,7 +1638,7 @@ genPrim ctx x targs as = case (x, as) of
     [TCon "String" []] -> "rt_showString(" ++ a ++ ")"
     _ -> "rt_fmt.Sprint(" ++ a ++ ")"
   ("primIntToDouble", [a]) -> pure ("float64(" ++ a ++ ")")
-  ("primTruncate", [a]) -> pure ("int(" ++ a ++ ")")
+  ("primTruncate", [a]) -> pure (intTy ctx ++ "(" ++ a ++ ")")
   ("putStrLn", [a]) -> pure (action ("rt_fmt.Println(" ++ a ++ ")"))
   ("putStr", [a]) -> pure (action ("rt_fmt.Print(" ++ a ++ ")"))
   ("getLine", []) -> pure "rt_getLine"
@@ -1630,7 +1655,7 @@ genPrim ctx x targs as = case (x, as) of
   ("primNilNow", [a]) -> pure ("rt_nilNow(" ++ a ++ ")")
   ("pack", [a]) -> pure ("rt_pack(" ++ a ++ ")")
   ("unpack", [a]) -> pure ("rt_unpack(" ++ a ++ ")")
-  ("ord", [a]) -> pure ("int(" ++ a ++ ")")
+  ("ord", [a]) -> pure (intTy ctx ++ "(" ++ a ++ ")")
   ("chr", [a]) -> pure ("rune(" ++ a ++ ")")
   _ -> error ("codegen: bad primitive call " ++ x)
   where
@@ -1660,6 +1685,7 @@ genDict ctx d = error ("codegen: a dictionary at run time: " ++ show (resolveDic
 
 numLit :: Ctx -> Integer -> Type -> String
 numLit ctx n t = case zonk (progSubst (cxProg ctx)) t of
+  TCon "Int" [] | cxInt64 ctx -> "int64(" ++ show n ++ ")"
   TCon "Int" [] -> show n
   TCon "Double" [] -> show n ++ ".0"
   TCon "Float" [] -> "float32(" ++ show n ++ ")"
@@ -1695,11 +1721,12 @@ foreignCall ctx f targs adapted as0 = case declared of
   TCon "IO" [TCon "()" []] -> "func() IOStep[struct{}] { " ++ goCall ++ "; return rt_done(struct{}{}) }"
   TCon "IO" [TCon "Either" [_, _]] ->
     "func() IOStep[" ++ goTy ctx t ++ "] { return rt_done(func() " ++ goTy ctx t ++ " {\n" ++ eitherBody t ++ "}()) }"
-  TCon "IO" [_] -> "func() IOStep[" ++ goTy ctx t ++ "] { return rt_done[" ++ goTy ctx t ++ "](" ++ goCall ++ ") }"
+  TCon "IO" [_] -> "func() IOStep[" ++ goTy ctx t ++ "] { return rt_done[" ++ goTy ctx t ++ "](" ++ fromGo t goCall ++ ") }"
   TCon "Either" [_, _] -> "func() " ++ goTy ctx t ++ " {\n" ++ eitherBody t ++ "}()"
-  _ -> goCall
+  _ -> fromGo t goCall
   where
     (declared, t, goCall, eitherBody) = foreignParts ctx f targs adapted as0
+    fromGo x e = if standardInt ctx f then fromGoInt x e else e
 
 -- | A call to Go that makes an action, run at once (see 'genRun'): what to
 -- do, and then the value of its result.
@@ -1707,7 +1734,7 @@ foreignRun :: Ctx -> Foreign -> [Type] -> [String] -> ([String], String)
 foreignRun ctx f targs as = case declared of
   TCon "IO" [TCon "()" []] -> ([goCall], "struct{}{}")
   TCon "IO" [TCon "Either" [_, _]] -> ([], "func() " ++ goTy ctx t ++ " {\n" ++ eitherBody t ++ "}()")
-  _ -> ([], goCall)
+  _ -> ([], if standardInt ctx f then fromGoInt t goCall else goCall)
   where
     (declared, t, goCall, eitherBody) = foreignParts ctx f targs True as
 
@@ -1755,7 +1782,11 @@ foreignParts ctx f targs adapted as0 = (declared, t, goCall, eitherBody)
     (params, r) = splitFun (fArity f) (foreignInst f targs)
     isIO = case r of TCon "IO" _ -> True; _ -> False
     -- arguments already made into what Go expects, or values to adapt
-    as = if adapted then as0 else zipWith3 (callback ctx (isRuntimeSymbol f)) (fst (splitFun (fArity f) (fType f))) params as0
+    as1 = if adapted then as0 else zipWith3 (callback ctx (isRuntimeSymbol f)) (fst (splitFun (fArity f) (fType f))) params as0
+    -- where Int is Go's int64, Go's standard library still takes and gives
+    -- its int: what goes and comes is converted (see 'standardInt')
+    as = [if standardIntArgs ctx f && p == tInt then toGoInt a else a | (a, p) <- zip as1 (params ++ repeat tUnit)]
+    fromGo x e = if standardInt ctx f then fromGoInt x e else e
     sym | Just e <- fEmbed f = cxEmbeds ctx M.! emLoc e
         | otherwise = snd (splitSymbol (fSymbol f)) ++ (if length targs == length (fVars f) then typeArgs ctx targs else "")
     goCall = case (fSymbol f, as) of
@@ -1779,7 +1810,42 @@ foreignParts ctx f targs adapted as0 = (declared, t, goCall, eitherBody)
        in unlines
             [ (if unitRight then "hg_err := " else "hg_v, hg_err := ") ++ goCall
             , "if hg_err != nil { return " ++ conValue ctx "Left" targsOf [leftValue] ++ " }"
-            , "return " ++ conValue ctx "Right" targsOf [if unitRight then "struct{}{}" else "hg_v"] ]
+            , "return " ++ conValue ctx "Right" targsOf [if unitRight then "struct{}{}" else fromGo (case reverse targsOf of { x : _ -> x; [] -> tUnit }) "hg_v"] ]
+
+-- | Whether Int is Go's int64 and the function is of Go's standard library
+-- (a path without a dot), whose int is another type: a package written for
+-- Hago names Hago's Int as it is in the program (see the guide's TinyGo).
+standardInt :: Ctx -> Foreign -> Bool
+standardInt ctx f = cxInt64 ctx && not (isRuntimeSymbol f) && isNothing (fEmbed f) && '.' `notElem` takeWhile (/= '/') pkg
+  where
+    pkg = fst (splitSymbol (fSymbol f))
+
+-- | The same for what is given to it: a method's (".FindAllString") only
+-- when the type it is of is of Go's standard library, since a package
+-- written for Hago names Hago's Int. What it gives is converted anyway,
+-- which is right for either.
+standardIntArgs :: Ctx -> Foreign -> Bool
+standardIntArgs ctx f = standardInt ctx f && case fSymbol f of
+  '.' : _ -> case fst (splitFun 1 (fType f)) of
+    [TCon c _] | Just sym <- M.lookup c (progData (cxProg ctx)) >>= diForeign ->
+      '.' `notElem` takeWhile (/= '/') (fst (splitSymbol (takeWhile (/= '[') (dropWhile (== '*') sym))))
+    _ -> False
+  _ -> True
+
+-- | An Int given to Go's standard library, whose int is not int64: a
+-- literal as it is, which Go takes as any of its numbers (a Duration).
+toGoInt :: String -> String
+toGoInt a = case stripPrefix "int64(" a of
+  Just rest | (n, ")") <- span (\c -> isDigit c || c == '-') rest, not (null n) -> n
+  _ -> "int(" ++ a ++ ")"
+
+-- | What Go's standard library gives, at the type of Hago's Int: an int, or
+-- a slice of them.
+fromGoInt :: Type -> String -> String
+fromGoInt x e = case x of
+  TCon "Int" [] -> "int64(" ++ e ++ ")"
+  TCon "Data.Vector.Vector" [TCon "Int" []] -> "rt_intsFrom(" ++ e ++ ")"
+  _ -> e
 
 -- | The Prelude's IOError for a Go error: its kind, by its place among
 -- IOErrorKind's constructors (see rt_ioErrorKind), the file, and Go's message.
@@ -2676,7 +2742,7 @@ genLoop ctx p k = case p of
       Then b -> (\b' -> s' ++ " := " ++ b' ++ " - " ++ v) <$> genExpr ctx b
     limit <- case l of
       Just c -> (\c' -> [l' ++ " := " ++ c']) <$> genExpr ctx c
-      Nothing -> pure [l' ++ " := -int(^uint(0)>>1) - 1", "if " ++ s' ++ " >= 0 {", l' ++ " = int(^uint(0) >> 1)", "}"]
+      Nothing -> pure [l' ++ " := " ++ minInt ctx ++ "", "if " ++ s' ++ " >= 0 {", l' ++ " = " ++ maxInt ctx ++ "", "}"]
     b <- visit (bindLocals ctx [(i, 0)]) i
     let up = s' ++ " >= 0"
         down = s' ++ " < 0"
@@ -2686,7 +2752,7 @@ genLoop ctx p k = case p of
       , "if " ++ up ++ " && " ++ v ++ " > " ++ l' ++ " || " ++ down ++ " && " ++ v ++ " < " ++ l' ++ " {", "break", "}" ]
         ++ b ++
       -- the next one would be past the end of Int: the range stops, as intsTo does
-      [ "if " ++ up ++ " && " ++ v ++ " > int(^uint(0)>>1)-" ++ s' ++ " || " ++ down ++ " && " ++ v ++ " < -int(^uint(0)>>1)-1-" ++ s' ++ " {", "break", "}"
+      [ "if " ++ up ++ " && " ++ v ++ " > " ++ maxInt ctx ++ "-" ++ s' ++ " || " ++ down ++ " && " ++ v ++ " < -" ++ maxInt ctx ++ "-1-" ++ s' ++ " {", "break", "}"
       , "}" ]
   PRangeDown a n c -> do
     i <- freshName "i"
@@ -2700,8 +2766,8 @@ genLoop ctx p k = case p of
         -- the last element: a and as many steps as fit, counted in uint,
         -- where the distance between any two Ints fits
         (cond, dist, lastE, back) = if n > 0
-          then (a0 ++ " <= " ++ l', "uint(" ++ l' ++ ") - uint(" ++ a0 ++ ")", a0 ++ " + int(", v ++ " -= " ++ m)
-          else (a0 ++ " >= " ++ l', "uint(" ++ a0 ++ ") - uint(" ++ l' ++ ")", a0 ++ " - int(", v ++ " += " ++ m)
+          then (a0 ++ " <= " ++ l', "uint(" ++ l' ++ ") - uint(" ++ a0 ++ ")", a0 ++ " + " ++ intTy ctx ++ "(", v ++ " -= " ++ m)
+          else (a0 ++ " >= " ++ l', "uint(" ++ a0 ++ ") - uint(" ++ l' ++ ")", a0 ++ " - " ++ intTy ctx ++ "(", v ++ " += " ++ m)
     pure $
       [a0 ++ " := " ++ a', l' ++ " := " ++ c', "if " ++ cond ++ " {"
       , v ++ " := " ++ lastE ++ "(" ++ dist ++ ") / " ++ m ++ " * " ++ m ++ ")"
@@ -2870,12 +2936,12 @@ genPull ctx p = case p of
       Then b -> (\b' -> s' ++ " := " ++ b' ++ " - " ++ cur) <$> genExpr ctx b
     limit <- case l of
       Just c -> (\c' -> [l' ++ " := " ++ c']) <$> genExpr ctx c
-      Nothing -> pure [l' ++ " := -int(^uint(0)>>1) - 1", "if " ++ s' ++ " >= 0 {", l' ++ " = int(^uint(0) >> 1)", "}"]
+      Nothing -> pure [l' ++ " := " ++ minInt ctx ++ "", "if " ++ s' ++ " >= 0 {", l' ++ " = " ++ maxInt ctx ++ "", "}"]
     let next c end = do
           y <- freshName "e"
           pure ( [ "if !" ++ ok ++ " || " ++ s' ++ " >= 0 && " ++ cur ++ " > " ++ l' ++ " || " ++ s' ++ " < 0 && " ++ cur ++ " < " ++ l' ++ " {", end, "}"
                  , mangle y ++ " := " ++ cur, "_ = " ++ mangle y
-                 , "if " ++ s' ++ " >= 0 && " ++ cur ++ " > int(^uint(0)>>1)-" ++ s' ++ " || " ++ s' ++ " < 0 && " ++ cur ++ " < -int(^uint(0)>>1)-1-" ++ s' ++ " {"
+                 , "if " ++ s' ++ " >= 0 && " ++ cur ++ " > " ++ maxInt ctx ++ "-" ++ s' ++ " || " ++ s' ++ " < 0 && " ++ cur ++ " < -" ++ maxInt ctx ++ "-1-" ++ s' ++ " {"
                  , ok ++ " = false", "} else {", cur ++ " += " ++ s', "}" ]
                , bindLocals c [(y, 0)], y )
     pure ([cur ++ " := " ++ a', step] ++ limit ++ [ok ++ " := true", "_, _, _, _ = " ++ cur ++ ", " ++ s' ++ ", " ++ l' ++ ", " ++ ok], next)

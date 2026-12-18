@@ -1,0 +1,108 @@
+-- Calls from a client to a server, with types: a record of them, which both
+-- sides import, is the whole list of what the server answers.
+--
+--   data Api f = Api
+--     { tasks :: f Everything [Task]
+--     , add   :: f New (Either String Task)
+--     } deriving (Calls)
+--
+-- The server gives an answer for each, and says who may call it:
+--
+--   server :: MVar [Task] -> Api (Answer User)
+--   server box = Api
+--     { tasks = Anyone (\Everything -> readMVar box)
+--     , add   = Only (.admin) (\user new -> create box user new)
+--     }
+--
+--   main = serve ":8080" (callRoutes signedIn (server box))
+--
+-- and a client calls them by name, as a field of calls:
+--
+--   call "http://localhost:8080" calls.add (New "Learn Hago")
+--
+-- A record without an answer for one of them does not compile, and deriving
+-- (Calls) names each call after its field, and makes the route of each, so no
+-- name is written twice. What a call takes and gives travel as JSON
+-- (Data.Json), read at the type the record says: what a client sends can only
+-- be such a value.
+--
+-- Each call is a POST to /calls/NAME, whose body is JSON: a page of another
+-- site cannot make one (a form cannot say application/json, and a script of
+-- another site asks first, which the server does not allow).
+module Network.HTTP.Call
+  ( Calls (..), Call, named, callName, callPath
+  , Answer (..), Endpoint, endpoint, callRoutes
+  , Failure (..), call
+  ) where
+
+import Data.Json (FromJson, ToJson, decode, encode)
+import qualified Data.String as S
+import qualified Network.HTTP as HTTP
+import Network.HTTP.Server
+
+-- A call, by its name: it takes an a, and gives a b.
+newtype Call a b = Call String
+
+named :: String -> Call a b
+named = Call
+
+callName :: Call a b -> String
+callName (Call n) = n
+
+-- Where a call is asked, from the server's root.
+callPath :: Call a b -> String
+callPath c = "/calls/" ++ callName c
+
+-- A record of calls, over what each field is: a Call for a client, an Answer
+-- for the server. deriving (Calls) writes the instance of a record whose
+-- every field is f of what it takes and what it gives.
+class Calls api where
+  calls :: api Call
+  answers :: api (Answer user) -> [Endpoint user]
+
+-- What the server answers a call with, and who may make it: anyone, anyone
+-- signed in, or those signed in that the test lets.
+data Answer user a b
+  = Anyone (a -> IO b)
+  | Signed (user -> a -> IO b)
+  | Only (user -> Bool) (user -> a -> IO b)
+
+-- A call's answer as a route: its name, and how a body is answered, by whom.
+data Endpoint user = Endpoint String (Maybe user -> String -> IO Response)
+
+endpoint :: (FromJson a, ToJson b) => String -> Answer user a b -> Endpoint user
+endpoint name answer = Endpoint name $ \user body -> case decode body of
+  Left why -> pure (withStatus 400 (text ("not what " ++ name ++ " takes: " ++ why)))
+  Right x -> case (answer, user) of
+    (Anyone f, _) -> json <$> f x
+    (Signed f, Just u) -> json <$> f u x
+    (Only allowed f, Just u)
+      | allowed u -> json <$> f u x
+      | otherwise -> pure (withStatus 403 (text (name ++ " is not for this user")))
+    (_, Nothing) -> pure (withStatus 401 (text (name ++ " needs a user signed in")))
+
+-- The routes of a server's answers, given who signed in a request, if
+-- anyone.
+callRoutes :: Calls api => (Request -> IO (Maybe user)) -> api (Answer user) -> [Route]
+callRoutes signedIn api = [route ("POST /calls/" ++ name) (asked f) | Endpoint name f <- answers api]
+  where
+    asked f r
+      | not (maybe False (S.isPrefixOf "application/json") (header "Content-Type" r)) =
+          pure (withStatus 415 (text "a call's body is JSON, sent as application/json"))
+      | otherwise = signedIn r >>= \user -> f user r.body
+
+-- Why a call has no answer: the server could not be reached, it refused (with
+-- the status and what it said), or its answer was not what the call gives.
+data Failure = Unreachable String | Refused Int String | Unreadable String
+  deriving (Eq, Show)
+
+-- Makes a call to the server at a URL ("https://example.com"), with Go's
+-- client. In a browser, Vef's ask makes it with the browser's.
+call :: (ToJson a, FromJson b) => String -> Call a b -> a -> IO (Either Failure b)
+call server c x = do
+  sent <- HTTP.post (server ++ callPath c) "application/json" (encode x)
+  pure $ case sent of
+    Left why -> Left (Unreachable why)
+    Right r
+      | r.status /= 200 -> Left (Refused r.status r.body)
+      | otherwise -> either (Left . Unreadable) Right (decode r.body)

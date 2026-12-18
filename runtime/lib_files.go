@@ -48,7 +48,7 @@ type rt_fileError struct{ err error }
 func (e rt_fileError) Error() string { return e.err.Error() }
 
 // mode: 0 ReadMode, 1 WriteMode (the file emptied or made), 2 AppendMode.
-func rt_openFile(path string, mode int) (*rt_fileHandle, error) {
+func rt_openFile(path string, mode rt_Int) (*rt_fileHandle, error) {
 	var f *rt_os.File
 	var err error
 	switch mode {
@@ -109,7 +109,7 @@ func rt_fileGetLine(h *rt_fileHandle) string {
 }
 
 // The next character, or -1 at the end of the file.
-func rt_fileGetChar(h *rt_fileHandle) int {
+func rt_fileGetChar(h *rt_fileHandle) rt_Int {
 	h.use(true)
 	defer h.mu.Unlock()
 	r, _, err := h.r.ReadRune()
@@ -117,7 +117,7 @@ func rt_fileGetChar(h *rt_fileHandle) int {
 	if err != nil {
 		return -1
 	}
-	return int(r)
+	return rt_Int(r)
 }
 
 // The rest of the file.
@@ -144,7 +144,7 @@ func rt_fileGetLineBytes(h *rt_fileHandle) []byte {
 }
 
 // The next n bytes, or as many as there are before the end.
-func rt_fileGet(h *rt_fileHandle, n int) []byte {
+func rt_fileGet(h *rt_fileHandle, n rt_Int) []byte {
 	h.use(true)
 	defer h.mu.Unlock()
 	if n > 1<<16 {
@@ -163,7 +163,7 @@ func rt_fileGet(h *rt_fileHandle, n int) []byte {
 
 // What there is to read, waiting only if there is nothing yet: at most n
 // bytes, and none only at the end.
-func rt_fileGetSome(h *rt_fileHandle, n int) []byte {
+func rt_fileGetSome(h *rt_fileHandle, n rt_Int) []byte {
 	h.use(true)
 	defer h.mu.Unlock()
 	if n <= 0 {
@@ -171,7 +171,7 @@ func rt_fileGetSome(h *rt_fileHandle, n int) []byte {
 	}
 	_, err := h.r.Peek(1)
 	h.check(err)
-	b := make([]byte, min(n, h.r.Buffered()))
+	b := make([]byte, min(n, rt_Int(h.r.Buffered())))
 	got, _ := h.r.Read(b)
 	return b[:got:got]
 }
@@ -249,7 +249,7 @@ func rt_sameFile(a, b *rt_fileHandle) bool { return a == b }
 // Opens the file, runs body on it, and closes it, whatever happens: the
 // body's value, or the error opening, reading, writing or closing the file.
 // Any other failure, and an exit, go on after the file is closed.
-func rt_withFile[A any](path string, mode int, body func(*rt_fileHandle) IO[A]) (a A, err error) {
+func rt_withFile[A any](path string, mode rt_Int, body func(*rt_fileHandle) IO[A]) (a A, err error) {
 	h, err := rt_openFile(path, mode)
 	if err != nil {
 		return a, err
