@@ -170,3 +170,6 @@ and a Go package's directory are not looked in, nor a directory with a `go.mod` 
 the packages its own `go.mod` requires. `check.sh` compares the three versions in
 [`packages/diff/`](https://github.com/Ragnagrok/hago/tree/main/packages/diff) as the tags of a
 git repository.
+
+`hago diff --calls v1.2.0` asks something else, of a server and its pages: which calls stop working
+for a page that was left open ([Pages left open](17-http-servers.md#pages-left-open)).

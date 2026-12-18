@@ -4,7 +4,7 @@
 -- (so the Prelude's names are the internal, unqualified ones) and before type
 -- checking. Deriving newtype and via go past it, to the type checker (see
 -- "Hago.Via").
-module Hago.Derive (expandDeriving) where
+module Hago.Derive (expandDeriving, jsonField) where
 
 import Data.Char (isAlpha)
 import Data.List (intercalate, nub)

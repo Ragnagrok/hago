@@ -933,8 +933,34 @@ func rt_integerParse(s string) (*rt_big.Int, error) {
 
 // The decimal digits of a number written as 0xFF, 0o17 or 0b101.
 func rt_inDecimal(s string) string {
-	z, _ := new(rt_big.Int).SetString(s, 0)
-	return z.String()
+	// not with math/big, which each program that reads an Int would have
+	bits := 4
+	switch s[1] {
+	case 'o', 'O':
+		bits = 3
+	case 'b', 'B':
+		bits = 1
+	}
+	const limb = 1000000000
+	n := []uint64{0} // the number, in base limb, with the least first
+	for digits := s[2:]; digits != ""; {
+		k := min(7, len(digits))
+		x, _ := rt_strconv.ParseUint(digits[:k], 1<<bits, 64)
+		digits = digits[k:]
+		for i := range n {
+			x += n[i] << (bits * k)
+			n[i] = x % limb
+			x /= limb
+		}
+		if x > 0 {
+			n = append(n, x)
+		}
+	}
+	text := rt_strconv.FormatUint(n[len(n)-1], 10)
+	for i := len(n) - 2; i >= 0; i-- {
+		text += rt_strconv.FormatUint(limb+n[i], 10)[1:]
+	}
+	return text
 }
 
 var rt_notPlain = rt_errors.New("not a plain number")

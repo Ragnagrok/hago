@@ -106,6 +106,10 @@ decides whether to: `file (directory "reports") (pathValue "name" r)`. The name 
 client: nothing outside the directory is sent, neither through `..` nor through a symbolic link,
 nor anything whose name starts with a dot, as `.env` and `.git`.
 
+A page whose program has addresses of its own, as [Vef](https://hago.ragnagrok.com/en/vef)'s can,
+has to be what the server answers at any of them: `files "/" (orPage "index.html" (directory
+"web"))` sends it where there is no file, but for a name with a dot, as `/logo.png`.
+
 ## Around the handlers
 
 Middleware is a function from a `Handler` to another. `logged` writes a line for each request, and
@@ -263,6 +267,34 @@ site cannot send, and a script of another site has to ask the server first, whic
 allow. A body that is not what the call takes is a 400, a call without a user a 401, and one the
 test refuses a 403
 ([`examples/http-calls.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/http-calls.hgo)).
+
+### Pages left open
+
+When the server is replaced, the pages that were open go on with the old types. `hago diff
+--calls` says which of their calls stop working, before that happens. In the project's directory,
+with a git tag of what is running now:
+
+```sh
+$ hago diff --calls v1.2.0
+server/Api.hgo, Api:
+  breaks  clear is not answered any more
+  breaks  tasks can give Blocked in [].state now, which an old client does not know
+  breaks  add takes .due, which is needed now, and an old client does not send it
+  fine    tasks gives [].due now
+  fine    add takes .urgent now, which can be left out
+
+A client of v1.2.0, as a page left open, fails at 3 calls of this server. To change a call
+that is in use, add another one, and remove the old one when nobody has it open.
+```
+
+It exits with 1 if one breaks, so a script can stop there before it deploys. It compares what one
+side writes with what the other reads, by the rules of `Data.Json`, and not the types themselves: a
+field more in what a call gives is fine, and so is a `Maybe` more in what it takes, a list that is a
+`Vector` now, or a type with another name. A type whose instance is written by hand is compared as
+it is written, and one that changed is to `look` at.
+
+It does not see what is not in the types: who may make a call (`Anyone` that is `Signed` now), nor a
+call that means something else with the same type.
 
 ## Tests
 

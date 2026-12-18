@@ -445,8 +445,9 @@ func (e *rt_httpExchange) finish() {
 
 // A directory of the disk, or files of the program's.
 type rt_httpFiles struct {
-	dir string
-	in  map[string]*rt_httpEmbedded
+	dir  string
+	in   map[string]*rt_httpEmbedded
+	page string // instead of what is not there, if it is not "": see rt_httpOrPage
 }
 
 type rt_httpEmbedded struct {
@@ -475,8 +476,16 @@ func rt_httpEmbeddedFiles[P any](dir string, files List[P], name func(P) string,
 	return f
 }
 
+func rt_httpOrPage(page string, files *rt_httpFiles) *rt_httpFiles {
+	return &rt_httpFiles{files.dir, files.in, page}
+}
+
 func rt_httpSendFile[P any](e *rt_httpExchange, status rt_Int, headers List[P], nameOf, value func(P) string, files *rt_httpFiles, name string) {
 	content, modified, tag, isDir := files.open(name)
+	if content == nil && !isDir && files.page != "" && !rt_strings.Contains(name[rt_strings.LastIndexByte(name, '/')+1:], ".") {
+		name = files.page
+		content, modified, tag, isDir = files.open(name)
+	}
 	if closer, ok := content.(rt_io.Closer); ok {
 		defer closer.Close()
 	}

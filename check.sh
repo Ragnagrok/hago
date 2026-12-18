@@ -495,6 +495,26 @@ else
   echo "FAIL hago diff gave:"; diff <(echo "$minor") packages/diff/minor.out || true; diff <(echo "$major") packages/diff/major.out || true; echo "$patch"; failures=1
 fi
 
+# hago diff --calls: the calls of a project in two directories, some of which
+# an old client cannot make any more; and, as git tags, from a version that
+# breaks nothing, with a record renamed
+calls=$(GOPROXY=off "$hago" diff --calls packages/calls/v1 packages/calls/v2 2>&1) && broke=0 || broke=$?
+repo="$out/diff/calls"
+mkdir -p "$repo"
+g init -q
+cp -R packages/calls/v2/. "$repo"
+g add -A && g commit -qm one && g tag v1
+sed -i.bak 's/^data Api f = Api$/data Requests f = Requests/; s/^  , count  ::/  , total :: f () Int\n&/' "$repo/server/Api.hgo" && rm "$repo/server/Api.hgo.bak"
+same=$(cd "$repo/server" && GOPROXY=off "$hago" diff --calls v1 2>&1) || same="$same (exit $?)"
+if [ "$broke" == 1 ] && [ "$calls" == "$(cat packages/calls/calls.out)" ] && [ "$same" == "server/Api.hgo, Requests:
+  fine    total is new
+
+A client of v1, as a page left open, works with this server." ]; then
+  echo "ok   hago diff --calls says which calls stop working for an old client"
+else
+  echo "FAIL hago diff --calls (exit $broke) gave:"; diff <(echo "$calls") packages/calls/calls.out || true; echo "$same"; failures=1
+fi
+
 # hago test: hago-test/'s files, which fail in each way a test can, without
 # hiding the others or leaving anything there; a failure's "repeat it:" gives
 # the same failure; and the tests of a package, which pass

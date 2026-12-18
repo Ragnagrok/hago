@@ -4,16 +4,18 @@ module Main (main) where
 
 import Hago.Diff (apiOf, packageModules, report, verdict)
 import Hago.Doc (documentLibrary)
-import Hago.Driver (SearchPath (..), checkFile, compileFile, interfacesOf, libraryInterfaces, packageSearchPath, quoteSource, reportError, searchPath, writeGo)
+import Hago.Driver (SearchPath (..), checkFile, compileFile, interfacesOf, libraryInterfaces, moduleRoot, packageSearchPath, quoteSource, reportError, searchPath, writeGo)
 import Hago.Format (format)
 import Hago.GoModule (goBuildFast, goModRoot, goPackageIn, importsOutside, modulePathOf, needsGoMod)
 import Hago.Repl (repl)
+import Hago.Syntax (unqual)
 import qualified Hago.Test as Test
+import Hago.Wire (Calls (..), Line (..), Severity (..), callsIn, compareCalls, pairRecords, sideOf)
 import Control.Exception (finally, try)
-import Control.Monad (filterM, when)
+import Control.Monad (filterM, forM, when)
 import qualified Data.ByteString.Char8 as B
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace, toLower)
-import Data.List (dropWhileEnd, isPrefixOf)
+import Data.List (dropWhileEnd, isPrefixOf, nub, sort)
 import Data.Maybe (fromMaybe, listToMaybe)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile)
 import System.Environment (getArgs)
@@ -39,6 +41,8 @@ usage = unlines
   , "       hago diff OLD [NEW]                           what changed in a package's API since OLD, and the version"
   , "                                                     it needs (git tags or directories; NEW is the working tree"
   , "                                                     if not given)"
+  , "       hago diff --calls OLD [NEW]                   what of its calls (Network.HTTP.Call) stops working for"
+  , "                                                     a client of OLD, as a page left open: exits with 1 if any"
   , "       hago repl [-i DIR]... [FILE.hgo]              evaluate expressions as they are typed"
   , ""
   , "Modules are looked for next to FILE, then in each -i DIR, then in the directories"
@@ -52,7 +56,7 @@ main = getArgs >>= \args -> case args of
   -- asked for: the usage on stdout, and success
   _ | wantsHelp args -> putStr usage
   -- an option no command has, which would be taken for a file
-  _ | cmd : rest <- args, bad : _ <- [a | a <- ours cmd rest, "-" `isPrefixOf` a, a `notElem` ["-i", "-o", "--check"] ++ (if cmd == "test" then ["-run", "-seed", "-tests"] else [])] ->
+  _ | cmd : rest <- args, bad : _ <- [a | a <- ours cmd rest, "-" `isPrefixOf` a, a `notElem` ["-i", "-o", "--check"] ++ (case cmd of "test" -> ["-run", "-seed", "-tests"]; "diff" -> ["--calls"]; _ -> [])] ->
         hPutStrLn stderr ("hago " ++ cmd ++ ": unknown option " ++ bad) >> hPutStr stderr usage >> exitFailure
   -- a file that is not there, said so before anything reads it
   cmd : rest | missing@(_ : _) <- filesOf cmd rest -> do
@@ -108,6 +112,8 @@ dispatch args = case args of
   "fmt" : "--check" : files@(_ : _) -> fmt True files
   "fmt" : files@(_ : _) -> fmt False files
   "repl" : rest | (dirs, file) <- includes rest, length file <= 1 -> repl (searchPath dirs) (listToMaybe file)
+  ["diff", "--calls", old] -> diffCalls old Nothing
+  ["diff", "--calls", old, new] -> diffCalls old (Just new)
   ["diff", old] -> diff old Nothing
   ["diff", old, new] -> diff old (Just new)
   _ -> hPutStr stderr usage >> exitFailure
@@ -172,6 +178,94 @@ executable path file dir exe = do
       pure (ExitFailure 1)
     (modRoot, _) -> goBuildFast modRoot out go exe (if profiled then Just profile else Nothing)
 
+-- | Compares the records of calls (Network.HTTP.Call) that a project has in
+-- two versions, given as 'diff's are: what stops working for a client of the
+-- old one, as a page that is open, when the server is the new one's. It exits
+-- with 1 if something does, so that a script stops before it deploys.
+diffCalls :: String -> Maybe String -> IO ()
+diffCalls old new = do
+  root <- getCurrentDirectory >>= goModRoot
+  withVersions root $ \versionDir -> do
+    olds <- versionDir old >>= callsAt old
+    news <- maybe (maybe (failDiff noModule) pure root) versionDir new >>= callsAt (fromMaybe "the working tree" new)
+    when (null olds && null news) $
+      failDiff "neither version has a record of calls (Network.HTTP.Call), one with deriving (Calls)"
+    let found = [(file ++ ", " ++ name, ls) | ((file, name), o, n) <- pairRecords olds news, let ls = compareCalls o n, not (null ls)]
+        broken = sum [length (nub [lnCall l | l <- ls, lnSeverity l == Breaks]) | (_, ls) <- found]
+        looks = or [lnSeverity l == Look | (_, ls) <- found, l <- ls]
+    mapM_ (\(label, ls) -> putStrLn (label ++ ":") >> mapM_ (putStrLn . line) ls >> putStrLn "") found
+    if broken > 0
+      then do
+        putStrLn ("A client of " ++ old ++ ", as a page left open, fails at " ++ show broken ++ (if broken == 1 then " call" else " calls") ++ " of this server. To change a call")
+        putStrLn "that is in use, add another one, and remove the old one when nobody has it open."
+        exitFailure
+      else putStrLn ("A client of " ++ old ++ ", as a page left open, works with this server" ++ (if looks then ", if what is to look at does." else "."))
+  where
+    line l = "  " ++ tag (lnSeverity l) ++ "  " ++ lnCall l ++ " " ++ lnText l
+    tag = \case
+      Breaks -> "breaks"
+      Look -> "look  "
+      Fine -> "fine  "
+    -- every file of the version with a record of calls, programs' too
+    callsAt label dir = do
+      files <- sourcesUnder dir
+      fmap concat . forM files $ \f -> do
+        src <- readFile (dir </> f)
+        case callsIn f src of
+          Nothing -> pure []
+          Just name -> do
+            path <- packageSearchPath dir
+            let own = path {spDirs = moduleRoot name (dir </> f) : spDirs path}
+            interfacesOf own [name] >>= \case
+              Left err -> quoteSource err >>= \e -> failDiff (label ++ " does not compile:\n" ++ e)
+              Right units -> let (side, cs) = sideOf name units in pure [((f, unqual (clName c)), (side, c)) | c <- cs]
+    sourcesUnder dir = go ""
+      where
+        go at = do
+          entries <- sort <$> listDirectory (dir </> at)
+          fmap concat . forM [e | e <- entries, take 1 e /= ".", e /= "node_modules"] $ \e -> do
+            let f = if null at then e else at </> e
+            isDir <- doesDirectoryExist (dir </> f)
+            nested <- if isDir then doesFileExist (dir </> f </> "go.mod") else pure False
+            if isDir then (if nested then pure [] else go f) else pure [f | takeExtension f == ".hgo"]
+
+failDiff :: String -> IO a
+failDiff msg = reportError ("hago diff: " ++ msg) >> exitFailure
+
+noModule :: String
+noModule = "there is no go.mod here or above, so no package to compare; run it in the package's directory, or give two directories"
+
+-- | Runs something that can ask for the directory of a version: one given, or
+-- the files at a git revision of the Go module at root, taken out of its
+-- repository with git archive, which are there only while it runs.
+withVersions :: Maybe FilePath -> ((String -> IO FilePath) -> IO a) -> IO a
+withVersions root act = do
+  tmp <- getTemporaryDirectory
+  pid <- getCurrentPid
+  let work = tmp </> ("hago-diff-" ++ show pid)
+      cleanup = doesDirectoryExist work >>= \e -> when e (removeDirectoryRecursive work)
+  act (versionDir work) `finally` cleanup
+  where
+    versionDir work v = do
+      isDir <- doesDirectoryExist v
+      case (isDir, root) of
+        (True, _) -> pure v
+        (False, Nothing) -> failDiff (v ++ " is not a directory, and there is no go.mod here or above to find the package's git repository by; run it in the package's directory")
+        (False, Just r) -> do
+          let dir = work </> map (\c -> if isAlphaNum c || c `elem` ".-_" then c else '_') v
+          createDirectoryIfMissing True dir
+          -- run in the package's directory, git archive takes only what is
+          -- under it, at the archive's root
+          (code, _, err) <- readCreateProcessWithExitCode (proc "git" ["archive", "--format=tar", "-o", dir <.> "tar", v]) {cwd = Just r} ""
+          case code of
+            ExitSuccess -> pure ()
+            ExitFailure _ -> failDiff ("git has no version " ++ v ++ " of the package in " ++ r ++ " (git tag lists the versions there are; a version can also be a directory):\n" ++ trim err)
+          (tarCode, _, tarErr) <- readProcessWithExitCode "tar" ["-xf", dir <.> "tar", "-C", dir] ""
+          case tarCode of
+            ExitSuccess -> pure dir
+            ExitFailure _ -> failDiff ("tar could not unpack " ++ v ++ ":\n" ++ trim tarErr)
+    trim = dropWhileEnd isSpace
+
 -- | Compares the API of a package in two versions, each a directory or a
 -- git tag (any revision git knows) of the repository of the Go module the
 -- current directory is in, the working tree if there is no second one, and
@@ -180,13 +274,9 @@ executable path file dir exe = do
 diff :: String -> Maybe String -> IO ()
 diff old new = do
   root <- getCurrentDirectory >>= goModRoot
-  tmp <- getTemporaryDirectory
-  pid <- getCurrentPid
-  let work = tmp </> ("hago-diff-" ++ show pid)
-      cleanup = doesDirectoryExist work >>= \e -> when e (removeDirectoryRecursive work)
-  (do
-      oldApi <- versionDir root work old >>= apiAt old
-      newDir <- maybe (maybe noModule pure root) (versionDir root work) new
+  withVersions root $ \versionDir -> do
+      oldApi <- versionDir old >>= apiAt old
+      newDir <- maybe (maybe (failDiff noModule) pure root) versionDir new
       newApi <- apiAt (fromMaybe "the working tree" new) newDir
       goPackage <- goPackageIn newDir
       ownGoMod <- doesFileExist (newDir </> "go.mod")
@@ -198,11 +288,8 @@ diff old new = do
             pure (if isDir then Nothing else Just v)
       oldTag <- tagOf old
       newTag <- maybe (pure Nothing) tagOf new
-      putStr (unlines (changes ++ [[] | not (null changes)] ++ verdict bump oldTag newTag modulePath ++ maybe (withoutGoFile newModule) (const []) goPackage)))
-    `finally` cleanup
+      putStr (unlines (changes ++ [[] | not (null changes)] ++ verdict bump oldTag newTag modulePath ++ maybe (withoutGoFile newModule) (const []) goPackage))
   where
-    noModule = failWith "hago diff: there is no go.mod here or above, so no package to compare; run it in the package's directory, or give two directories"
-    failWith msg = reportError msg >> exitFailure
     withoutGoFile newModule =
       [ ""
       , "The package has no Go file, and go mod tidy removes a module without one from the"
@@ -217,37 +304,16 @@ diff old new = do
     pathParts p = case break (== '/') p of
       (a, _ : more) -> a : pathParts more
       (a, []) -> [a]
-    -- a directory, or the package's files at a git revision, taken out of
-    -- the repository with git archive
-    versionDir root work v = do
-      isDir <- doesDirectoryExist v
-      case (isDir, root) of
-        (True, _) -> pure v
-        (False, Nothing) -> failWith ("hago diff: " ++ v ++ " is not a directory, and there is no go.mod here or above to find the package's git repository by; run it in the package's directory")
-        (False, Just r) -> do
-          let dir = work </> map (\c -> if isAlphaNum c || c `elem` ".-_" then c else '_') v
-          createDirectoryIfMissing True dir
-          -- run in the package's directory, git archive takes only what is
-          -- under it, at the archive's root
-          (code, _, err) <- readCreateProcessWithExitCode (proc "git" ["archive", "--format=tar", "-o", dir <.> "tar", v]) {cwd = Just r} ""
-          case code of
-            ExitSuccess -> pure ()
-            ExitFailure _ -> failWith ("hago diff: git has no version " ++ v ++ " of the package in " ++ r ++ " (git tag lists the versions there are; a version can also be a directory):\n" ++ trim err)
-          (tarCode, _, tarErr) <- readProcessWithExitCode "tar" ["-xf", dir <.> "tar", "-C", dir] ""
-          case tarCode of
-            ExitSuccess -> pure dir
-            ExitFailure _ -> failWith ("hago diff: tar could not unpack " ++ v ++ ":\n" ++ trim tarErr)
     -- the API of the package at a directory, with the packages its go.mod
     -- requires
     apiAt label dir = do
       modules <- packageModules dir
       when (null modules) $
-        failWith ("hago diff: " ++ label ++ " has no modules: a package's modules are at the root of its Go module, Data/Foo.hgo for Data.Foo")
+        failDiff (label ++ " has no modules: a package's modules are at the root of its Go module, Data/Foo.hgo for Data.Foo")
       result <- packageSearchPath dir >>= \path -> interfacesOf path modules
       case result of
-        Left err -> quoteSource err >>= \e -> failWith ("hago diff: " ++ label ++ " does not compile:\n" ++ e)
+        Left err -> quoteSource err >>= \e -> failDiff (label ++ " does not compile:\n" ++ e)
         Right units -> pure (apiOf modules units)
-    trim = dropWhileEnd isSpace
 
 -- | Writes the reference of the Prelude and the library into a directory,
 -- removing the Markdown files there that are not part of it.

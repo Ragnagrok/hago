@@ -17,6 +17,7 @@ fromList ["a","b","c","d"]
 20000
 513392b9b02ffab72520a7c1fa866b6c811cc38711ab98fedd9ecccd1a5738f1
 8d3a5a2c5d553d26e8747dac0a04a97b3180b943
+("a%20b%2Fc%3F%C3%B1%3D~1",Right "a b/c+ñ",Left "not two digits in hexadecimal after the %: %",Left "not two digits in hexadecimal after the %: %2")
 ("aGFnbywgc3RyaWN0bHk=",Right "hago",Left "illegal base64 data at input byte 0")
 ("6869",Right "hi",Left "encoding/hex: invalid byte: U+007A 'z'")
 Right "LOUD\n"

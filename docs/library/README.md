@@ -33,7 +33,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Data.Complex](Data.Complex.md) | Complex numbers, as Haskell's Data.Complex: x :+ y is x + iy, of any RealFloat (Double or Float). |
 | [Data.Csv](Data.Csv.md) | CSV (RFC 4180), the tables that spreadsheets and databases export, over Go's encoding/csv. |
 | [Data.Either](Data.Either.md) | Functions on lists of Eithers, as Haskell's Data.Either. |
-| [Data.Encoding](Data.Encoding.md) | Writing any bytes with a few safe characters, and back: base64 (RFC 4648, with padding) and hexadecimal; and any text in a page of HTML. |
+| [Data.Encoding](Data.Encoding.md) | Writing any bytes with a few safe characters, and back: base64 (RFC 4648, with padding) and hexadecimal; any text in the address of a page, and in a page of HTML. |
 | [Data.Foldable](Data.Foldable.md) | Foldable and its functions, as Haskell's Data.Foldable: all of them are the Prelude's, so this module only gives them under that name, with foldl' (which is foldl: Hago computes as it goes). |
 | [Data.Functor.Const](Data.Functor.Const.md) | The functor that holds a value of another type and none of its own: fmap leaves it as it is. |
 | [Data.Functor.Identity](Data.Functor.Identity.md) | The identity monad, trampolined: it runs on the same machinery as IO, so a long chain of binds runs in constant stack, and so does every transformer over it (State s is StateT s Identity). |

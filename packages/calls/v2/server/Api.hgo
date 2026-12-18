@@ -1,0 +1,63 @@
+-- What a page and its server share, as it is now: ../../v1 is what a page
+-- that was left open was made with.
+module Api where
+
+import Data.Json
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Data.Vector (Vector)
+import Network.HTTP.Call
+
+data Api f = Api
+  { tasks  :: f () (Vector Task)
+  , add    :: f New (Either String Task)
+  , rename :: f (Id, String, Bool) ()
+  , tree   :: f () (Tree Int)
+  , price  :: f Id Money
+  , cost   :: f Id Cents
+  , counts :: f () (Map String Double)
+  , search :: f Search (Page Task)
+  , count  :: f () Int
+  }
+  deriving (Calls)
+
+-- a newtype is what it wraps, so its name is nobody's matter
+newtype TaskId = TaskId Int
+  deriving newtype (Eq, ToJson, FromJson)
+
+type Id = TaskId
+
+data Task = Task {id :: Id, title :: String, state :: State, note :: Maybe String, size :: Int, due :: Maybe String}
+  deriving (ToJson, FromJson)
+
+data State = Open | Done | Blocked
+  deriving (ToJson, FromJson)
+
+data New = New {title :: String, colour :: String, urgent :: Maybe Bool, due :: String}
+  deriving (ToJson, FromJson)
+
+data Tree a = Leaf | Node (Tree a) a (Tree a)
+  deriving (ToJson, FromJson)
+
+data Search = Search {words :: Vector String, limit :: Maybe Int}
+  deriving (ToJson, FromJson)
+
+data Page a = Page {items :: [a], next :: Maybe Int}
+  deriving (ToJson, FromJson)
+
+newtype Money = Money Int
+
+instance ToJson Money where
+  toJson (Money n) = object ["cents" .= n]
+
+instance FromJson Money where
+  decoder = Money <$> field "cents"
+
+-- further down, and the same
+newtype Cents = Cents Int
+
+instance ToJson Cents where
+  toJson (Cents n) = object ["cents" .= n]
+
+instance FromJson Cents where
+  decoder = Cents <$> field "cents"

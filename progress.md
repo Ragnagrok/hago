@@ -2100,6 +2100,26 @@ What does:
       each type hidden has to be known; now a function has a copy for each type it hides, itself
       or through what it calls (`examples/existentials-any.hgo`, refused before).
 
+### What Vef's addresses and a page left open needed (2026-12-18)
+
+- [x] **`hago diff --calls OLD [NEW]`** (`Hago.Wire`): which calls (`Network.HTTP.Call`) stop
+      working for a client of the old version when the server is the new one. What a call takes is
+      written by the old side and read by the new, and what it gives the other way round, so each
+      is compared in its own direction, by the forms `Data.Json`'s deriving gives, and not by
+      whether the types are equal. It exits with 1 if one breaks, for a script that deploys, where
+      `hago diff` only reports. Tried against a real server of `packages/calls/v2` and a client of
+      `v1`: the calls that failed were those it said. Instances by hand are compared as they are
+      written (with the positions taken out), and one that changed is for a person to look at.
+      - Not seen, and said in the guide: who may make a call, since `Anyone` and `Signed` are in the
+        server's values and not in the types.
+- [x] **`percentEncode`, `percentDecode`** in `Data.Encoding`, and **`orPage`** in
+      `Network.HTTP.Server`, which answers with a page where there is no file: for programs in a
+      page with addresses of their own, as Vef's `pages`. `orPage` leaves a 404 for a name with a
+      dot, or a missing script would come back as HTML.
+- [x] **`read` at `Int` without `math/big`:** the lexer read `0xFF` with it, so each program that
+      read a number had it, 40 KB compressed of a page with TinyGo. It now converts by hand, checked
+      against `math/big` with 200,000 numbers of up to 80 digits.
+
 ### Pages built with TinyGo, and an Int of 64 bits there (2026-12-18)
 
 - [x] **Why:** Vef's table of rows is 746 KB compressed with brotli, of which 636 are what any Go

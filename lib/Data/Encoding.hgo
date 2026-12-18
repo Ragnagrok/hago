@@ -1,11 +1,11 @@
 -- Writing any bytes with a few safe characters, and back: base64 (RFC 4648,
--- with padding) and hexadecimal; and any text in a page of HTML. The bytes are a ByteString in the functions
--- that end in Bytes, and a String's in the others, whose decoded String need
--- not be UTF-8.
+-- with padding) and hexadecimal; any text in the address of a page, and in a
+-- page of HTML. The bytes are a ByteString in the functions that end in Bytes,
+-- and a String's in the others, whose decoded String need not be UTF-8.
 module Data.Encoding
   ( base64Encode, base64Decode, hexEncode, hexDecode
   , base64EncodeBytes, base64DecodeBytes, hexEncodeBytes, hexDecodeBytes
-  , escapeHtml
+  , percentEncode, percentDecode, escapeHtml
   ) where
 
 import Data.ByteString (ByteString)
@@ -19,6 +19,14 @@ foreign import go "rt_base64EncodeBytes" base64EncodeBytes :: ByteString -> Stri
 foreign import go "rt_base64DecodeBytes" base64DecodeBytes :: String -> Either String ByteString
 foreign import go "rt_hexEncodeBytes" hexEncodeBytes :: ByteString -> String
 foreign import go "rt_hexDecodeBytes" hexDecodeBytes :: String -> Either String ByteString
+
+-- The text as it is written in a part of an address, between its slashes or in
+-- a parameter: "a b/c" is "a%20b%2Fc". A + is a +, also decoded, which in what
+-- a form sends is a space.
+--
+--   get ("https://example.com/search?q=" ++ percentEncode words)
+foreign import go "rt_percentEncode" percentEncode :: String -> String
+foreign import go "rt_percentDecode" percentDecode :: String -> Either String String
 
 -- The text as it is written in a page of HTML, or in the quotes of an
 -- attribute, where <, >, &, " and ' would be read as HTML.

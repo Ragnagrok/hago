@@ -43,6 +43,7 @@ main = do
   -- Crypto.Hash and Data.Encoding
   putStrLn (Hash.sha256 "hago")
   putStrLn (Hash.sha1 "hago")
+  print (percentEncode "a b/c?ñ=~1", percentDecode "a%20b%2fc+%C3%B1", percentDecode "50%", percentDecode "%2")
   print (base64Encode "hago, strictly", base64Decode "aGFnbw==", base64Decode "!!")
   print (hexEncode "hi", hexDecode "6869", hexDecode "zz")
   -- System.Process

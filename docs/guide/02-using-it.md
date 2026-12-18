@@ -14,6 +14,7 @@ cabal run -v0 hago -- test                                  # run the tests unde
 cabal run -v0 hago -- doc                                   # the library's reference, into docs/library
 cabal run -v0 hago -- fmt --check examples/*.hgo            # which files hago fmt would change
 cabal run -v0 hago -- diff v1.2.0                           # what a package's API changed since a tag
+cabal run -v0 hago -- diff --calls v1.2.0                   # what calls of a page left open would fail
 cabal run -v0 hago -- repl                                  # evaluate expressions as you type them
 ./check.sh                                                  # every example and rejected program
 fuzz/fuzz.sh 1000                                           # a thousand random programs, both ways

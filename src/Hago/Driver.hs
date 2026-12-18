@@ -153,6 +153,7 @@ runtime = Runtime
   , rtConcurrentSymbols = definedIn concurrentRuntime
   , rtParts = map part
       [ $(embedFile "runtime/lib_codec.go")
+      , $(embedFile "runtime/lib_percent.go")
       , $(embedFile "runtime/lib_process.go")
       , $(embedFile "runtime/lib_http.go")
       , $(embedFile "runtime/lib_http_server.go")

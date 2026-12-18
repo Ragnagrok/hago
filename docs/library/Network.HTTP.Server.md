@@ -380,6 +380,19 @@ them. It is for the top of a module, to be made once.
   assets = embedded "static" static
 
 ```haskell
+orPage :: String -> Files -> Files
+```
+
+The same files, and a page of them for each address that has no file, for a
+program in the page that has addresses of its own (Vef's pages): so a link
+to one of them, or the page loaded again there, finds the program.
+
+  files "/" (orPage "index.html" (directory "web"))
+
+One whose last part has a dot, as /logo.png, is a file that is not there,
+and is still a 404.
+
+```haskell
 file :: Files -> String -> Response
 ```
 

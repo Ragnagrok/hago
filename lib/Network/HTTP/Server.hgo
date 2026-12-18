@@ -43,7 +43,7 @@ module Network.HTTP.Server
     -- what is answered
   , Response (..), text, html, json, bytes, redirect, noContent, notFound, stream, events
   , withStatus, withHeader, withCookie, setCookie, CookieSettings (..), defaultCookie, SameSite (..)
-  , Files, file, directory, embedded
+  , Files, file, directory, embedded, orPage
   , escapeHtml
   ) where
 
@@ -448,6 +448,16 @@ embedded :: FilePath -> [(FilePath, ByteString)] -> Files
 embedded dir fs = goEmbedded dir fs fst snd
 
 foreign import go "rt_httpEmbeddedFiles" goEmbedded :: FilePath -> [a] -> (a -> String) -> (a -> ByteString) -> Files
+
+-- The same files, and a page of them for each address that has no file, for a
+-- program in the page that has addresses of its own (Vef's pages): so a link
+-- to one of them, or the page loaded again there, finds the program.
+--
+--   files "/" (orPage "index.html" (directory "web"))
+--
+-- One whose last part has a dot, as /logo.png, is a file that is not there,
+-- and is still a 404.
+foreign import go "rt_httpOrPage" orPage :: FilePath -> Files -> Files
 
 -- One file, for a handler that decides whether to send it. The name can come
 -- from the client: a file outside the directory, or whose path has a name

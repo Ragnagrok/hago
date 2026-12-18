@@ -1,0 +1,19 @@
+server/Api.hgo, Api:
+  breaks  clear is not answered any more
+  breaks  tasks can give Blocked in [].state now, which an old client does not know
+  breaks  add does not take Nothing in .colour any more, and an old client can send it
+  breaks  add takes .due, which is needed now, and an old client does not send it
+  breaks  add can give Blocked in .value.state now, which an old client does not know
+  breaks  rename takes an array of 3 now, and an old client sends an array of 2
+  breaks  counts gives a number in [] now, and an old client takes a whole number from -2^63 to 2^63-1
+  breaks  search can give Blocked in .items[].state now, which an old client does not know
+  look    price gives Money, whose JSON is written by hand, and not as it was
+  fine    tasks gives [].due now
+  fine    add takes .urgent now, which can be left out
+  fine    add ignores .old now
+  fine    add gives .value.due now
+  fine    search gives .items[].due now
+  fine    count is new
+
+A client of packages/calls/v1, as a page left open, fails at 6 calls of this server. To change a call
+that is in use, add another one, and remove the old one when nobody has it open.

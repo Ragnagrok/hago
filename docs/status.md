@@ -95,7 +95,8 @@ added since, what fits a strict language compiled by specialisation.
   stop when who asked goes away, and tests without a network
   ([HTTP servers](guide/17-http-servers.md)); and calls with types between a server and its
   clients, a record of them that both import, with who may make each
-  ([Calls with types](guide/17-http-servers.md#calls-with-types)).
+  ([Calls with types](guide/17-http-servers.md#calls-with-types)), and `hago diff --calls` to say
+  which stop working for a page left open.
 - From Go's runtime: symbols compared by pointer (`Data.Symbol`), functions that remember their
   results only while they are in use (`Data.Memo`), and profiles of the processor's time, which
   `hago run` also builds for ([Profiles](guide/16-performance.md#profiles)).

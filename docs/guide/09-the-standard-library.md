@@ -40,7 +40,7 @@ every name each one exports, with its type and what it does:
 | `Text.Pretty` | Wadler's pretty printer: `text`, `line`, `nest`, `group`, `<+>`, `vsep`, `sep`, `punctuate`, `parens`; `render` puts on one line each group that fits in the width |
 | `Text.Regex` | Go's `regexp` (RE2, linear time): `compile`, `matches`, `find`, `findAll`, `groups`, `replaceAll` (with `$1`), `replaceAllWith`, `split`; import it qualified |
 | `Data.Time` | Go's `time.Time`: `getCurrentTime`, `diffSeconds`, `addSeconds`, `format` and `parse` with Go's layouts, `year`, `month`, `day`... |
-| `Crypto.Hash`, `Data.Encoding` | `sha1`, `sha256`, `sha512` in hexadecimal; `base64Encode`, `base64Decode`, `hexEncode`, `hexDecode`; all of a `String`, and with `Bytes` at the end of the name (`sha256Bytes`), of a `ByteString`; and `escapeHtml` |
+| `Crypto.Hash`, `Data.Encoding` | `sha1`, `sha256`, `sha512` in hexadecimal; `base64Encode`, `base64Decode`, `hexEncode`, `hexDecode`; all of a `String`, and with `Bytes` at the end of the name (`sha256Bytes`), of a `ByteString`; `percentEncode` and `percentDecode`, for the parts of an address; and `escapeHtml` |
 | `Data.Json` | JSON written from Hago's types and read into them, with `deriving (ToJson, FromJson)` or a decoder by hand, and errors that say where: see [JSON](#json) |
 | `Data.Csv` | CSV over Go's `encoding/csv`: `decode`, `encode`, `named` (rows by the names of their columns), other separators, and `withFile` for a file too large for memory: see [CSV](#csv); import it qualified |
 | `System.Process` | `readProcess`: runs a program with arguments and input, and gives its output |
