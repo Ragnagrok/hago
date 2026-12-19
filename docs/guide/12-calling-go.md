@@ -187,30 +187,31 @@ than with Go.
 
 ## What the Go looks like
 
-`map` compiles to a generic Go function. A list is a pointer to its first cell, `nil` when it is
-empty, and a `Lazy` value is a pointer to a thunk. A cell and the thunk of its tail are one
-allocation (the closure that computes the tail is another):
+A list is a pointer to its first cell, `nil` when it is empty, and a `Lazy` value is a pointer to a
+thunk. A cell, the thunk of its tail and what the tail uses are one allocation: `from a b = if a >
+b then [] else a : from (a + 1) b` compiles to
 
 ```go
-func map_[T_a any, T_b any](_arg0 func(T_a) T_b, _arg1 List[T_a]) List[T_b] {
-	...
-		if _arg1 != nil {
-			x := _arg1.F0
-			xs := _arg1.F1
-			return func() List[T_b] {
-				hg_c := &struct {
-					c  Cons[T_b]
-					t1 rt_thunk[List[T_b]]
-				}{c: Cons[T_b]{F0: g(x)}, t1: rt_thunk[List[T_b]]{f: func() List[T_b] {
-					return map_[T_a, T_b](g, xs.force())
-				}}}
-				hg_c.c.F1 = &hg_c.t1
-				return &hg_c.c
-			}()
-		}
-	...
+func Main_from(a int, b int) List[int] {
+	if a > b {
+		return List[int](nil)
+	}
+	hg_c := &struct {
+		c  Cons[int]
+		t1 struct { t rt_thunk[List[int]]; e0, e1 int }
+	}{c: Cons[int]{F0: a}, t1: ...{t: rt_own(func(hg_t *rt_thunk[List[int]]) List[int] {
+		hg_e := (*struct { t rt_thunk[List[int]]; e0, e1 int })(rt_unsafe.Pointer(hg_t))
+		a, b := hg_e.e0, hg_e.e1
+		return Main_from((a + 1), b)
+	}), e0: a, e1: b}}
+	hg_c.c.F1 = &hg_c.t1.t
+	return &hg_c.c
 }
 ```
+
+A closure would be a second object for each cell. It is still one in a function with type parameters,
+which needs to keep its types, and when the tail uses more than four variables, or one that is a large
+struct.
 
 - **Data types** are kept the cheapest way their shape allows. One with one constructor and one
   strict field is the type it wraps (see [Newtypes are

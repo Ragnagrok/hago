@@ -1398,6 +1398,9 @@ genExpr ctx e = case e of
     _ | isValue inner -> do
           v <- genExpr ctx inner
           pure ("rt_ready[" ++ goTy ctx t ++ "](" ++ v ++ ")")
+    _ | Just env <- ownEnv ctx inner -> do
+          (own, th) <- ownThunk ctx t env inner
+          pure ("&(&" ++ own ++ "{" ++ th ++ "}).t")
     _ | Just (on, later) <- tailFrom ctx t inner -> ("rt_lazyFrom(" ++) . (++ ")") <$> tailArgs ctx t on later
     CVar {} -> do
       v <- genExpr ctx inner
@@ -1488,12 +1491,63 @@ tailFrom ctx ty inner = case (zonk' ty, inner) of
       CDelay {} -> True
       a -> totalExpr ctx a && null [() | CForce _ <- everything a]
 
+-- | What a suspended computation uses of the variables around it, with their
+-- types in Go, when it can be kept after its thunk, in one object with it
+-- (rt_own in runtime.go), instead of in a closure beside it. It cannot in a
+-- function of Go's with type parameters, where every closure keeps the types,
+-- nor if a variable is a function or is not assigned yet; and what is kept by
+-- value and is large stays there when the thunk is computed, so it is not.
+ownEnv :: Ctx -> CExpr -> Maybe [(Name, String, Bool)]
+ownEnv ctx inner
+  | not (null (cxTParams ctx)) || null locals || length locals > 4 = Nothing
+  | otherwise = mapM kept locals
+  where
+    locals = [x | x <- S.toList (freeVars inner), Just (VKLocal _) <- [M.lookup x (cxVars ctx)]]
+    types = M.fromList [(x, (ref, t)) | CVar x ref t <- everything inner]
+    kept x = case (M.lookup x (cxVars ctx), M.lookup x types) of
+      (Just (VKLocal 0), Just (Inst [] [], t)) | S.notMember x (cxPending ctx), Just pointers <- word (zonk (progSubst (cxProg ctx)) t) -> Just (x, goTy ctx t, pointers)
+      _ -> Nothing
+    -- whether it has pointers, of the types of one word or two
+    word = \case
+      TCon c [] | c `elem` ["Int", "Double", "Float", "Bool", "Char", "Word"] -> Just False
+      TCon c _ | c `elem` ["String", "[]", "Lazy", "IO", "Integer"] -> Just True
+               | Just Pointer <- M.lookup c (cxUnboxed ctx) -> Just True
+      TFun _ _ -> Just True
+      _ -> Nothing
+
+-- | A thunk with what it uses: the type of both, and the fields of its value.
+ownThunk :: Ctx -> Type -> [(Name, String, Bool)] -> CExpr -> Gen (String, String)
+ownThunk ctx ty env inner = case tailFrom ctx ty inner of
+  Just ((x, el), later) | rest <- [e | e@(y, _, _) <- env, y /= x] -> do
+    l <- freshName "l"
+    ls <- genStmts (bindLocals (noSelf ctx) [(l, 0)]) (later l)
+    let param = mangle l ++ " " ++ goTy ctx (TCon "[]" [el])
+    pure $ if null rest
+      then (struct [], "t: rt_tailFrom(" ++ mangle x ++ ", func(_ *rt_thunk[" ++ result ++ "], " ++ param ++ ") " ++ result ++ " {\n" ++ unlines ls ++ "})")
+      else (struct rest, "t: rt_tailFrom(" ++ mangle x ++ ", func(hg_t *rt_thunk[" ++ result ++ "], " ++ param ++ ") " ++ result ++ " {\n" ++ body rest ls ++ "})" ++ values rest)
+  _ -> do
+    ls <- genStmts (noSelf ctx) inner
+    pure (struct env, "t: rt_own(func(hg_t *rt_thunk[" ++ result ++ "]) " ++ result ++ " {\n" ++ body env ls ++ "})" ++ values env)
+  where
+    result = goTy ctx ty
+    fields vs = zip [0 :: Int ..] vs
+    struct vs = "struct{ t rt_thunk[" ++ result ++ "]" ++ concat ["; e" ++ show i ++ " " ++ t | (i, (_, t, _)) <- fields vs] ++ " }"
+    values vs = concat [", e" ++ show i ++ ": " ++ mangle x | (i, (x, _, _)) <- fields vs]
+    -- what has no pointers need not be emptied
+    body vs ls = unlines $
+      ("hg_e := (*" ++ struct vs ++ ")(rt_unsafe.Pointer(hg_t))")
+        : concat [[mangle x ++ " := hg_e.e" ++ show i, "_ = " ++ mangle x] | (i, (x, _, _)) <- fields vs]
+        ++ case [(i, t) | (i, (_, t, True)) <- fields vs] of
+          [] -> ls
+          pointers -> ["hg_v := func() " ++ result ++ " {"] ++ ls ++ ["}()"]
+            ++ ["hg_e.e" ++ show i ++ " = *new(" ++ t ++ ")" | (i, t) <- pointers] ++ ["return hg_v"]
+
 -- | The arguments of rt_tailFrom and rt_lazyFrom.
 tailArgs :: Ctx -> Type -> (Name, Type) -> (Name -> CExpr) -> Gen String
 tailArgs ctx ty (x, el) later = do
   l <- freshName "l"
   ls <- genStmts (bindLocals (noSelf ctx) [(l, 0)]) (later l)
-  pure (mangle x ++ ", func(" ++ mangle l ++ " " ++ goTy ctx (TCon "[]" [el]) ++ ") " ++ goTy ctx ty ++ " {\n" ++ unlines ls ++ "}")
+  pure (mangle x ++ ", func(_ *rt_thunk[" ++ goTy ctx ty ++ "], " ++ mangle l ++ " " ++ goTy ctx (TCon "[]" [el]) ++ ") " ++ goTy ctx ty ++ " {\n" ++ unlines ls ++ "}")
 
 -- | Whether a constructor given these arguments is a cell kept behind a
 -- pointer, given suspensions for its lazy fields (a list's cell and its
@@ -1541,29 +1595,31 @@ genCellAs name ctx k targs args = do
     (i, CDelay ty inner) | Just v <- nilTailOf ctx ty inner -> pure (Left (i, v))
     (i, CDelay ty inner) -> do
       (before, th) <- thunkValue ty inner
-      pure (Right (i, ty, before, th))
+      pure (Right (i, before, th))
     (i, a) -> Left . (,) i <$> genExpr ctx a
   let st = conRef ctx k targs
-      thunks = [(i, ty, th) | Right (i, ty, _, th) <- parts]
+      thunks = [(i, own, th) | Right (i, _, (own, th)) <- parts]
   pure $ if null thunks then ([], conValue ctx k targs [v | Left (_, v) <- parts]) else
-    ( concat [before | Right (_, _, before, _) <- parts]
-        ++ [ name ++ " := &struct{ c " ++ st ++ concat ["; t" ++ show i ++ " rt_thunk[" ++ goTy ctx ty ++ "]" | (i, ty, _) <- thunks] ++ " }{"
-          ++ commas (("c: " ++ st ++ "{" ++ commas ["F" ++ show i ++ ": " ++ v | Left (i, v) <- parts] ++ "}") : ["t" ++ show i ++ ": " ++ th | (i, _, th) <- thunks])
+    ( concat [before | Right (_, before, _) <- parts]
+        ++ [ name ++ " := &struct{ c " ++ st ++ concat ["; t" ++ show i ++ " " ++ own | (i, own, _) <- thunks] ++ " }{"
+          ++ commas (("c: " ++ st ++ "{" ++ commas ["F" ++ show i ++ ": " ++ v | Left (i, v) <- parts] ++ "}") : ["t" ++ show i ++ ": " ++ own ++ "{" ++ th ++ "}" | (i, own, th) <- thunks])
           ++ "}" ]
-        ++ [name ++ ".c.F" ++ show i ++ " = &" ++ name ++ ".t" ++ show i | (i, _, _) <- thunks]
+        ++ [name ++ ".c.F" ++ show i ++ " = &" ++ name ++ ".t" ++ show i ++ ".t" | (i, _, _) <- thunks]
     , "&" ++ name ++ ".c" )
   where
     -- a suspension as a thunk's value, to be kept inside another struct,
     -- computed now when that does the same (see CDelay), and the statements
     -- that go before
     thunkValue ty inner
-      | valueNow ctx inner = fmap (\v -> "rt_thunk[" ++ goTy ctx ty ++ "]{v: " ++ v ++ ", state: 2}") <$> case inner of
+      | valueNow ctx inner = fmap (\v -> plain ("rt_made[" ++ goTy ctx ty ++ "](" ++ v ++ ")")) <$> case inner of
           CApp (CCon k' targs' _) args' | isCell ctx k' args' -> freshName "c" >>= \n -> genCellAs n ctx k' targs' args'
           _ -> (,) [] <$> genExpr ctx inner
-      | Just (on, later) <- tailFrom ctx ty inner = (,) [] . ("rt_tailFrom(" ++) . (++ ")") <$> tailArgs ctx ty on later
+      | Just env <- ownEnv ctx inner = (,) [] <$> ownThunk ctx ty env inner
+      | Just (on, later) <- tailFrom ctx ty inner = (,) [] . plain . ("rt_tailFrom(" ++) . (++ ")") <$> tailArgs ctx ty on later
       | otherwise = do
           ls <- genStmts (noSelf ctx) inner
-          pure . (,) [] $ ("rt_thunk[" ++ goTy ctx ty ++ "]{f: func() " ++ goTy ctx ty ++ " {\n" ++ unlines ls ++ "}}")
+          pure . (,) [] . plain $ "rt_later(func() " ++ goTy ctx ty ++ " {\n" ++ unlines ls ++ "})"
+      where plain th = ("struct{ t rt_thunk[" ++ goTy ctx ty ++ "] }", "t: " ++ th)
 
 -- | A head that takes n arguments directly: saturated calls go straight to
 -- it, partial ones go through a curried wrapper, extra arguments are applied
@@ -3209,16 +3265,16 @@ fuseFoldrLazy ctx0 t k0 z xs0 = do
         then do
           modify (\s -> s {gsHoisted = intercalate "\n" (
             maybe [] (pure . markLine) (cxLine ctx)
-              ++ ["func " ++ go ++ tparamList (cxTParams ctx) ++ "(" ++ c ++ " " ++ goTy ctx srcT ++ ") " ++ resT ++ " {"]
+              ++ ["func " ++ go ++ tparamList (cxTParams ctx) ++ "(_ *rt_thunk[" ++ resT ++ "], " ++ c ++ " " ++ goTy ctx srcT ++ ") " ++ resT ++ " {"]
               ++ loop ++ ["return nil", "}"]) : gsHoisted s})
-          pure (goCall ++ "(" ++ xs' ++ ")")
+          pure (goCall ++ "(nil, " ++ xs' ++ ")")
         else pure $ intercalate "\n" $
           [ "func() " ++ resT ++ " {"
           , zv ++ " := " ++ z'
-          , "var " ++ go ++ " func(" ++ goTy ctx srcT ++ ") " ++ resT
-          , go ++ " = func(" ++ c ++ " " ++ goTy ctx srcT ++ ") " ++ resT ++ " {" ]
+          , "var " ++ go ++ " func(*rt_thunk[" ++ resT ++ "], " ++ goTy ctx srcT ++ ") " ++ resT
+          , go ++ " = func(_ *rt_thunk[" ++ resT ++ "], " ++ c ++ " " ++ goTy ctx srcT ++ ") " ++ resT ++ " {" ]
           ++ loop ++
-          [ "return " ++ zv, "}", "return " ++ go ++ "(" ++ xs' ++ ")", "}()" ]
+          [ "return " ++ zv, "}", "return " ++ go ++ "(nil, " ++ xs' ++ ")", "}()" ]
     _ -> error "fuseFoldrLazy: not a fold that makes a list"
   where
     elemOf = \case

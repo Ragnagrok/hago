@@ -13,6 +13,85 @@ import (
 	rt_unsafe "unsafe"
 )
 
+// --- thunks ---
+
+// A function of TinyGo is two words, and has no low bits to say anything in:
+// so a byte does. See thunk_sequential.go.
+type rt_thunk[T any] struct {
+	f     func() T
+	v     T
+	state uint8 // 0 not computed, 1 computing, 2 computed
+	how   uint8
+}
+
+const (
+	rt_thunkOwn  = 1
+	rt_thunkTail = 2
+)
+
+func rt_nilNow[T any](t *rt_thunk[List[T]]) bool { return t.state == 2 && t.v == nil }
+
+func (t *rt_thunk[T]) force() T {
+	if t.state == 2 {
+		return t.v
+	}
+	return t.compute()
+}
+
+func (t *rt_thunk[T]) compute() T {
+	if t.state == 1 {
+		panic("a value is defined in terms of itself")
+	}
+	if t.how == rt_thunkTail {
+		rt_computeTail((*rt_tail)(rt_unsafe.Pointer(t)))
+		return t.v
+	}
+	t.state = 1
+	defer t.unwind()
+	if t.how == rt_thunkOwn {
+		t.v = (*(*func(*rt_thunk[T]) T)(rt_unsafe.Pointer(&t.f)))(t)
+	} else {
+		t.v = t.f()
+	}
+	t.f = nil
+	t.state = 2
+	return t.v
+}
+
+func (t *rt_thunk[T]) unwind() {
+	if t.state == 1 {
+		t.state = 0
+	}
+}
+
+func rt_made[T any](v T) rt_thunk[T] { return rt_thunk[T]{v: v, state: 2} }
+
+func rt_later[T any](f func() T) rt_thunk[T] { return rt_thunk[T]{f: f} }
+
+func rt_own[T any](f func(*rt_thunk[T]) T) rt_thunk[T] {
+	return rt_thunk[T]{f: *(*func() T)(rt_unsafe.Pointer(&f)), how: rt_thunkOwn}
+}
+
+func rt_tailFrom[A, B any](on *rt_thunk[List[A]], f func(*rt_thunk[List[B]], List[A]) List[B]) rt_thunk[List[B]] {
+	return rt_thunk[List[B]]{f: *(*func() List[B])(rt_unsafe.Pointer(&f)), v: *(*List[B])(rt_unsafe.Pointer(&on)), how: rt_thunkTail}
+}
+
+func rt_waiting(t *rt_tail) bool { return t.state == 0 && t.how == rt_thunkTail }
+
+func rt_begin(t *rt_tail) { t.state = 1 }
+
+func rt_leave(t *rt_tail) bool {
+	if t.state != 1 {
+		return false
+	}
+	t.state = 0
+	return true
+}
+
+func rt_step(t *rt_tail, v List[struct{}]) List[struct{}] {
+	return (*(*func(*rt_tail, List[struct{}]) List[struct{}])(rt_unsafe.Pointer(&t.f)))(t, v)
+}
+
 // --- started ---
 
 //go:linkname rt_goroutine internal/task.Current

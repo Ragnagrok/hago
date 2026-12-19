@@ -42,9 +42,9 @@ var _ = rt_fmt.Sprint
 
 // The tail of a cell known to be a list's last: a thunk computed already,
 // empty, and never written again, which every such cell shares instead of
-// having one of its own. A rt_thunk[List[T]] is laid out alike for every T
-// (the closure, a pointer, the state), so one serves all.
-var rt_nilTailThunk = rt_tail{state: 2}
+// having one of its own. A rt_thunk[List[T]] is laid out alike for every T,
+// so one serves all.
+var rt_nilTailThunk = rt_made[List[struct{}]](nil)
 
 func rt_nilTail[T any]() *rt_thunk[List[T]] {
 	return (*rt_thunk[List[T]])(rt_unsafe.Pointer(&rt_nilTailThunk))
@@ -61,7 +61,7 @@ func rt_listOf[T any](vs []T, end *rt_thunk[List[T]]) List[T] {
 		if l == nil {
 			cell.c.F1 = end
 		} else {
-			cell.t.v, cell.t.state = l, 2
+			cell.t = rt_made(l)
 			cell.c.F1 = &cell.t
 		}
 		l = &cell.c
@@ -72,31 +72,24 @@ func rt_listOf[T any](vs []T, end *rt_thunk[List[T]]) List[T] {
 // The tail f makes of another list, which is computed first: f(on.force())
 // suspended, as each cell of map f xs has. on is kept where the list will be,
 // so the closure holds only what else f uses, and none is allocated when that
-// is nothing; and lists that wait for one another are computed in a loop
-// (rt_computeTail). As with rt_nilTail, the lists' types do not change how a
-// thunk is laid out, nor how f is called: each is a pointer.
-func rt_tailFrom[A, B any](on *rt_thunk[List[A]], f func(List[A]) List[B]) rt_thunk[List[B]] {
-	return rt_thunk[List[B]]{
-		f:     *(*func() List[B])(rt_unsafe.Pointer(&f)),
-		v:     *(*List[B])(rt_unsafe.Pointer(&on)),
-		state: 3,
-	}
-}
-
-func rt_lazyFrom[A, B any](on *rt_thunk[List[A]], f func(List[A]) List[B]) *rt_thunk[List[B]] {
+// is nothing, or is after the thunk, which f is given (see rt_own below); and lists that wait for one another are computed in a loop
+// (rt_computeTail), however many they are.
+func rt_lazyFrom[A, B any](on *rt_thunk[List[A]], f func(*rt_thunk[List[B]], List[A]) List[B]) *rt_thunk[List[B]] {
 	t := rt_tailFrom(on, f)
 	return &t
 }
 
 // A list suspended, whatever its type; and, of one that rt_tailFrom made
-// and is not computed yet, where it keeps the one it waits for, and its f.
+// and is not computed yet, where it keeps the one it waits for.
 type rt_tail = rt_thunk[List[struct{}]]
 
 func (t *rt_thunk[T]) source() **rt_tail { return (**rt_tail)(rt_unsafe.Pointer(&t.v)) }
 
-func (t *rt_thunk[T]) step() func(List[struct{}]) List[struct{}] {
-	return *(*func(List[struct{}]) List[struct{}])(rt_unsafe.Pointer(&t.f))
-}
+// A suspension and what its code uses, in one object: the compiler makes a
+// struct of the thunk and the values, with rt_own or rt_tailFrom, whose f is
+// given the thunk and finds the values after it. A closure would be another
+// object, beside the thunk. f empties the values that are pointers when it
+// is done, as the thunk drops its closure.
 
 // Thunks are in thunk_sequential.go or thunk_concurrent.go: the compiler
 // copies the concurrent ones only into programs that start goroutines.

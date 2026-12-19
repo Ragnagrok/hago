@@ -2061,9 +2061,13 @@ Asked whether Go is used well, each suspicion was tried on its own. What does no
 
 What does:
 
-- **One object for a lazy cell, not two:** the code and what it needs in the cell, as GHC's
-  thunks. By hand in Go, 41 to 22 ms for a million cells, and 72 to 32 MB; taken from blocks of
-  64 too, 16 ms.
+- **One object for a lazy cell, not two** (done 2026-12-19): the code and what it needs in the
+  cell, as GHC's thunks. By hand in Go, 41 to 22 ms for a million cells, and 72 to 32 MB; taken
+  from blocks of 64 too, 16 ms. In the compiler, 21% less time and memory in a program of lists
+  made by recursion (`bench/lazy-lists.hgo`, 0.66 to 0.52 s, 193 to 153 MB), and the same in the
+  ones of the guide, whose lists are mostly loops. A thunk says how it is computed in the two low
+  bits of its function's pointer (`runtime/thunk_sequential.go`), so it is two words and not
+  three. Three bits were one too many: a function's is at a multiple of 4 in a 32-bit program.
 - **A sum's tag in the low bits of its pointer,** which is a pointer inside the object and so
   one Go's collector takes: by hand, rewriting a tree 7.3 to 4.9 ms, in half the memory.
 - **Functions of two arguments that are not curried:** 21.7 to 1.0 ns for a call to one that is

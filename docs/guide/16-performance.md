@@ -90,8 +90,10 @@ input.json`.
 - **A list folded where it is made** (the pipeline of squares, the comprehension of triples,
   `mapM_` over a range) is a Go loop and allocates nothing (see
   [Lists, iterators and vectors](11-lists-iterators-and-vectors.md)). A list kept in a variable and
-  folded later is made: every cell allocates its thunk with it, and a closure that computes
-  the rest, if that needs more than the rest of the source; the fold is a loop over its cells.
+  folded later is made, and the fold is a loop over its cells. A cell is one object with its thunk
+  and what the rest is computed from, of 32 bytes in a program with no threads, plus 8 for each
+  variable that the rest uses; only in a polymorphic function, or with more than four variables,
+  is there a closure beside it (`bench/lazy-lists.hgo`: 0.52 s, and 0.66 with the closures).
   A cell known to be the last shares one thunk with every other for its empty tail, and
   `[x] ++ ys` is one cell whose tail is `ys`. A thunk that computes its list from another, as
   the tail of `map f xs` does from the tail of `xs`, keeps that other list where its own will

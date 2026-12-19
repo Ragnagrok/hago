@@ -477,7 +477,7 @@ func rt_jsonList[T any](v []T) List[T] {
 	}, len(v))
 	var l List[T]
 	for i := len(v) - 1; i >= 0; i-- {
-		cells[i].t.v, cells[i].t.state = l, 2
+		cells[i].t = rt_made(l)
 		cells[i].c = Cons[T]{v[i], &cells[i].t}
 		l = &cells[i].c
 	}

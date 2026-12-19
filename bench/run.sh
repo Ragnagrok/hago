@@ -31,6 +31,7 @@ progs=(
   "foldr (+) over 10M, recursion|bench/foldr-sum.hgo|"
   "foldr max over 10M|bench/foldr-max.hgo|"
   "foldr over 10M, a step with mod before the rest|bench/foldr-mod.hgo|"
+  "lists made by recursion, and one kept|bench/lazy-lists.hgo|"
   "mapM_ over 1M in IO|bench/mapm-io.hgo|"
   "recursive IO loop, 5M|bench/loop-io.hgo|"
   "the same, two functions calling each other|bench/loop-io-mutual.hgo|"

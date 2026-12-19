@@ -1,0 +1,24 @@
+-- Lists that recursion makes cell by cell, each with a tail that uses what is
+-- around it, and one that is kept whole.
+from :: Int -> Int -> [Int]
+from a b = if a > b then [] else a : from (a + 1) b
+
+pick :: (Int -> Bool) -> [Int] -> [Int]
+pick f xs = case xs of
+  [] -> []
+  y : ys -> if f y then y : pick f ys else pick f ys
+
+merge :: [Int] -> [Int] -> [Int]
+merge (x : xs) (y : ys)
+  | x < y = x : merge xs (y : ys)
+  | x > y = y : merge (x : xs) ys
+  | otherwise = x : merge xs ys
+merge xs ys = xs ++ ys
+
+main :: IO ()
+main = do
+  print (sum (pick even (from 1 5000000)))
+  print (sum (merge (pick even (from 1 3000000)) (pick (\n -> mod n 3 == 0) (from 1 3000000))))
+  let kept = from 1 3000000
+  print (length kept)
+  print (sum kept)

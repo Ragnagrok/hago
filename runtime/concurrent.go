@@ -46,7 +46,7 @@ var _ = rt_syscall.EINVAL
 type rt_thunk[T any] struct {
 	f     func() T
 	v     T
-	state uint32 // 0 not computed, 2 computed, 3 not computed, from another (rt_tailFrom); written under mu, read atomically
+	state uint32 // 2 computed; not computed: 0 by f(), 3 from another list (rt_tailFrom), 4 by f given the thunk (rt_own); written under mu, read atomically
 	mu    rt_sync.Mutex
 }
 
@@ -72,7 +72,11 @@ func (t *rt_thunk[T]) compute() T {
 	if t.state == 2 {
 		return t.v
 	}
-	t.v = t.f()
+	if t.state == 4 {
+		t.v = (*(*func(*rt_thunk[T]) T)(rt_unsafe.Pointer(&t.f)))(t)
+	} else {
+		t.v = t.f()
+	}
 	t.f = nil
 	rt_atomic.StoreUint32(&t.state, 2)
 	return t.v
@@ -102,7 +106,7 @@ func rt_computeTail(t *rt_tail) {
 		}
 	}()
 	s := *t.source()
-	for rt_atomic.LoadUint32(&s.state) == 3 {
+	for rt_waiting(s) {
 		s.mu.Lock()
 		if s.state == 2 {
 			s.mu.Unlock()
@@ -114,7 +118,7 @@ func rt_computeTail(t *rt_tail) {
 	}
 	v := s.force()
 	for {
-		v = t.step()(v)
+		v = rt_step(t, v)
 		t.v, t.f = v, nil
 		rt_atomic.StoreUint32(&t.state, 2)
 		t.mu.Unlock()
@@ -126,6 +130,25 @@ func rt_computeTail(t *rt_tail) {
 		above = *t.source()
 		*t.source() = s
 	}
+}
+
+func rt_waiting(t *rt_tail) bool { return rt_atomic.LoadUint32(&t.state) == 3 }
+
+// The list made of the one it waited for.
+func rt_step(t *rt_tail, v List[struct{}]) List[struct{}] {
+	return (*(*func(*rt_tail, List[struct{}]) List[struct{}])(rt_unsafe.Pointer(&t.f)))(t, v)
+}
+
+func rt_made[T any](v T) rt_thunk[T] { return rt_thunk[T]{v: v, state: 2} }
+
+func rt_later[T any](f func() T) rt_thunk[T] { return rt_thunk[T]{f: f} }
+
+func rt_own[T any](f func(*rt_thunk[T]) T) rt_thunk[T] {
+	return rt_thunk[T]{f: *(*func() T)(rt_unsafe.Pointer(&f)), state: 4}
+}
+
+func rt_tailFrom[A, B any](on *rt_thunk[List[A]], f func(*rt_thunk[List[B]], List[A]) List[B]) rt_thunk[List[B]] {
+	return rt_thunk[List[B]]{f: *(*func() List[B])(rt_unsafe.Pointer(&f)), v: *(*List[B])(rt_unsafe.Pointer(&on)), state: 3}
 }
 
 func rt_lazy[T any](f func() T) *rt_thunk[T] { return &rt_thunk[T]{f: f} }

@@ -54,7 +54,7 @@ func rt_csvRow(fields []string) List[string] {
 	}, len(fields))
 	var l List[string]
 	for i := len(fields) - 1; i >= 0; i-- {
-		cells[i].t.v, cells[i].t.state = l, 2
+		cells[i].t = rt_made(l)
 		cells[i].c = Cons[string]{fields[i], &cells[i].t}
 		l = &cells[i].c
 	}
