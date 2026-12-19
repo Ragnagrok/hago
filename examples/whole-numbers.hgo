@@ -1,0 +1,18 @@
+-- Numbers that no Int holds, made whole and turned into others: GHC prints
+-- the same for this program.
+module Main where
+
+import Data.Ratio
+
+big :: Integer
+big = 2 ^ (70 :: Int) + 1
+
+main :: IO ()
+main = do
+  print (fromIntegral big :: Integer, fromIntegral big :: Double, fromIntegral big :: Rational)
+  print (fromIntegral big :: Int, fromIntegral (negate big) :: Int, fromIntegral (maxBound :: Int) + 1 :: Integer)
+  print ([truncate x | x <- [1e30, -1e30, 2.5, -2.5 :: Double]] :: [Integer])
+  print ([(floor x, ceiling x, round x) | x <- [1e19, -1e19, 3.5, -0.5 :: Double]] :: [(Integer, Integer, Integer)])
+  print ([(truncate r, floor r, ceiling r, round r) | r <- [7 % 2, -7 % 2, 5 % 2, -5 % 2, 1 - 1 % 10 ^ (20 :: Int), big % 2]] :: [(Integer, Integer, Integer, Integer)])
+  print (floor (123456789012345678901234567890 % 7 :: Rational) :: Integer, properFraction (-7 % 2 :: Rational) :: (Int, Rational))
+  print (round (2.5 :: Float) :: Int, floor (-0.5 :: Float) :: Int)

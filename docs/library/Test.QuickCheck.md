@@ -199,6 +199,12 @@ Both hold. The second is not tested when the first fails, and what is
 shown is the one that failed: a === b .&&. c === d.
 
 ```haskell
+conjoin :: Testable p => [p] -> Property
+```
+
+All of them hold.
+
+```haskell
 counterexample :: Testable p => Lazy String -> p -> Property
 ```
 

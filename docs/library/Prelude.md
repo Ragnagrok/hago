@@ -253,11 +253,13 @@ class Num a where
   (*) :: a -> a -> a
   negate :: a -> a
   fromInteger :: Int -> a
+  -- one that may not fit in an Int, for fromIntegral
+  fromBigInteger :: Integer -> a
 ```
 
 A ring: no abs or signum, which only make sense with an order.
 
-Methods with a default definition: `(-)`, `negate`.
+Methods with a default definition: `fromBigInteger`, `(-)`, `negate`.
 
 ```haskell
 class (Num a, Ord a) => Integral a where
@@ -267,9 +269,11 @@ class (Num a, Ord a) => Integral a where
   rem :: a -> a -> a
   toInt :: a -> Int
   toInteger :: a -> Integer
+  -- whether toInt gives the same number
+  fitsInt :: a -> Bool
 ```
 
-Methods with a default definition: `toInteger`.
+Methods with a default definition: `toInteger`, `fitsInt`.
 
 ```haskell
 class Num a => Fractional a where
@@ -315,10 +319,14 @@ class (Num a, Ord a) => Real a where
 The numbers that have a place on the line: what realToFrac converts.
 
 ```haskell
-class (Real a, Fractional a) => RealFrac a
+class (Real a, Fractional a) => RealFrac a where
+  floorExactly :: a -> Maybe Integer
 ```
 
-The fractions that truncate, round, floor and ceiling make whole.
+The fractions that truncate, round, floor and ceiling make whole. One that
+is not exactly a Double says which is the whole number below it.
+
+Methods with a default definition: `floorExactly`.
 
 ```haskell
 realToFrac :: (Real a, Fractional b) => a -> b
@@ -445,6 +453,12 @@ floor :: (RealFrac a, Integral b) => a -> b
 ceiling :: (RealFrac a, Integral b) => a -> b
 round :: (RealFrac a, Integral b) => a -> b
 ```
+
+```haskell
+wholeOf :: Integral b => Double -> b
+```
+
+A Double with no decimals, of any size.
 
 ```haskell
 class (RealFrac a, Floating a) => RealFloat a where

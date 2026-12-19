@@ -730,6 +730,7 @@ quoteIn src err = intercalate "\n\n" (map (quoteOne src) (splitErrors err))
 -- who writes the program, a person or a tool, need not look for it.
 inLibrary :: String -> String
 inLibrary headline = case mapMaybe (`after` headline) ["not in scope: ", "unknown type: "] of
+  name : _ | Just instead <- lookup name haskellNames -> "\n\nHint: " ++ instead
   name : _ | all (\c -> isAlphaNum c || c `elem` "_'") name, m : others <- sortOn far (modulesWith name) ->
     "\n\nHint: " ++ name ++ " is in " ++ m ++ (if null others then "" else ", and in " ++ joinAnd (take 3 others)) ++ ":\n\n    import " ++ m ++ " (" ++ name ++ ")"
   _ -> ""
@@ -746,6 +747,18 @@ inLibrary headline = case mapMaybe (`after` headline) ["not in scope: ", "unknow
       IType t (SubSome cs) -> t == name || name `elem` cs
       IType t _ -> t == name
       IModule _ -> False
+
+-- | Names that Haskell's programs use and Hago does without, and what to write.
+haskellNames :: [(String, String)]
+haskellNames =
+  [ ("readMaybe", "read is Haskell's readMaybe: it gives a Maybe.")
+  , ("fromJust", "there is no fromJust, which may fail: match the Maybe with case, or give a default with fromMaybe.")
+  , ("mappend", "mappend is (<>).")
+  , ("throwIO", "a failure that is expected is a value, an Either; error stops the program, and try, of Control.Exception, gives its message.")
+  , ("catch", "try, of Control.Exception, gives the failure as a Left with its message; finally and bracket clean up.")
+  , ("Text", "String is as compact as Haskell's Text: its functions are in Data.String.")
+  , ("trace", "trace is in Debug.Trace:\n\n    import Debug.Trace (trace)")
+  ]
 
 -- | The errors of a message that has several.
 splitErrors :: String -> [String]

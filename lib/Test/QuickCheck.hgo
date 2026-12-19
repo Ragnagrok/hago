@@ -26,7 +26,7 @@ module Test.QuickCheck
   ( Gen, generate, sample, choose, elements, oneof, frequency, sized, getSize, resize
   , listOf, listOf1, vectorOf, suchThat
   , Arbitrary (..), shrinkIntegral, shrinkList
-  , Property, Testable (..), forAll, forAllShrink, (==>), (===), (.&&.), counterexample, ioProperty
+  , Property, Testable (..), forAll, forAllShrink, (==>), (===), (.&&.), conjoin, counterexample, ioProperty
   , Args (..), stdArgs, Result (..), isSuccess
   , quickCheck, quickCheckWith, quickCheckResult, quickCheckWithResult, runTests
   ) where
@@ -351,6 +351,10 @@ x === y = counterexample (show x ++ (if x == y then " == " else " /= ") ++ show 
 -- shown is the one that failed: a === b .&&. c === d.
 (.&&.) :: (Testable p, Testable q) => Lazy p -> Lazy q -> Property
 p .&&. q = Property (Gen (\n g -> let (g1, g2) = split g in both (protect (runProperty (property p) n g1)) (protect (runProperty (property q) n g2))))
+
+-- All of them hold.
+conjoin :: Testable p => [p] -> Property
+conjoin ps = foldr (\p rest -> p .&&. rest) (property True) ps
 
 -- The smaller arguments to try are those of the one that failed.
 both :: Rose -> Lazy Rose -> Rose

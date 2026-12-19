@@ -145,7 +145,7 @@ say = \case
 ## The test
 
 A test is a `Property`, or a function to one, which is tried with a hundred random values. Each one that the
-module exports is run. A test cannot import `Main`, so what is tested is in a module of its own.
+module exports is run, so the module has a list of what it exports, without its helpers. A test cannot import `Main`, so what is tested is in a module of its own.
 
 ```haskell
 module CalcTest (calculates, saysWhatIsWrong, addsAsInt) where

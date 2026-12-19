@@ -934,6 +934,16 @@ func rt_showFloating(x float64, bits int) string {
 
 func rt_integerFromInt(n rt_Int) *rt_big.Int { return rt_big.NewInt(int64(n)) }
 
+func rt_integerFitsInt(n *rt_big.Int) bool { return n.IsInt64() }
+
+func rt_integerOfDouble(x float64) *rt_big.Int {
+	if x-x != 0 {
+		panic("a Double that is not a number, or is infinite, has no whole part")
+	}
+	n, _ := new(rt_big.Float).SetFloat64(x).Int(nil)
+	return n
+}
+
 func rt_integerFromString(s string) *rt_big.Int {
 	z, _ := new(rt_big.Int).SetString(s, 10)
 	return z

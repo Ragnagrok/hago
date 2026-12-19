@@ -2287,6 +2287,9 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       `Lazy` parameter, so that a named local function that reads the table is not taken for a
       cycle. `listArray (0, n) [f i | i <- ...]` cannot be that table in Hago: a list's
       elements are computed as it is made. (`examples/arrays.hgo`.)
+- [x] **Whole numbers of any size** (2026-12-19): `fromIntegral`, `truncate`, `floor`, `ceiling` and `round` went through an
+      `Int`, so past 64 bits they gave another number and said nothing. They are exact, for a `Rational` too
+      (`examples/whole-numbers.hgo`, which prints the same with GHC). An agent that wrote a program found it.
 - [x] **For agents** (2026-12-19): a check says the errors of every definition, clause and alternative at once, and not
       only the first (`recovering`, in `TcMonad.hs`); `AGENTS.md`, what differs from Haskell and a program with its test,
       which `tools/agents.sh` keeps true; and the rest of the names of containers in `Data.Map` and `Data.Set`

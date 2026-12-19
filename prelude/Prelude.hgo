@@ -268,6 +268,9 @@ class Num a where
   (+), (-), (*) :: a -> a -> a
   negate :: a -> a
   fromInteger :: Int -> a
+  -- one that may not fit in an Int, for fromIntegral
+  fromBigInteger :: Integer -> a
+  fromBigInteger n = fromInteger (integerToInt n)
   x - y = x + negate y
   negate x = fromInteger 0 - x
 
@@ -276,6 +279,9 @@ class (Num a, Ord a) => Integral a where
   toInt :: a -> Int
   toInteger :: a -> Integer
   toInteger x = integerFromInt (toInt x)
+  -- whether toInt gives the same number
+  fitsInt :: a -> Bool
+  fitsInt _ = True
 
 class Num a => Fractional a where
   (/) :: a -> a -> a
@@ -307,8 +313,11 @@ class Fractional a => Floating a where
 class (Num a, Ord a) => Real a where
   toDouble :: a -> Double
 
--- The fractions that truncate, round, floor and ceiling make whole.
-class (Real a, Fractional a) => RealFrac a
+-- The fractions that truncate, round, floor and ceiling make whole. One that
+-- is not exactly a Double says which is the whole number below it.
+class (Real a, Fractional a) => RealFrac a where
+  floorExactly :: a -> Maybe Integer
+  floorExactly _ = Nothing
 
 -- One kind of number as another, through a Double: a Float as a Double, an
 -- Int as a Float.
@@ -322,7 +331,7 @@ signum :: (Ord a, Num a) => a -> a
 signum x = if x < 0 then -1 else if x == 0 then 0 else 1
 
 fromIntegral :: (Integral a, Num b) => a -> b
-fromIntegral x = fromInteger (toInt x)
+fromIntegral x = if fitsInt x then fromInteger (toInt x) else fromBigInteger (toInteger x)
 
 -- The quotient and the remainder together: div and mod, and quot and rem.
 divMod, quotRem :: Integral a => a -> a -> (a, a)
@@ -414,10 +423,28 @@ properFraction :: (RealFrac a, Integral b) => a -> (b, a)
 properFraction x = let n = truncate x in (n, x - fromIntegral n)
 
 truncate, floor, ceiling, round :: (RealFrac a, Integral b) => a -> b
-truncate x = fromIntegral (primTruncate (toDouble x))
-floor x = fromIntegral (primTruncate (goFloor (toDouble x)))
-ceiling x = fromIntegral (primTruncate (goCeil (toDouble x)))
-round x = fromIntegral (primTruncate (goRound (toDouble x)))
+truncate x = case floorExactly x of
+  Nothing -> wholeOf (goTrunc (toDouble x))
+  Just n -> fromIntegral (if x < fromInteger 0 then integerNeg (floor (negate x)) else n)
+floor x = case floorExactly x of
+  Nothing -> wholeOf (goFloor (toDouble x))
+  Just n -> fromIntegral n
+ceiling x = case floorExactly x of
+  Nothing -> wholeOf (goCeil (toDouble x))
+  Just _ -> fromIntegral (integerNeg (floor (negate x)))
+round x = case floorExactly x of
+  Nothing -> wholeOf (goRound (toDouble x))
+  Just n -> fromIntegral (case compare (x - fromIntegral n) (fromDouble 0.5) of
+    LT -> n
+    GT -> integerAdd n 1
+    EQ -> if even n then n else integerAdd n 1)
+
+-- A Double with no decimals, of any size.
+wholeOf :: Integral b => Double -> b
+wholeOf x = if x < 9.2e18 && x > -9.2e18 then fromIntegral (primTruncate x) else fromIntegral (goWhole x)
+
+foreign import go "rt_integerOfDouble" goWhole :: Double -> Integer
+foreign import go "math.Trunc" goTrunc :: Double -> Double
 
 instance Eq Int where
   x == y = primEq x y
@@ -463,6 +490,7 @@ foreign import go "rt_integerRem" integerRem :: Integer -> Integer -> Integer
 foreign import go "rt_integerCompare" integerCompare :: Integer -> Integer -> Int
 foreign import go "rt_integerShow" integerShow :: Integer -> String
 foreign import go "rt_integerToInt" integerToInt :: Integer -> Int
+foreign import go "rt_integerFitsInt" integerFitsInt :: Integer -> Bool
 foreign import go "rt_integerToDouble" integerToDouble :: Integer -> Double
 
 instance Eq Integer where
@@ -486,6 +514,7 @@ instance Num Integer where
   x * y = integerMul x y
   negate x = integerNeg x
   fromInteger n = integerFromInt n
+  fromBigInteger n = n
 
 instance Integral Integer where
   div x y = integerDiv x y
@@ -494,6 +523,7 @@ instance Integral Integer where
   rem x y = integerRem x y
   toInt x = integerToInt x
   toInteger x = x
+  fitsInt x = integerFitsInt x
 
 instance Eq Double where
   x == y = primEq x y
@@ -517,6 +547,7 @@ instance Num Double where
   x * y = primMul x y
   negate x = primNeg x
   fromInteger n = primIntToDouble n
+  fromBigInteger n = integerToDouble n
 
 instance Fractional Double where
   x / y = primFDiv x y
@@ -581,6 +612,7 @@ instance Num Float where
   x * y = primMul x y
   negate x = primNeg x
   fromInteger n = goIntToFloat n
+  fromBigInteger n = goFloat32 (integerToDouble n)
 
 instance Fractional Float where
   x / y = primFDiv x y
