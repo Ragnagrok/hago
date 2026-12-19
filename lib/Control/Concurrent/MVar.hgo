@@ -1,0 +1,12 @@
+-- MVars, under the module that Haskell gives them: they are those of
+-- Control.Concurrent.
+module Control.Concurrent.MVar
+  ( MVar, newMVar, newEmptyMVar, takeMVar, putMVar, readMVar, swapMVar
+  , tryTakeMVar, tryPutMVar, tryReadMVar, modifyMVar_, modifyMVar, withMVar
+  ) where
+
+import Control.Concurrent
+
+-- Puts a value in the place of the one there is, and gives that one.
+swapMVar :: MVar a -> a -> IO a
+swapMVar box new = modifyMVar box (\old -> pure (new, old))

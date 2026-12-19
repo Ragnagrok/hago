@@ -286,8 +286,8 @@ importDecl = do
   hiding <- option False (True <$ tokEq (TVarId "hiding"))
   list <- optionMaybe (parens (item `sepEndBy` special ","))
   pure $ if hiding
-    then Import m q as Nothing (maybe [] id list) l
-    else Import m q as list [] l
+    then Import m q as Nothing (maybe [] id list) False l
+    else Import m q as list [] False l
 
 topDecl :: Parser [Decl]
 topDecl = choice

@@ -1,0 +1,10 @@
+module CountTest (doubles, isEven) where
+
+import Count
+import Test.QuickCheck
+
+doubles :: Property
+doubles = double 2 === 4
+
+isEven :: Int -> Property
+isEven n = property (even (double n))

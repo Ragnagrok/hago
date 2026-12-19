@@ -1,0 +1,40 @@
+Cell.hgo:7:15: in upper: not in scope: toUpper
+  |
+7 | upper s = map toUpper s
+  |               ^^^^^^^
+
+Hint: toUpper is in Data.Char, and in Data.String:
+
+    import Data.Char (toUpper)
+
+Cell.hgo:9:18: in size: no record type here has the field nam
+  |
+9 | size c = length c.nam
+  |                  ^^^^
+
+Form.hgo:10:9: in bad: type mismatch: expected String, got Int
+   |
+10 | bad c = area c
+   |         ^^^^
+
+Hint: show turns an Int into a String.
+
+FormTest.hgo:7:10: in shouts: not in scope: fin
+  |
+7 | shouts = fin 1 === 2
+  |          ^^^
+
+Did you mean one of these? find, fine, min
+
+Main.hgo:4:1: cannot find module Nowhere (looked for ./Nowhere.hgo)
+  |
+4 | import Nowhere
+  | ^^^^^^
+
+Unread.hgo:3:11: syntax error
+  |
+3 | one = (1 +
+  |           ^
+
+unexpected a new line
+expecting an expression

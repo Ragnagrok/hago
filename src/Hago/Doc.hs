@@ -8,11 +8,10 @@
 -- signature) is its documentation, the block at the top of a file is the
 -- module's, and a comment line that ends in dashes (@-- Building -----@)
 -- starts a section.
-module Hago.Doc (documentLibrary, dataDeclaration, classHead, context, stype, operator) where
+module Hago.Doc (documentLibrary, signatures, lookUp, dataDeclaration, classHead, context, stype, operator) where
 
-import Data.Char (isAlphaNum, isSpace)
-import Data.Char (isUpper)
-import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, sortOn, stripPrefix)
+import Data.Char (isAlphaNum, isSpace, isUpper, toLower)
+import Data.List (dropWhileEnd, intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, sortOn, stripPrefix)
 import qualified Data.Map as M
 import Data.Maybe (fromMaybe)
 import Hago.Cache (Iface (..))
@@ -64,21 +63,123 @@ firstSentence ls = go (unwords (words (unwords (takeWhile (not . null) ls))))
       c : rest -> c : go rest
       [] -> []
 
+-- Signatures ------------------------------------------------------------------------
+
+-- | What some modules export, as short as it can be said: for who writes a
+-- program, above all an agent, for whom each word read has a cost. Of a
+-- comment, its first sentence; names in a row with the same type share a
+-- line; and the instances of a type are only their classes.
+signatures :: [Name] -> [Unit] -> [String]
+signatures names units = intercalate [""] [oneOf u | n <- names, u@(m, _, _, _) <- units, m == n]
+  where
+    allChecked = mconcat [ifChecked i | (_, _, _, i) <- units]
+    oneOf u@(name, _, src, _) =
+      let page = contents allChecked M.empty u
+       in ["module " ++ name ++ comment (header src)] ++ together (concatMap (either (const []) id) (pgEntries page))
+            ++ [unqual' n ++ " :: " ++ t | (n, t) <- pgBuiltins page]
+            ++ ["-- from " ++ m ++ ": " ++ intercalate ", " (map operator xs) | (m, xs) <- pgReexports page]
+    unqual' = operator
+    together es = case es of
+      [] -> []
+      e : rest | Just (_, t) <- plain e ->
+        let (same, more) = span (maybe False ((== t) . snd) . plain) rest
+         in (intercalate ", " [n | Just (n, _) <- map plain (e : same)] ++ " :: " ++ t) : together more
+      e : rest -> brief e ++ together rest
+    -- a value without a comment or a fixity
+    plain e = case e of
+      Entry {enValue = True, enDoc = [], enCode = [_], enNames = [n], enType = t} -> Just (operator n, t)
+      _ -> Nothing
+
+-- | An entry in a few lines: its code, with the classes of its instances and
+-- the first sentence of its comment after it.
+brief :: Entry -> [String]
+brief e = case break (\l -> null l || "instance " `isPrefixOf` l) (enCode e) of
+  ([], _) -> []
+  (code, rest) ->
+    let classes = nub [c | l <- rest, "instance " `isPrefixOf` l, c : _ <- [words (afterContext (drop 9 l))]]
+        instances = [if null classes then "" else "  -- " ++ intercalate ", " classes]
+     in init code ++ [last code ++ concat instances ++ comment (enDoc e)]
+  where
+    afterContext l = case [drop 2 (dropWhile (/= '>') l) | " => " `isInfixOf` l] of
+      c : _ -> c
+      [] -> l
+
+-- | The first sentence of a comment, after a line of code.
+comment :: [String] -> String
+comment doc = case firstSentence doc of
+  "" -> ""
+  s -> "  -- " ++ dropWhileEnd (`elem` (":" :: String)) (full (cut (words s)))
+  where
+    -- without its full stop
+    full t = if "..." `isSuffixOf` t then t else dropWhileEnd (== '.') t
+    -- a long one is for who asks for the name
+    cut ws = case break ((> 160) . fst) (zip (drop 1 (scanl (\n w -> n + length w + 1) 0 ws)) ws) of
+      (some, []) -> unwords (map snd some)
+      (some, _) -> unwords (map snd some) ++ " ..."
+
+-- | Where a name is, in the modules given, and all that is said of it; if
+-- none has it, the names that contain it.
+lookUp :: Name -> [Unit] -> [String]
+lookUp name units = case [(m, e) | (m, e) <- entries, name `elem` enNames e] of
+  [] -> take 30 [m ++ ": " ++ l | (m, e) <- entries, any ((map toLower name `isInfixOf`) . map toLower) (enNames e), l <- take 1 ([c | c <- enCode e, map toLower name `isInfixOf` map toLower c] ++ brief e)]
+  found -> intercalate [""] [("-- " ++ m) : enCode e ++ map ("-- " ++) (enDoc e ++ enAfter e) | (m, e) <- found]
+  where
+    allChecked = mconcat [ifChecked i | (_, _, _, i) <- units]
+    entries = [(m, e) | u@(m, _, _, _) <- units, Right es <- pgEntries (contents allChecked M.empty u), e <- es]
+
 -- A module ----------------------------------------------------------------------
+
+-- | What there is to say of a module: its sections and what is in each, in
+-- the order of the source, the compiler's own values it exports, the names it
+-- takes from other modules, and the instances for the language's types.
+data Page = Page
+  { pgEntries :: [Either String [Entry]]
+  , pgBuiltins :: [(Name, String)]
+  , pgReexports :: [(Name, [Name])]
+  , pgInstances :: [String]
+  , pgTuples :: Bool                       -- ^ the instances are for every tuple too
+  }
 
 -- | A module's page, given every module's checked declarations and the
 -- module each instance is defined in.
 moduleDoc :: Checked -> M.Map (Name, Name) Name -> Unit -> String
-moduleDoc allChecked origins (name, path, src, iface) =
+moduleDoc allChecked origins unit@(name, path, src, _) =
   unlines . collapse . concat $
     [ ["# " ++ name, ""]
     , paragraph (header src)
     , ["Its source is [`" ++ path ++ "`](../../" ++ path ++ ")."] ++ [""]
-    , body
+    , render (pgEntries page)
     , builtinValues
     , reexports
     , builtinInstances
     ]
+  where
+    page = contents allChecked origins unit
+    builtinValues = case pgBuiltins page of
+      [] -> []
+      vs -> ["## The compiler's own", "", "Defined by the compiler, not in Hago, and exported as the rest.", "", "```haskell"] ++ [n ++ " :: " ++ t | (n, t) <- vs] ++ ["```", ""]
+    reexports = case pgReexports page of
+      [] -> []
+      gs ->
+        ["## Re-exported", ""]
+          ++ ["- From [" ++ m ++ "](" ++ m ++ ".md): " ++ intercalate ", " (map (\x -> "`" ++ operator x ++ "`") xs) ++ "." | (m, xs) <- gs]
+          ++ [""]
+    builtinInstances = case pgInstances page of
+      [] -> []
+      ls ->
+        [ "## Instances for the types the language has", "" ]
+          ++ ["Also for every tuple up to fifteen elements, as for pairs." | pgTuples page]
+          ++ [""]
+          ++ ["```haskell"] ++ ls ++ ["```", ""]
+
+contents :: Checked -> M.Map (Name, Name) Name -> Unit -> Page
+contents allChecked origins (name, _, src, iface) = Page
+  { pgEntries = entries ++ [Left "Other definitions" | not (null unplaced)] ++ [Right unplaced]
+  , pgBuiltins = [(n, scheme sc) | n <- M.keys (tVals builtins), builtin n, Just sc <- [M.lookup n primSchemes]]
+  , pgReexports = [(m, nub xs) | (m, xs) <- M.toList groupsByModule]
+  , pgInstances = map instanceLine [ih | ((c, k), ih) <- M.toList (ckInsts (ifChecked iface)), builtinType (takeWhile (/= ' ') k), not (bigTuple c k), fieldOf c == Nothing]
+  , pgTuples = any (\((c, k), _) -> bigTuple c k) (M.toList (ckInsts (ifChecked iface)))
+  }
   where
     table = M.findWithDefault (Table M.empty M.empty M.empty) name (rnExports (ifRenamed iface))
     own internal surface = moduleQualify name surface == internal
@@ -112,14 +213,11 @@ moduleDoc allChecked origins (name, path, src, iface) =
       _ -> False
     -- the compiler's own, which the Prelude exports
     builtin n = name == "Prelude" && M.member n (tVals builtins)
-    builtinValues = case [n ++ " :: " ++ scheme sc | n <- M.keys (tVals builtins), builtin n, Just sc <- [M.lookup n primSchemes]] of
-      [] -> []
-      ls -> ["## The compiler's own", "", "Defined by the compiler, not in Hago, and exported as the rest.", "", "```haskell"] ++ ls ++ ["```", ""]
-    body = render (entries ++ [Left "Other definitions" | not (null unplaced)] ++ [Right unplaced])
 
     isClass i = M.member i (ckClasses allChecked)
 
-    valueEntry doc n i = Entry True doc (fixity i ++ [operator n ++ " :: " ++ maybe "?" scheme (M.lookup i (ckVars allChecked))]) []
+    valueEntry doc n i = Entry True doc (fixity i ++ [operator n ++ " :: " ++ typeOf i]) [] [n] (typeOf i)
+    typeOf i = maybe "?" scheme (M.lookup i (ckVars allChecked))
 
     fixity i = [assoc a ++ " " ++ show p ++ " " ++ unqual i | (n, (a, p)) <- ifFixities iface, n == i]
     assoc = \case
@@ -127,14 +225,16 @@ moduleDoc allChecked origins (name, path, src, iface) =
       AssocR -> "infixr"
       AssocN -> "infix"
 
-    typeEntry g n i = Entry False (gDoc g) code []
+    typeEntry g n i = Entry False (gDoc g) code [] (n : own') ""
       where
+        -- its constructors and fields
+        own' = maybe [] (\d -> [unqual k | k <- diCons d, exported k] ++ if any exported (diCons d) then maybe [] (M.keys . recFields) (M.lookup i (ckRecords allChecked)) else []) (M.lookup i (ckData allChecked))
         code = case (M.lookup i (ckData allChecked), M.lookup i (ifSynonyms iface)) of
           (_, Just (ps, t)) -> [unwords ("type" : n : ps) ++ " = " ++ stype t]
           (Just d, _) -> dataDeclaration (ckCons allChecked) (ckRecords allChecked) exported n i d ++ instancesOf i
           _ -> ["data " ++ n]
 
-    classEntry g n i = Entry False (gDoc g) code after
+    classEntry g n i = Entry False (gDoc g) code after (n : map (unqual . fst) methods) ""
       where
         ci = ckClasses allChecked M.! i
         headLine = classHead n ci ++ (if null methods then "" else " where")
@@ -154,13 +254,6 @@ moduleDoc allChecked origins (name, path, src, iface) =
     from key = case M.lookup key origins of
       Just m | m /= name -> "  -- in " ++ m
       _ -> ""
-    builtinInstances = case [ih | ((c, k), ih) <- M.toList (ckInsts (ifChecked iface)), builtinType (takeWhile (/= ' ') k), not (bigTuple c k), fieldOf c == Nothing] of
-      [] -> []
-      ihs ->
-        [ "## Instances for the types the language has", "" ]
-          ++ ["Also for every tuple up to fifteen elements, as for pairs." | any (\((c, k), _) -> bigTuple c k) (M.toList (ckInsts (ifChecked iface)))]
-          ++ [""]
-          ++ ["```haskell"] ++ map instanceLine ihs ++ ["```", ""]
     builtinType k = not (M.member k (ckData allChecked)) || k `elem` ["[]", "Bool"]
     -- of a class that has every size of them, only the pair's is shown
     bigTuple c k = maybe False (> 2) (tupleArity k) && M.member (c, tupleCon maxTuple) (ckInsts (ifChecked iface))
@@ -170,13 +263,6 @@ moduleDoc allChecked origins (name, path, src, iface) =
       x : _ -> x
       [] -> "?"
 
-    reexports = case M.toList groupsByModule of
-      [] -> []
-      gs ->
-        ["## Re-exported", ""]
-          ++ [ "- From [" ++ m ++ "](" ++ m ++ ".md): " ++ intercalate ", " (map (\x -> "`" ++ operator x ++ "`") (nub xs)) ++ "."
-             | (m, xs) <- gs ]
-          ++ [""]
     groupsByModule = M.fromListWith (flip (++))
       [ (fromMaybe "Prelude" (fst (splitQual i)), [n])
       | (n, i) <- M.toList (tVals table) ++ M.toList (tTypes table), not (own i n), not (isChild i) ]
@@ -223,9 +309,15 @@ classHead n ci = "class " ++ context (clsSupers ci) ++ unwords (n : clsVars ci) 
         " | " ++ key ++ " -> " ++ unwords [v | v <- vs, v /= key]
       _ -> ""
 
--- | Something documented: whether it is a value (whose code can share a
--- block with others), its comment, its code, and text after the code.
-data Entry = Entry Bool [String] [String] [String]
+-- | Something documented.
+data Entry = Entry
+  { enValue :: Bool       -- ^ whether it is a value, whose code can share a block with others
+  , enDoc :: [String]     -- ^ its comment
+  , enCode :: [String]
+  , enAfter :: [String]   -- ^ text after the code
+  , enNames :: [Name]     -- ^ what it declares: itself, and its constructors, fields or methods
+  , enType :: String      -- ^ a value's type
+  }
 
 -- | Sections and entries in source order. Undocumented entries in a row
 -- share one block of code; a documented one gets its own, followed by its
@@ -244,11 +336,11 @@ render items = concat (go Nothing items)
       other -> ([], other)
     blocks es = case es of
       [] -> []
-      Entry value doc code after : rest
+      Entry value doc code after _ _ : rest
         | value && null doc ->
             -- undocumented values in a row share a block
-            let (plain, rest') = span (\(Entry v d _ _) -> v && null d) es
-             in fence (concat [c | Entry _ _ c _ <- plain]) ++ blocks rest'
+            let (plain, rest') = span (\e -> enValue e && null (enDoc e)) es
+             in fence (concatMap enCode plain) ++ blocks rest'
         | otherwise -> fence code ++ paragraph doc ++ paragraph after ++ blocks rest
     fence code = ["```haskell"] ++ code ++ ["```", ""]
 

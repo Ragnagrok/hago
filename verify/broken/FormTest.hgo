@@ -1,0 +1,7 @@
+module FormTest (shouts) where
+
+import Form
+import Test.QuickCheck
+
+shouts :: Property
+shouts = fin 1 === 2

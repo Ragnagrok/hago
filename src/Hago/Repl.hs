@@ -914,7 +914,7 @@ spelling s loaded rn n = case splitQual n of
      in head' ([k | (i, k) <- found, not (impQualified i)] ++ [fromMaybe (impModule i) (impAs i) ++ "." ++ k | (i, k) <- found] ++ [t])
   (Nothing, t) -> t
   where
-    whole m = Import m False Nothing Nothing [] ("", 0, 0)
+    whole m = Import m False Nothing Nothing [] False ("", 0, 0)
     imports =
       [i | imp <- sImports s, Right m <- [parseModule "<interactive>" imp], i <- modImports m]
         ++ concat [modImports m ++ [whole name] | Just (name, _, _, m) <- [loaded]]

@@ -4,8 +4,8 @@
 # race detector), checks that every program in failing/ fails at run time,
 # replays every session in repl/, runs search-path/ (modules found through
 # -i and HAGO_PATH, hago run in a Go module), orphans/ (warnings), packages/
-# (a package that a go.mod requires, and hago diff between versions) and
-# hago-test/ (hago test), and checks that every file in
+# (a package that a go.mod requires, and hago diff between versions),
+# hago-test/ (hago test) and verify/ (hago verify and hago api), and checks that every file in
 # rejected/ fails with the error announced on its "-- expects:" line, with
 # hago build and with hago check, which must pass every example and module of
 # the library. Modules
@@ -568,6 +568,32 @@ if output=$("$hago" test examples/TasksTest.hgo 2>&1); then
   echo "ok   hago test examples/TasksTest.hgo, the tests of a server without a network"
 else
   echo "FAIL hago test examples/TasksTest.hgo gave:"; echo "$output"; failures=1
+fi
+
+# hago verify: verify/broken's errors, of every file at once and each once;
+# and verify/good is laid out, checked, tested and built, saying little
+cp -R verify "$out/verify"
+status=0
+actual=$(cd "$out/verify/broken" && "$hago" verify 2>&1) || status=$?
+if [ $status == 1 ] && [ "$actual" == "$(cat verify/broken.out)" ]; then
+  echo "ok   hago verify says what is wrong in every file at once"
+else
+  echo "FAIL hago verify in verify/broken exited with $status and gave:"; diff <(echo "$actual") verify/broken.out || true; failures=1
+fi
+if actual=$(cd "$out/verify/good" && "$hago" verify -o count 2>&1 && ./count && "$hago" verify Count.hgo 2>&1) && [ "$actual" == $'laid out Count.hgo\nchecked 3 files\n2 passed\nbuilt count\n42\nchecked 1 file\nno tests' ]; then
+  echo "ok   hago verify lays out, checks, tests and builds"
+else
+  echo "FAIL hago verify in verify/good gave:"; echo "$actual"; failures=1
+fi
+
+# hago api: a module of the library, one of the program, a name with its
+# module and one without, and one that is nowhere
+status=0
+actual=$(cd verify/good && "$hago" api Data.Tuple Count Data.Function.on swapMVar Nowhere 2>&1) || status=$?
+if [ $status == 1 ] && [ "$actual" == "$(cat verify/api.out)" ]; then
+  echo "ok   hago api says what modules export and where names are"
+else
+  echo "FAIL hago api exited with $status and gave:"; diff <(echo "$actual") verify/api.out || true; failures=1
 fi
 
 rejected() {

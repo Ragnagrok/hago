@@ -744,9 +744,8 @@ allocates much and briefly (`Data.Map`, parsers), so those are where Hago has mo
       The type checker reads `x |> f` as `f x`, as it reads `f $ x`, so a pipeline of list
       functions fuses into the same loop as the nested calls (the Go was diffed), a `Lazy`
       parameter stays lazy, and a type error names the argument of the step. `Data.Sequence`
-      keeps its `|>` (add at the end, as containers'); importing it unqualified is ambiguous
-      with the Prelude's, and the error says `import Prelude hiding ((|>))`
-      (`examples/pipelines.hgo`, `rejected/pipe-ambiguous.hgo`).
+      keeps its `|>` (add at the end, as containers'), which is the one meant where it is imported
+      (`examples/pipelines.hgo`, `examples/haskell-names.hgo`).
 - [x] **Errors as Elm writes them, the rest.**
       - A constraint that arises in an argument keeps which argument it is (`stArgOf`, by
         dictionary hole), so a `no instance` found when it is solved, later, says it too:
@@ -2294,6 +2293,16 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       only the first (`recovering`, in `TcMonad.hs`); `AGENTS.md`, what differs from Haskell and a program with its test,
       which `tools/agents.sh` keeps true; and the rest of the names of containers in `Data.Map` and `Data.Set`
       (`examples/containers-names.hgo`, which prints the same with GHC), so that what a model knows of them holds.
+- [x] **For agents, from what stopped them** (2026-12-19). Of eight runs (`bench/agents`), four lost a turn to a name that
+      was ambiguous, and all of them one for each module with errors, which were said one module at a time:
+      - A name means the nearest thing that has it (`nearest`, in `Rename.hs`): what an import lists, then the program's
+        modules, the library, and the Prelude (`examples/haskell-names.hgo`).
+      - The errors of every module at once: one with errors still gives the modules that import it what is known of it
+        (`compileUnits` and `compileWhatCan`, in `Driver.hs`; `ckBroken`), and one that cannot be read does not hide the others.
+      - `hago verify` lays out, checks, tests and builds a directory, and says little; `hago api` says what a module exports, a
+        line for each name, or where a name is (`signatures` and `lookUp`, in `Doc.hs`; `verify/`).
+      - Haskell's modules `Text.Read`, `Data.Function`, `Data.Functor`, `Data.Tuple`, `Data.Bifunctor`, `Data.Traversable`
+        and `Control.Concurrent.MVar`.
 - [x] **Files through a `Handle`** (2026-12-05): `openFile` and `withFile` in `ReadMode`,
       `WriteMode` and `AppendMode` (no `ReadWriteMode`), over `*os.File` and `bufio`
       (`runtime/lib_files.go`); `hGetLine`, `hGetChar`, `hGetContents`, `hIsEOF`, `hPutStr`,
@@ -2314,7 +2323,7 @@ the REPL sessions in `repl/`, and checks that every program in `rejected/` fails
 `-- expects:` line. It compiles with an empty cache, then compiles every example again with the
 cache full and checks the Go is the same. `hago check` must pass every example and module of the
 library, and fail every program in `rejected/` with its error. `hago test` must say of the files
-in `hago-test/` what `hago-test/all.out` has. The pages in `docs/library` must be
+in `hago-test/` what `hago-test/all.out` has, and `hago verify` and `hago api` what is in `verify/`. The pages in `docs/library` must be
 what `hago doc` makes, and `hago fmt`, run on a copy of every `.hgo` but `rejected/`'s, must change
 nothing but whitespace and give the same file when run again.
 CI runs the same script on every push.

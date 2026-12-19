@@ -1,0 +1,9 @@
+module Main where
+
+import Form
+import Nowhere
+import Unread
+
+-- Not checked, since nothing is known of two of its imports.
+main :: IO ()
+main = putStrLn (fine two)

@@ -1,0 +1,38 @@
+-- The names that Haskell keeps in modules of their own, and which of two
+-- things with one name it is: the nearest.
+module Main where
+
+import Control.Concurrent.MVar
+import Data.Bifunctor (first, second, bimap)
+import Data.Function (fix, on, (&), applyWhen)
+import Data.Functor ((<&>), ($>), void)
+import Data.List (sortBy)
+import Data.Traversable (for)
+import Data.Tuple (swap)
+import Nearest
+import Nearest.Seqs (three)
+import Nearest.Shapes
+import Text.Parser
+import Text.Read (readEither, readMaybe)
+
+main :: IO ()
+main = do
+  print (readMaybe "42" :: Maybe Int)
+  print (readEither "4x" :: Either String Int)
+  box <- newMVar 1
+  old <- swapMVar box 2
+  now <- readMVar box
+  print (old, now)
+  print ([3, 1, 2] & map (* 2) & sum)
+  print (fix (\again n -> if n <= 1 then 1 else n * again (n - 1)) 10)
+  print (sortBy (compare `on` snd) [(1, 'b'), (2, 'a')])
+  print (applyWhen True (+ 1) 1, applyWhen False (+ 1) 1)
+  print (Just 3 <&> (+ 1), Just 3 $> "x", void [1, 2])
+  for [1, 2] print >>= print
+  print (swap (1, 'a'))
+  print (first show (Left 4 :: Either Int Int), second (+ 1) (1, 2), bimap show not (1, True))
+  -- Sum is the Shapes' constructor and not the Prelude's, and upper the one
+  -- of Nearest and not Text.Parser's, which is there too
+  print (total (Sum [Single 1, Single 2]))
+  print (upper "abc", either showError id (parse (pack <$> many letter) "abc"))
+  print three

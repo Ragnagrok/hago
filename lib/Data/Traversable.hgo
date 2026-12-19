@@ -1,0 +1,8 @@
+-- Traversable and its functions, as Haskell's Data.Traversable.
+module Data.Traversable (Traversable (..), for, forM, mapM, mapAccumL, mapAccumR) where
+
+import Data.List (mapAccumL, mapAccumR)
+
+-- traverse with the function at the end.
+for :: (Traversable t, Applicative f) => t a -> (a -> f b) -> f (t b)
+for xs f = traverse f xs

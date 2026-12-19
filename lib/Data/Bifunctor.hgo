@@ -1,0 +1,18 @@
+-- What has two types to map over, as Haskell's Data.Bifunctor.
+module Data.Bifunctor (Bifunctor (..)) where
+
+class Bifunctor p where
+  bimap :: (a -> b) -> (c -> d) -> p a c -> p b d
+  first :: (a -> b) -> p a c -> p b c
+  first f p = bimap f id p
+  second :: (b -> c) -> p a b -> p a c
+  second g p = bimap id g p
+
+instance Bifunctor (,) where
+  bimap f g (x, y) = (f x, g y)
+
+-- What a Left has, or a Right: first changes what an error says.
+instance Bifunctor Either where
+  bimap f g = \case
+    Left x -> Left (f x)
+    Right y -> Right (g y)

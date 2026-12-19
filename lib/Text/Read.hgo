@@ -1,0 +1,12 @@
+-- Reading values from text, under the names of Haskell's Text.Read: the
+-- Prelude's read gives a Maybe already, so readMaybe is the same.
+module Text.Read (Read (..), read, readMaybe, readEither) where
+
+readMaybe :: Read a => String -> Maybe a
+readMaybe s = read s
+
+-- The value, or that the text is not one.
+readEither :: Read a => String -> Either String a
+readEither s = case read s of
+  Just x -> Right x
+  Nothing -> Left ("cannot read " ++ show s)

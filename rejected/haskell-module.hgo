@@ -1,5 +1,5 @@
--- expects: Hint: its & is |> here, in the Prelude.
-import Data.Function ((&))
+-- expects: Hint: String is not a list here but Go's string, as compact as a Text
+import Data.Text (strip)
 
 main :: IO ()
-main = print (3 & (+ 1))
+main = putStrLn (strip " a ")

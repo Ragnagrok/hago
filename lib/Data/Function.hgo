@@ -1,0 +1,22 @@
+-- Functions on functions, as Haskell's Data.Function.
+module Data.Function (id, const, flip, (.), ($), (&), on, fix, applyWhen) where
+
+infixl 0 `on`
+infixl 1 &
+
+-- x & f is f x: the Prelude's |>, under Haskell's name.
+(&) :: a -> (a -> b) -> b
+x & f = f x
+
+-- (==) `on` fst compares two pairs by their first element.
+on :: (b -> b -> c) -> (a -> b) -> a -> a -> c
+on op f x y = op (f x) (f y)
+
+-- A function that gets itself, to call it again. Only of functions, since an
+-- argument is computed before the call.
+fix :: ((a -> b) -> a -> b) -> a -> b
+fix f x = f (fix f) x
+
+-- f x if the condition holds, and x as it is if not.
+applyWhen :: Bool -> (a -> a) -> a -> a
+applyWhen c f x = if c then f x else x

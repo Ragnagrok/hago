@@ -1,0 +1,10 @@
+module Form where
+
+import Cell
+
+-- The type of size is not known, since it has an error: its use is not one.
+fine :: Cell -> Int
+fine c = size c + 1
+
+bad :: Cell -> String
+bad c = area c

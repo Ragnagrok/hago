@@ -1,0 +1,6 @@
+module Nearest where
+
+import qualified Data.String as S
+
+upper :: String -> String
+upper = S.toUpper

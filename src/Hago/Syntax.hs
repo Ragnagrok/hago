@@ -255,6 +255,7 @@ data Import = Import
   , impAs :: Maybe Name
   , impOnly :: Maybe [Item]
   , impHiding :: [Item]
+  , impOwn :: Bool          -- ^ of one of the program's own modules, not the library's nor a package's: known once it is found
   , impLoc :: Loc
   }
   deriving (Eq, Show)

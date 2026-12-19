@@ -24,8 +24,13 @@ module Geometry (module Geometry.Shapes, scale) where   -- re-exports Geometry.S
   compiler defines itself (`Int`, `True`, `putStrLn`, `error`, `ord`) is among what it exports.
 - **A module can re-export** names it imports, one by one or a whole module with `module M`.
   Two different things with the same name in one export list are an error.
-- **Your own definitions shadow imported ones,** so a module can define its own `toList`. Two
-  imports giving the same name a different meaning are ambiguous only where the name is used.
+- **A name means the nearest thing that has it:** what the module defines, so it can have its own
+  `toList`; then what an import lists, `import M (toList)`; then what the program's own modules
+  give; then the library's and the packages'; and then the Prelude. So a program's type can have
+  a constructor `Sum`, and `import Data.Sequence` brings its `|>`, with nothing to hide. Two of
+  the same distance that mean different things are ambiguous, and only where the name is used.
+  In Haskell all these are ambiguous but the first: a program of its that compiles means the
+  same here.
 - **Instances are global,** as in Haskell, so a program with the same one in two modules does
   not compile. That is why an *orphan* instance, in a module that defines neither its class nor
   any of its types, gets a warning from `hago build`, `run` and `check`: another package may

@@ -16,7 +16,7 @@
 -- * a test that ends the process (an exit, a stack that overflows, a thread
 --   that fails) is seen in a file where the program writes each test it
 --   starts and finishes, and the process is run again from the next one.
-module Hago.Test (Options (..), options, runTests, isTestFile) where
+module Hago.Test (Options (..), options, runTests, isTestFile, filesUnder) where
 
 import Control.Exception (finally)
 import Control.Monad (foldM)
@@ -48,11 +48,12 @@ data Options = Options
   , optSeed :: Maybe Int
   , optTests :: Maybe Int        -- ^ how many cases, if not a hundred
   , optPaths :: [FilePath]
+  , optQuiet :: Bool             -- ^ whether the tests that pass are only counted
   }
 
 -- | The command's arguments, or what is wrong with them.
 options :: [String] -> Either String Options
-options = go (Options [] Nothing Nothing Nothing [])
+options = go (Options [] Nothing Nothing Nothing [] False)
   where
     go o = \case
       "-i" : dir : rest -> go o {optDirs = optDirs o ++ [dir]} rest
@@ -94,7 +95,7 @@ data Run = Run {ruOptions :: Options, ruDir :: FilePath, ruSeed :: Int}
 runTests :: Options -> IO ExitCode
 runTests opts = do
   let paths = if null (optPaths opts) then ["."] else optPaths opts
-  found <- mapM testFilesIn paths
+  found <- mapM (filesUnder isTestFile) paths
   case ([p | (p, Nothing) <- zip paths found], nub (concat [fs | Just fs <- found])) of
     (p : _, _) -> failWith (p ++ ": no such file or directory")
     (_, []) -> failWith ("hago test: no test files in " ++ intercalate ", " paths ++ ": a test file is a module whose name ends in Test, as QueueTest.hgo")
@@ -131,12 +132,12 @@ runTests opts = do
 count :: Int -> String -> String
 count n thing = show n ++ " " ++ thing ++ (if n == 1 then "" else "s")
 
--- | The test files a path stands for: itself, or those under a directory, in
--- order, but for what go test ./... leaves out: the directories whose name
+-- | The files a path stands for: itself, or those under a directory that are
+-- wanted, as the test files, in order, but for what go test ./... leaves out: the directories whose name
 -- starts with . or _, testdata, vendor, those with a go.mod of their own
 -- (another Go module), and links.
-testFilesIn :: FilePath -> IO (Maybe [FilePath])
-testFilesIn path = do
+filesUnder :: (FilePath -> Bool) -> FilePath -> IO (Maybe [FilePath])
+filesUnder wanted path = do
   isFile <- doesFileExist path
   isDir <- doesDirectoryExist path
   if isFile then pure (Just [normalise path]) else if isDir then Just <$> under (if path == "." then "" else normalise path) else pure Nothing
@@ -146,7 +147,7 @@ testFilesIn path = do
       concat <$> mapM (\n -> entry n (dir </> n)) names
     entry n p = do
       isDir <- doesDirectoryExist p
-      if not isDir then pure [p | isTestFile n] else do
+      if not isDir then pure [p | wanted n] else do
         skipped <- if take 1 n `elem` [".", "_"] || n `elem` ["testdata", "vendor"] then pure True
           else (||) <$> pathIsSymbolicLink p <*> doesFileExist (p </> "go.mod")
         if skipped then pure [] else under p
@@ -389,7 +390,7 @@ runFile run file tests selected
       exe <- makeAbsolute (ruDir run </> "tests")
       here <- getCurrentDirectory
       writeFile events ""
-      code <- runThrough (makeRelative here . normalise . (takeDirectory (fiPath file) </>)) (proc exe ([events, show (ruSeed run), show (fromMaybe 100 (optTests opts)), command] ++ map (show . fst) ts))
+      code <- runThrough (\l -> not (optQuiet opts && "ok   " `isPrefixOf` l)) (makeRelative here . normalise . (takeDirectory (fiPath file) </>)) (proc exe ([events, show (ruSeed run), show (fromMaybe 100 (optTests opts)), command] ++ map (show . fst) ts))
         {cwd = case takeDirectory (fiPath file) of { "" -> Nothing; d -> Just d }}
       done <- map words . filter (not . null) . lines <$> readFile events
       let passedN = length [() | [_, "ok"] <- done]
@@ -411,10 +412,10 @@ runFile run file tests selected
           | otherwise -> pure tally
 
 -- | Runs a process whose output and errors go to ours, line by line, but for
--- Go's trace of a program it stops itself. The places of its failures are
+-- Go's trace of a program it stops itself, and the lines not wanted. The places of its failures are
 -- relative to where it runs, and shown as the function given makes them.
-runThrough :: (FilePath -> FilePath) -> CreateProcess -> IO ExitCode
-runThrough shown p = withFile "/dev/null" ReadMode $ \none -> do
+runThrough :: (String -> Bool) -> (FilePath -> FilePath) -> CreateProcess -> IO ExitCode
+runThrough wanted shown p = withFile "/dev/null" ReadMode $ \none -> do
   (r, w) <- createPipe
   -- bytes that are not UTF-8 go through as they are
   enc <- mkTextEncoding "UTF-8//ROUNDTRIP"
@@ -423,7 +424,7 @@ runThrough shown p = withFile "/dev/null" ReadMode $ \none -> do
   hSetEncoding stdout enc
   code <- withCreateProcess p {std_in = UseHandle none, std_out = UseHandle w, std_err = UseHandle w} $ \_ _ _ ph -> do
     out <- hGetContents r
-    mapM_ (\l -> putStrLn l >> hFlush stdout) (withoutTrace shown (lines out))
+    mapM_ (\l -> putStrLn l >> hFlush stdout) (filter wanted (withoutTrace shown (lines out)))
     waitForProcess ph
   mapM_ (hSetEncoding stdout) ours
   pure code

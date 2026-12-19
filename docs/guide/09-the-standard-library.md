@@ -2,7 +2,8 @@
 
 Some modules come with the compiler, and a program imports them like its own (a module of the
 program with the same name comes first). [The library's reference](../library/README.md) has
-every name each one exports, with its type and what it does:
+every name each one exports, with its type and what it does, and `hago api Data.Map` says it in
+the terminal, a line for each name (see [Using it](02-using-it.md)):
 
 | Module | What it has |
 | --- | --- |
@@ -24,6 +25,8 @@ every name each one exports, with its type and what it does:
 | `Data.IntMap` | `Data.Map` with `Int` keys, under containers' name (`IntMap v` is `Map Int v`); `Data.Map.Strict` and `Data.IntMap.Strict` are the same maps, since Hago's values are computed when they are put in |
 | `Data.Sequence` | sequences with `<\|`, `\|>`, `><`, `lookup` and `!?` (with `Maybe`), `update`, `insertAt`, `deleteAt`, `splitAt`, `take`, `drop`, `viewl`, `viewr`, all in logarithmic time: a balanced tree by position, not containers' finger tree, which Hago's specialisation cannot copy; import it qualified |
 | `Data.Foldable` | `Foldable` and its functions, the Prelude's, under that name, with `foldl'` and `asum` |
+| `Data.Function`, `Data.Functor`, `Data.Tuple` | `on`, `fix`, `&`, `applyWhen`; `<&>`, `$>`, `void`; `swap`, and the Prelude's that Haskell has there |
+| `Data.Bifunctor`, `Data.Traversable` | `bimap`, `first`, `second` for pairs and `Either`; `for`, `mapAccumL` and the Prelude's `traverse` |
 | `Data.Maybe` | `isJust`, `isNothing`, `catMaybes`, `mapMaybe`, `listToMaybe`, `maybeToList`, `fromMaybe` (no `fromJust`) |
 | `Data.Either` | `lefts`, `rights`, and `partitionEithers`, for the errors of a whole input and not only the first |
 | `Data.Bits` | `.&.`, `.\|.`, `xor`, `complement`, `shiftL`, `shiftR`, `testBit`, `setBit`, `clearBit`, `popCount`, `bit`, `rotate`, `countLeadingZeros`, for `Int`, `Integer` and the integers below |
@@ -37,6 +40,7 @@ every name each one exports, with its type and what it does:
 | `Data.Ratio` | `Rational` (Go's `*big.Rat`), exact: `%`, `numerator`, `denominator`, `Num`, `Fractional`, `fromRational`, `toRational` |
 | `Data.String.Builder` | `Builder`, a `Monoid` of pieces joined in one pass by `toString`, for long texts built from many pieces |
 | `Text.Parser` | parser combinators as Parsec's, whose errors say where and what was expected there: `satisfy`, `char`, `string`, `takeWhileP`, `many`, `sepBy`, `between`, `try`, `lookAhead`, `notFollowedBy`, `manyTill`, `chainl1`, `chainr1`, `<?>`, `parse`, `showError` |
+| `Text.Read` | `readMaybe`, which is the Prelude's `read`, and `readEither` |
 | `Text.Pretty` | Wadler's pretty printer: `text`, `line`, `nest`, `group`, `<+>`, `vsep`, `sep`, `punctuate`, `parens`; `render` puts on one line each group that fits in the width |
 | `Text.Regex` | Go's `regexp` (RE2, linear time): `compile`, `matches`, `find`, `findAll`, `groups`, `replaceAll` (with `$1`), `replaceAllWith`, `split`; import it qualified |
 | `Data.Time` | Go's `time.Time`: `getCurrentTime`, `diffSeconds`, `addSeconds`, `format` and `parse` with Go's layouts, `year`, `month`, `day`... |
@@ -59,6 +63,7 @@ every name each one exports, with its type and what it does:
 | `Test.QuickCheck` | properties tested on random values, as Haskell's QuickCheck: `quickCheck`, `quickCheckWith` (`replay` repeats a run), `Arbitrary` (`arbitrary`, `shrink`) for numbers, `Char`, `String`, lists, `Maybe`, `Either`, tuples; `Gen` (`choose`, `elements`, `oneof`, `frequency`, `listOf`, `sized`, `suchThat`), `forAll`, `==>`, `===`, `.&&.`, `counterexample`, and `ioProperty` for a test that runs an action. A failing argument is shrunk to a smaller one that still fails, and a property that fails with an error does not hold; one without arguments is tested once. `hago test` finds a project's properties and runs them ([Tests](02-using-it.md#tests)); `runTests` checks a list of them by name, for a test suite that is a program ([`examples/properties.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/properties.hgo)) |
 | `System.Random` | `StdGen` (SplitMix64), `mkStdGen`, `randomR`, `random`, `randomRs`, `randoms`, `split`; in IO `newStdGen`, `randomRIO`, seeded by the clock or by `HAGO_RANDOM_SEED` |
 | `Control.Concurrent` | `forkIO`, `threadDelay`, `yield`, `getNumCapabilities`; `MVar` with `takeMVar`, `putMVar`, `readMVar`, the `try` versions, `modifyMVar_`, `modifyMVar`, `withMVar` |
+| `Control.Concurrent.MVar` | `MVar` and its functions, under Haskell's module, with `swapMVar` |
 | `Control.Concurrent.Channel` | Go's channels: `newChannel` (with the size of its buffer), `send`, `receive` (`Nothing` once closed), `close`, `receiveAll`, and `select` over `onReceive`, `onSend` and `after` |
 | `Control.Concurrent.Async` | `async`, `withAsync`, `wait`, `poll`, `cancel`, `concurrently`, `race`, `mapConcurrently`, `forConcurrently` and their `_` versions, and `Concurrently`, whose `<*>` runs both sides at once and `<\|>` races them |
 | `Control.Parallel` | `parMap`: `map` with the elements computed on every processor |
@@ -72,8 +77,8 @@ every name each one exports, with its type and what it does:
 **One function has one definition.** Where two modules give the same one, as `Data.List` and
 `Data.Foldable` do with `foldl'`, it is the same, so importing both is not ambiguous. A name that is
 in several, as `filter` is in `Data.Map` and `Data.Set`, is for another type in each. What the
-language or the Prelude already says has no second name: Haskell's `&` is `|>`, and an import of
-`Data.Function` is told so.
+language or the Prelude already says has no second name, but for those that Haskell's programs
+import: `&`, in `Data.Function`, is `|>`, and `readMaybe`, in `Text.Read`, is `read`.
 
 The Prelude reads and writes files and standard input: `getContents` and `interact` (which
 read the whole input first), and `readFile`, `writeFile` and `appendFile`, which return an

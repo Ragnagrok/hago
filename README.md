@@ -120,6 +120,7 @@ editor.
 | `search-path/` | a program whose modules are found through `-i` and `HAGO_PATH`, run in its own Go module |
 | `packages/` | a program that uses a package its `go.mod` requires (`app/`, `shapes/`), and three versions of another for `hago diff` (`diff/`) |
 | `hago-test/` | test files that fail in each way a test can, and what `hago test` says of them |
+| `verify/` | a project with an error in each file and one without any, and what `hago verify` and `hago api` say of them |
 | `bench/json-input.go` | writes the JSON of the benchmark in [Performance](docs/guide/16-performance.md) |
 | `bench/run.sh` | the programs of [Performance](docs/guide/16-performance.md), built and timed, with one compiler or several side by side |
 | `bench/http.sh` | requests per second of `Network.HTTP.Server` beside the same server in Go |

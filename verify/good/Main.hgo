@@ -1,0 +1,6 @@
+module Main where
+
+import Count
+
+main :: IO ()
+main = print (double 21)

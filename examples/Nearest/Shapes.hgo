@@ -1,0 +1,9 @@
+module Nearest.Shapes where
+
+-- Prelude has a Sum too.
+data Term = Single Int | Sum [Term]
+
+total :: Term -> Int
+total = \case
+  Single n -> n
+  Sum ts -> sum (map total ts)

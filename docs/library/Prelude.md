@@ -52,6 +52,7 @@ data Either a b = Left a | Right b
 instance Applicative (Either e)
 instance Each (Either a a) (Either b b) a b  -- in Control.Lens
 instance MonadError e (Either e)  -- in Control.Monad.Except
+instance Bifunctor Either  -- in Data.Bifunctor
 instance (FromJson a, FromJson b) => FromJson (Either a b)  -- in Data.Json
 instance (ToJson a, ToJson b) => ToJson (Either a b)  -- in Data.Json
 instance (Eq a, Eq b) => Eq (Either a b)

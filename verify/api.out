@@ -1,0 +1,16 @@
+module Data.Tuple  -- Functions on pairs, as Haskell's Data.Tuple
+swap :: (a, b) -> (b, a)
+-- from Prelude: curry, fst, snd, uncurry
+
+module Count
+double :: Int -> Int
+
+-- Data.Function
+infixl 0 on
+on :: (b -> b -> c) -> (a -> b) -> a -> a -> c
+-- (==) `on` fst compares two pairs by their first element.
+
+-- Control.Concurrent.MVar
+swapMVar :: MVar a -> a -> IO a
+-- Puts a value in the place of the one there is, and gives that one.
+there is no module Nowhere, here, in the library or in a package of go.mod

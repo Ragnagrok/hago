@@ -1,0 +1,12 @@
+module Cell where
+
+data Cell = Cell {row :: Int, name :: String}
+  deriving (Eq, Show)
+
+upper :: String -> String
+upper s = map toUpper s
+
+size c = length c.nam
+
+area :: Cell -> Int
+area c = c.row * 2

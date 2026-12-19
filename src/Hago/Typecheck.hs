@@ -1627,6 +1627,7 @@ data Checked = Checked
   , ckBinds :: [TopBind]
   , ckDebug :: [(Loc, Name)]              -- ^ where Debug.Trace is used, to warn that it is left
   , ckUnsigned :: S.Set Name              -- ^ the top-level definitions without a signature, which take no type arguments
+  , ckBroken :: S.Set Name                -- ^ those whose type is not known, since they have an error: they have every type, and what uses them is not said to be wrong
   }
   deriving (Show, Data)
 
@@ -1644,10 +1645,11 @@ instance Semigroup Checked where
     , ckBinds = ckBinds a ++ ckBinds b
     , ckDebug = ckDebug a ++ ckDebug b
     , ckUnsigned = S.union (ckUnsigned a) (ckUnsigned b)
+    , ckBroken = S.union (ckBroken a) (ckBroken b)
     }
 
 instance Monoid Checked where
-  mempty = Checked M.empty M.empty M.empty M.empty M.empty M.empty M.empty M.empty [] [] [] S.empty
+  mempty = Checked M.empty M.empty M.empty M.empty M.empty M.empty M.empty M.empty [] [] [] S.empty S.empty
 
 -- | Checks one module against what the modules before it give (its imports
 -- among them). Errors without a location of their own are reported against
@@ -1655,7 +1657,9 @@ instance Monoid Checked where
 --
 -- The errors of every definition, clause and alternative are reported
 -- together, in the order of the source, and the holes with them: whoever
--- corrects them, a person or an agent, does it in one go.
+-- corrects them, a person or an agent, does it in one go. With them comes what
+-- is known of the module all the same, if anything, for the modules that
+-- import it to be checked too.
 --
 -- The classes of the fields the module declares or uses are made here, if
 -- no module before made them, and so are the instances for its records
@@ -1666,17 +1670,18 @@ instance Monoid Checked where
 --
 -- The types before whose constructors their modules export (opened) are
 -- those deriving via can look into.
-typecheckModule :: Bool -> FilePath -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> S.Set Name -> Checked -> [Decl] -> Either String Checked
+typecheckModule :: Bool -> FilePath -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> S.Set Name -> Checked -> [Decl] -> (Maybe String, Maybe Checked)
 typecheckModule marks file m spelt visible opened before ds =
   case runStateT (tcModule (file == "<interactive>") m opened before' (ds ++ fieldInstances ds)) (initialSt marks m spelt visible) of
-    Left e@(TcErr _ _ _ kept) -> Left (said (e : kept))
+    Left e@(TcErr _ _ _ kept) -> (Just (said (e : kept)), Nothing)
     Right (ck, st) -> case stReports st of
-      [] -> Right ck {ckDebug = reverse (stDebug st), ckClasses = M.union (ckClasses ck) made, ckVars = M.union (ckVars ck) methods}
+      [] -> (Nothing, Just (whole ck) {ckDebug = reverse (stDebug st)})
       -- what is typed at the prompt goes in several definitions, each with its
       -- error: the first is enough
-      errors | file == "<interactive>", others@(_ : _) <- filter (not . isHoleErr) (reverse errors) -> Left (said (take 1 others))
-             | otherwise -> Left (said errors)
+      errors | file == "<interactive>", others@(_ : _) <- filter (not . isHoleErr) (reverse errors) -> (Just (said (take 1 others)), Nothing)
+             | otherwise -> (Just (said errors), Just (whole ck) {ckBinds = []})
   where
+    whole ck = ck {ckClasses = M.union (ckClasses ck) made, ckVars = M.union (ckVars ck) methods}
     -- in the order of the source, and no more than can be read at once
     said errors = L.intercalate errorSeparator (take most texts ++ ["and " ++ show (length texts - most) ++ " errors more" | length texts > most])
       where texts = nub (map (formatErr file) (L.sortOn (\(TcErr l _ _ _) -> fmap (\(_, line, col) -> (line, col)) l) errors))
@@ -2053,7 +2058,7 @@ tcModule interactive modName' opened before ds = do
       unknownSigs = sigs `M.difference` M.fromList sigSchemes
       unsignedNames = map fst unsigned
       sccs = stronglyConnComp [(b, n, filter (`elem` unsignedNames) (clausesRefs cs)) | b@(n, cs) <- unsigned]
-      signedNames = M.keys unknownSigs
+      signedNames = M.keys unknownSigs ++ S.toList (ckBroken before)
   (env2, groupBinds, broken) <- foldM group (env1, [], signedNames) (zip [1 :: Int ..] sccs)
   let definition cs = recoveringIf (not (any (`elem` broken) (clausesRefs cs)))
   -- bindings with signatures
@@ -2251,6 +2256,7 @@ tcModule interactive modName' opened before ds = do
     , ckBinds = progBinds prog
     , ckDebug = []
     , ckUnsigned = S.fromList unsignedNames
+    , ckBroken = S.filter (`M.notMember` ckVars before) (S.fromList broken)
     }
   where
     isTVar (TVar _) = True

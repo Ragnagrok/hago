@@ -5,9 +5,12 @@
 -- compiler sees one flat program. The Prelude keeps its names unqualified,
 -- and Main's main is "main".
 --
--- Scoping: locals shadow everything, a module's own definitions shadow what
--- it imports, and a name imported from two modules with different meanings
--- is ambiguous. Instances are global, as in Haskell.
+-- Scoping: a name means the nearest thing that has it. Locals shadow
+-- everything, a module's own definitions shadow what it imports, and of what
+-- it imports, 'nearest' says which: what an import lists, then what the
+-- program's own modules give, then the library's and the packages', then the
+-- Prelude. Two of the same distance with different meanings are ambiguous.
+-- Instances are global, as in Haskell.
 module Hago.Rename (Table (..), Renamed (..), builtins, renameModule, moduleQualify) where
 
 import Control.Monad
@@ -78,7 +81,7 @@ exportsOf children brought ownT m = case modExports m of
     types <- merge (concatMap snd picked)
     pure (Table vals types (M.map (\i -> M.findWithDefault [] i children) types))
   where
-    unq f = M.fromListWith (++) [(k, [v]) | (imp, bs) <- brought, not (impQualified imp), (k, v) <- M.toList (f bs)]
+    unq = nearest brought
     -- own names shadow imported ones, as inside the module
     lookupIn ownMap impMap x = case M.lookup x ownMap of
       Just i -> pure (Just i)
@@ -127,6 +130,23 @@ imported imp t = (M.filterWithKey keepV (tVals t), M.filterWithKey keepT (tTypes
     (hideV, hideT) = let (vs, ts) = named (impHiding imp) in (S.union vs (S.fromList [x | IType x SubNone <- impHiding imp]), ts)
     keepV k _ = maybe True (const (S.member k onlyV)) (impOnly imp) && not (S.member k hideV)
     keepT k _ = maybe True (const (S.member k onlyT)) (impOnly imp) && not (S.member k hideT)
+
+-- | What each unqualified name can mean, of the imports that bring it those
+-- nearest: one that lists it, then the program's own modules, then the
+-- library's and the packages', then the Prelude.
+nearest :: [(Import, (M.Map Name Name, M.Map Name Name))] -> ((M.Map Name Name, M.Map Name Name) -> M.Map Name Name) -> M.Map Name [Name]
+nearest brought f = M.map snd (M.fromListWith closest
+  [(k, (distance imp, [v])) | (imp, bs) <- brought, not (impQualified imp), (k, v) <- M.toList (f bs)])
+  where
+    distance imp
+      | impOnly imp /= Nothing = 0 :: Int
+      | impOwn imp = 1
+      | impModule imp /= "Prelude" = 2
+      | otherwise = 3
+    closest (d, is) (d', is')
+      | d < d' = (d, is)
+      | d > d' = (d', is')
+      | otherwise = (d, is ++ is')
 
 -- | What renaming a module gives the modules after it.
 data Renamed = Renamed
@@ -181,7 +201,7 @@ withBuiltins t = Table (M.union (tVals t) (tVals builtins)) (M.union (tTypes t) 
 importsOf :: M.Map Name Table -> Module -> Rn [(Import, (M.Map Name Name, M.Map Name Name))]
 importsOf exportTables m = do
   let explicitPrelude = any ((== "Prelude") . impModule) (modImports m)
-      implicit = [Import "Prelude" False Nothing Nothing [] ("", 0, 0) | modName m /= "Prelude", not explicitPrelude]
+      implicit = [Import "Prelude" False Nothing Nothing [] False ("", 0, 0) | modName m /= "Prelude", not explicitPrelude]
   forM (modImports m ++ implicit) $ \imp -> case M.lookup (impModule imp) exportTables of
     Nothing -> Left (showLoc (impLoc imp) ++ ": unknown module " ++ impModule imp)
     Just t -> case missing t (fromMaybe [] (impOnly imp)) of
@@ -203,7 +223,7 @@ importsOf exportTables m = do
 renameDecls :: M.Map Name Table -> [(Import, (M.Map Name Name, M.Map Name Name))] -> M.Map Name [(Name, [Name])] -> Table -> Module -> Rn ([Decl], ([Name], [Name]), M.Map Name [Name])
 renameDecls exportTables brought fields ownTable m = do
   let prelude = M.findWithDefault (Table M.empty M.empty M.empty) "Prelude" exportTables
-      unq f = M.fromListWith (++) [(k, [v]) | (imp, bs) <- brought, not (impQualified imp), (k, v) <- M.toList (f bs)]
+      unq = nearest brought
       qual f = M.fromList $
         [((alias, k), v) | (imp, bs) <- brought, let alias = fromMaybe (impModule imp) (impAs imp), (k, v) <- M.toList (f bs)]
           ++ [(("Prelude", k), v) | (k, v) <- M.toList (f (tVals prelude, tTypes prelude))]

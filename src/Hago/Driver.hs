@@ -4,7 +4,7 @@
 -- | From a source file to Go source: loading modules, renaming, type
 -- synonyms, deriving, type checking, specialisation, newtype erasure, code
 -- generation.
-module Hago.Driver (Virtual, SearchPath (..), Package (..), GoSource (..), GoCompiler (..), writeGo, compileFile, checkFile, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, testInterfaces, compileTests, moduleFile, moduleRoot, searchPath, packageSearchPath) where
+module Hago.Driver (Virtual, SearchPath (..), Package (..), GoSource (..), GoCompiler (..), writeGo, compileFile, checkFile, checkFiles, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, testInterfaces, compileTests, moduleFile, moduleRoot, searchPath, packageSearchPath) where
 
 import Control.Applicative ((<|>))
 import Control.Exception (IOException, try)
@@ -12,7 +12,7 @@ import Control.Monad (filterM, foldM, forM, when)
 import Data.Char (isAlphaNum, isDigit, isSpace, isUpper)
 import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, sortOn, stripPrefix)
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.Maybe (listToMaybe, mapMaybe)
+import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import qualified Data.ByteString.Char8 as B
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -49,10 +49,7 @@ preludeSource = $(embedFile "prelude/Prelude.hgo")
 -- | Modules of Haskell's that Hago does not have, and where what they give is.
 haskellModules :: M.Map Name String
 haskellModules = M.fromList
-  [ ("Data.Function", "its & is |> here, in the Prelude.")
-  , ("Data.Functor", "<$>, <$ and fmap are in the Prelude, and void in Control.Monad.")
-  , ("Data.Traversable", "traverse, sequenceA and forM are in the Prelude, and mapAccumL in Data.List.")
-  , ("Data.Text", "String is not a list here but Go's string, as compact as a Text: its functions are in Data.String.")
+  [ ("Data.Text", "String is not a list here but Go's string, as compact as a Text: its functions are in Data.String.")
   ]
 
 -- | The standard library, compiled into hago: a program's own module of the
@@ -91,6 +88,13 @@ libraryModules = M.fromList
   , ("Debug.Profile", $(embedFile "lib/Debug/Profile.hgo"))
   , ("Data.Time", $(embedFile "lib/Data/Time.hgo"))
   , ("Text.Regex", $(embedFile "lib/Text/Regex.hgo"))
+  , ("Text.Read", $(embedFile "lib/Text/Read.hgo"))
+  , ("Control.Concurrent.MVar", $(embedFile "lib/Control/Concurrent/MVar.hgo"))
+  , ("Data.Function", $(embedFile "lib/Data/Function.hgo"))
+  , ("Data.Functor", $(embedFile "lib/Data/Functor.hgo"))
+  , ("Data.Traversable", $(embedFile "lib/Data/Traversable.hgo"))
+  , ("Data.Tuple", $(embedFile "lib/Data/Tuple.hgo"))
+  , ("Data.Bifunctor", $(embedFile "lib/Data/Bifunctor.hgo"))
   , ("Text.Parser", $(embedFile "lib/Text/Parser.hgo"))
   , ("Text.Pretty", $(embedFile "lib/Text/Pretty.hgo"))
   , ("Test.QuickCheck", $(embedFile "lib/Test/QuickCheck.hgo"))
@@ -232,17 +236,24 @@ tupleInstances = unlines (concatMap instances [2 .. maxTuple])
 
 -- | Compiles one module, given what its imports give.
 compileModule :: Iface -> (FilePath, Module) -> Either String Iface
-compileModule before (path, m) = do
+compileModule before m = case compileWhatCan before m of
+  (Nothing, Just iface) -> Right iface
+  (err, _) -> Left (fromMaybe "" err)
+
+-- | compileModule, which for a module with errors gives them, and what is
+-- known of it all the same, for the modules that import it to be checked.
+compileWhatCan :: Iface -> (FilePath, Module) -> (Maybe String, Maybe Iface)
+compileWhatCan before (path, m) = either (\e -> (Just e, Nothing)) id $ do
   maybe (pure ()) Left (declaredTwice path (modDecls m))
   (renamed, rn, spelt, visibleFields) <- renameModule (ifRenamed before) m
   expanded <- expandSynonyms (ifSynonyms before) renamed
   decls <- expandDeriving (ifDatas before) expanded
   maybe (pure ()) Left (fixityConflict (ifFixities before) decls)
-  checked <- typecheckModule (not (isLibraryFile path)) path (modName m) spelt visibleFields (M.keysSet (ifDatas before)) (ifChecked before) (resolveFixity (ifFixities before) decls)
+  let (wrong, checked) = typecheckModule (not (isLibraryFile path)) path (modName m) spelt visibleFields (M.keysSet (ifDatas before)) (ifChecked before) (resolveFixity (ifFixities before) decls)
   -- the types whose constructors the module exports, for deriving instance elsewhere
-  let exported = maybe S.empty (S.fromList . M.elems . tVals) (M.lookup (modName m) (rnExports rn))
+      exported = maybe S.empty (S.fromList . M.elems . tVals) (M.lookup (modName m) (rnExports rn))
       datas = M.fromList [(ddName d, d) | DData d <- expanded, ddForeign d == Nothing, not (null (ddCons d)), and [S.member k exported | ConDecl k _ _ <- ddCons d]]
-  pure (Iface rn (synonymsOf renamed) (fixitiesOf renamed) checked datas)
+  pure (wrong, (\ck -> Iface rn (synonymsOf renamed) (fixitiesOf renamed) ck datas) <$> checked)
 
 -- | A type or class declared twice in a module: the second would take the
 -- place of the first.
@@ -479,10 +490,9 @@ checkUnitsExports (preludePath, prelude) virtual name roots file = do
   stamp <- compilerStamp
   cache <- cacheDirectory
   let preludeUnit = Unit preludePath "Prelude" (prelude ++ tupleInstances) Nothing
-  result <- case loaded of
-    Left e -> pure (Left e)
-    Right mods -> compileUnits stamp cache (preludeUnit : [Unit path (modName m) src (Just m) | (path, src, m) <- mods])
-      >>= either (pure . Left) locateEmbeds
+      (wrong, mods) = either (\(es, some) -> (es, some)) ((,) []) loaded
+  result <- compileUnits wrong stamp cache (preludeUnit : [Unit path (modName m) src (Just m) | (path, src, m) <- mods])
+    >>= either (pure . Left) locateEmbeds
   pure ((\ifaces -> (map (fmap ifChecked) ifaces, mconcat (map (ifRenamed . snd) ifaces), M.unions (map (ifSynonyms . snd) ifaces))) <$> result)
 
 -- | Finds the files the modules embed. Not part of compiling a module, whose
@@ -519,9 +529,27 @@ keepPackages roots file mods = case spRoot roots of
 -- Prelude.hgo without a module header). The directories given are looked in
 -- after that one. Errors are quoted.
 checkFile :: SearchPath -> FilePath -> IO (Either String ())
-checkFile dirs file = do
+checkFile dirs file = checkRaw dirs file >>= either (fmap Left . quoteSource) (pure . Right)
+
+-- | Type checks the files of a project together, each with its own search
+-- path, and gives what is wrong in them, quoted, each error once. Only those
+-- that none of the others imports are checked on their own, since the others
+-- are checked with them.
+checkFiles :: (FilePath -> IO SearchPath) -> [FilePath] -> IO [String]
+checkFiles pathOf files = do
+  parsed <- forM files $ \f -> (,) f . parseModule f <$> readFile f
+  let imports = S.fromList [impModule i | (_, Right m) <- parsed, i <- modImports m]
+      alone = [f | (f, m) <- parsed, either (const True) (\x -> modName x == "Main" || modName x `S.notMember` imports) m]
+  found <- forM (if null alone then files else alone) $ \f -> pathOf f >>= \path -> either splitErrors (const []) <$> checkRaw path f
+  let errors = nub (map (\e -> fromMaybe e (stripPrefix "./" e)) (concat found))
+      most = 12
+  (++ ["and " ++ show (length errors - most) ++ " errors more" | length errors > most]) <$> mapM quoteSource (take most errors)
+
+-- | checkFile, with errors that are not quoted.
+checkRaw :: SearchPath -> FilePath -> IO (Either String ())
+checkRaw dirs file = do
   src <- readFile file
-  result <- case parseModule file src of
+  case parseModule file src of
     Left e -> pure (Left e)
     Right m -> case modName m of
       -- the Prelude has no header
@@ -535,7 +563,6 @@ checkFile dirs file = do
         checked <- checkUnits ("Prelude.hgo", preludeSource) M.empty name roots file
         either (const (pure ())) (warnOrphans roots file) checked
         pure (const () <$> checked)
-  either (fmap Left . quoteSource) (pure . Right) result
 
 -- | The directory A.B's imports are under, if its file is <root>/A/B.hgo.
 moduleRoot :: Name -> FilePath -> FilePath
@@ -576,14 +603,12 @@ interfacesWith whenLoaded roots names = do
   either (const (pure ())) whenLoaded loaded
   stamp <- compilerStamp
   cache <- cacheDirectory
-  case loaded of
-    Left e -> pure (Left e)
-    Right mods -> do
-      let mods' = [(p, modName m, src, m) | (p, src, m) <- mods, modName m /= "Main"]
-          units = Unit "Prelude.hgo" "Prelude" (preludeSource ++ tupleInstances) Nothing : [Unit p n src (Just m) | (p, n, src, m) <- mods']
-          sources = M.fromList (("Prelude", ("prelude/Prelude.hgo", preludeSource)) : [(n, (p, src)) | (p, n, src, _) <- mods'])
-      result <- compileUnits stamp cache units
-      pure (fmap (\done -> [(n, p, src, iface) | (n, iface) <- done, Just (p, src) <- [M.lookup n sources]]) result)
+  let (wrong, mods) = either id ((,) []) loaded
+      mods' = [(p, modName m, src, m) | (p, src, m) <- mods, modName m /= "Main"]
+      units = Unit "Prelude.hgo" "Prelude" (preludeSource ++ tupleInstances) Nothing : [Unit p n src (Just m) | (p, n, src, m) <- mods']
+      sources = M.fromList (("Prelude", ("prelude/Prelude.hgo", preludeSource)) : [(n, (p, src)) | (p, n, src, _) <- mods'])
+  result <- compileUnits wrong stamp cache units
+  pure (fmap (\done -> [(n, p, src, iface) | (n, iface) <- done, Just (p, src) <- [M.lookup n sources]]) result)
 
 -- | The Go of a program made of modules compiled already (what
 -- testInterfaces gives) and of a Main given as text, which imports them. The
@@ -681,11 +706,18 @@ specializeProgram file modules = do
 -- | Compiles each module, dependencies first, reusing what the cache keeps
 -- for a module whose source and imports have not changed. Each module is
 -- checked with what its imports give, directly or not, and nothing else.
-compileUnits :: String -> Maybe FilePath -> [Unit] -> IO (Either String [(Name, Iface)])
-compileUnits stamp cache = go M.empty M.empty []
+--
+-- The errors are those of every module, with the ones given, of loading
+-- them. A module that imports one with errors is checked with what is known
+-- of it, and left out if nothing is: its errors would come from there.
+compileUnits :: [String] -> String -> Maybe FilePath -> [Unit] -> IO (Either String [(Name, Iface)])
+compileUnits loading stamp cache = go (reverse loading) M.empty M.empty []
   where
-    go _ _ done [] = pure (Right (reverse done))
-    go keys deps done (Unit path name src parsed : rest) = do
+    go errors _ _ done [] = pure (if null errors then Right (reverse done) else Left (intercalate errorSeparator (reverse errors)))
+    go errors keys deps done (_ : _) | length errors >= 12 = go errors keys deps done []
+    go errors keys deps done (Unit _ name _ parsed : rest)
+      | name /= "Prelude", any ((`M.notMember` keys) . impModule) (maybe [] modImports parsed) = go errors keys deps done rest
+    go errors keys deps done (Unit path name src parsed : rest) = do
       let direct = [i | name /= "Prelude", i <- "Prelude" : maybe [] (map impModule . modImports) parsed]
           below = S.unions (S.fromList direct : [M.findWithDefault S.empty i deps | i <- direct])
           -- the path too: what is kept says where each definition is written
@@ -693,18 +725,20 @@ compileUnits stamp cache = go M.empty M.empty []
           before = mconcat [iface | (n, iface) <- reverse done, S.member n below]
       kept <- if "<" `isPrefixOf` path then pure Nothing else maybe (pure Nothing) (\dir -> readIface dir name key) cache
       r <- case kept of
-        Just iface -> pure (Right iface)
+        Just iface -> pure (Nothing, Just iface)
         Nothing -> case maybe (parseModule path src) Right (parsed >>= \m -> if null (modDecls m) then Nothing else Just m) of
-          Left e -> pure (Left e)
-          Right m -> case compileModule before (path, m {modName = name}) of
-            Left e -> pure (Left e)
-            Right iface -> do
-              -- the prompt's module changes with every line
-              mapM_ (\dir -> writeIface dir name key iface) (if "<" `isPrefixOf` path then Nothing else cache)
-              pure (Right iface)
-      case r of
-        Left e -> pure (Left e)
-        Right iface -> go (M.insert name key keys) (M.insert name below deps) ((name, iface) : done) rest
+          Left e -> pure (Just e, Nothing)
+          Right m -> do
+            let (wrong, known) = compileWhatCan before (path, m {modName = name})
+            -- the prompt's module changes with every line, and one checked
+            -- with another that has errors may have more than it seems
+            when (null errors && null wrong && not ("<" `isPrefixOf` path)) $
+              sequence_ [writeIface dir name key iface | Just dir <- [cache], Just iface <- [known]]
+            pure (wrong, known)
+      let errors' = maybe errors (: errors) (fst r)
+      case snd r of
+        Nothing -> go errors' keys deps done rest
+        Just iface -> go errors' (M.insert name key keys) (M.insert name below deps) ((name, iface) : done) rest
 
 -- | Follows an error that starts with file:line:column with that line of the
 -- source and a mark under the place:
@@ -714,12 +748,15 @@ compileUnits stamp cache = go M.empty M.empty []
 -- > 3 | main = putStrLn (length [1, 2, 3])
 -- >   |                  ^^^^^^
 quoteSource :: String -> IO String
-quoteSource err = case location err of
-  Nothing -> pure err
-  Just (path, _, _) -> do
-    exists <- doesFileExist path
-    src <- if exists then readFile path else pure ""
-    pure (quoteIn src err)
+quoteSource err = intercalate "\n\n" <$> mapM quote (splitErrors err)
+  where
+    -- each may be in a file of its own
+    quote e = case location e of
+      Nothing -> pure e
+      Just (path, _, _) -> do
+        exists <- doesFileExist path
+        src <- if exists then readFile path else pure ""
+        pure (quoteOne src e)
 
 -- | quoteSource, given the source of the file the error is in.
 quoteIn :: String -> String -> String
@@ -751,8 +788,7 @@ inLibrary headline = case mapMaybe (`after` headline) ["not in scope: ", "unknow
 -- | Names that Haskell's programs use and Hago does without, and what to write.
 haskellNames :: [(String, String)]
 haskellNames =
-  [ ("readMaybe", "read is Haskell's readMaybe: it gives a Maybe.")
-  , ("fromJust", "there is no fromJust, which may fail: match the Maybe with case, or give a default with fromMaybe.")
+  [ ("fromJust", "there is no fromJust, which may fail: match the Maybe with case, or give a default with fromMaybe.")
   , ("mappend", "mappend is (<>).")
   , ("throwIO", "a failure that is expected is a value, an Either; error stops the program, and try, of Control.Exception, gives its message.")
   , ("catch", "try, of Control.Exception, gives the failure as a Left with its message; finally and bracket clean up.")
@@ -830,20 +866,20 @@ location s = case break (== ':') s of
 -- | The first module and everything it imports, dependencies first. A module
 -- A.B lives in root/A/B.hgo, in the first of the roots that has it (the main
 -- file's directory first), or in the standard library, or in the one
--- package that has it.
-loadAll :: Virtual -> Name -> SearchPath -> FilePath -> IO (Either String [(FilePath, String, Module)])
+-- package that has it. If some cannot be found or read, what is wrong with
+-- each, and the others.
+loadAll :: Virtual -> Name -> SearchPath -> FilePath -> IO (Either ([String], [(FilePath, String, Module)]) [(FilePath, String, Module)])
 loadAll virtual first roots firstFile
   | first == "Prelude" = pure (Right [])
   | otherwise = do
-      r <- load [] (Right (M.empty, [])) (first, Just firstFile, Nothing)
-      pure (fmap (reverse . snd) r)
+      (errors, _, done) <- load [] ([], M.empty, []) (first, Just firstFile, Nothing)
+      pure (if null errors then Right (reverse done) else Left (nub (reverse errors), reverse done))
   where
-    load stack acc (name, path, from) = case acc of
-      Left e -> pure (Left e)
-      Right (seen, done)
-        | M.member name seen -> pure acc
-        | name `elem` stack -> pure (Left ("import cycle: " ++ intercalate " -> " (reverse (name : stack))))
-        | otherwise -> do
+    -- seen says of each module whether it is one of the program's own
+    load stack acc@(errors, seen, done) (name, path, from)
+        | M.member name seen = pure acc
+        | name `elem` stack = pure (failed ("import cycle: " ++ intercalate " -> " (reverse (name : stack))))
+        | otherwise = do
             let candidates = maybe [root </> moduleFile name | root <- spDirs roots] pure path
                 at = maybe "" ((++ ": ") . showLoc) from
                 notFound more = at ++ "cannot find module " ++ name ++ " (looked for " ++ intercalate ", " candidates ++ more
@@ -875,18 +911,22 @@ loadAll virtual first roots firstFile
                               \(go mod tidy removes one that no program compiled with hago has used yet)."
                           | otherwise -> "\n\nHint: go.mod no longer requires " ++ intercalate " and " removed
                               ++ ", which go mod tidy removes, since it has no Go package. Put it back with:\n  go get " ++ unwords removed
+            let own = path /= Nothing || M.member name virtual || not (null onDisk)
             case found of
-              Left e -> pure (Left e)
+              Left e -> pure (failed e)
               Right (path', src) ->
                 case (if null onDisk && M.notMember name virtual && M.member name libraryModules then parseHeader else parseModule) path' src of
-                  Left e -> pure (Left e)
+                  Left e -> pure (failed e)
                   Right m
                     | modName m /= name, not (M.member name virtual) ->
-                        pure (Left (path' ++ ": declares module " ++ modName m ++ ", but should be " ++ name))
+                        pure (failed (path' ++ ": declares module " ++ modName m ++ ", but should be " ++ name))
                     | otherwise -> do
                         let deps = [(impModule i, Nothing, Just (impLoc i)) | i <- modImports m, impModule i /= "Prelude"]
-                        r <- foldM (load (name : stack)) (Right (seen, done)) deps
-                        pure (fmap (\(seen', done') -> (M.insert name () seen', (path', src, m {modName = name}) : done')) r)
+                        (errors', seen', done') <- foldM (load (name : stack)) acc deps
+                        let imports = [i {impOwn = M.findWithDefault False (impModule i) seen'} | i <- modImports m]
+                        pure (errors', M.insert name own seen', (path', src, m {modName = name, modImports = imports}) : done')
+      where
+        failed e = (e : errors, M.insert name False seen, done)
 
 -- | A module without its declarations, to know what it imports: of a module
 -- of the library, kept in the cache after the first time, nothing else is

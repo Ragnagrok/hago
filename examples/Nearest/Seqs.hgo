@@ -1,0 +1,7 @@
+module Nearest.Seqs where
+
+import Data.Sequence
+
+-- Data.Sequence's |>, which adds at the end, and not the Prelude's.
+three :: Seq Int
+three = empty |> 1 |> 2 |> 3

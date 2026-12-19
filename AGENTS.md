@@ -1,23 +1,21 @@
 # Hago, for who writes a program in it
 
 Hago looks like Haskell, is strict as Go is, and compiles to Go. This page is what an agent needs to write
-a program that compiles at the first try. The library, a page for each module with its signatures, is in
-[`docs/library`](docs/library/README.md); programs that work are in [`examples`](examples).
+a program that compiles at the first try. `hago api` says the rest; programs that work are in [`examples`](examples).
 
 To work on the compiler itself, read [README.md](README.md) and `progress.md`, and run `./check.sh`.
 
 ## The commands
 
 ```sh
-hago check Main.hgo              # types, in a tenth of a second: run it after each change
-hago test                        # the properties in the files named SomethingTest.hgo
+hago verify -o program           # after each change: lays out, checks, tests and builds what is in this directory
+hago api Text.Parser Data.Map.alter   # what a module exports, a line for each name, or all that is said of a name
 hago run Main.hgo ARGS           # compiles and runs
-hago build Main.hgo -o program   # an executable
-hago fmt Main.hgo                # lays the code out
 ```
 
-A check says every error at once, up to twelve, each with its place, what is wrong, and often what to write
-instead. Believe its hint.
+`verify` says the errors of every file at once, up to twelve, each with its place, what is wrong, and often what to
+write instead: believe its hint. Write the whole program and its tests, and then run it. Its parts are commands too:
+`hago fmt FILE...`, `hago check FILE`, `hago test` and `hago build FILE -o OUT`.
 
 ## What is not as in Haskell
 
@@ -25,19 +23,21 @@ instead. Believe its hint.
   `S.strip`, `S.toUpper`, `S.splitOn`, `S.isInfixOf`, `S.span`, `S.take`, `S.filter`. `unpack` and `pack` go to
   `[Char]` and back. `++`, `<>`, `words`, `lines`, `unwords` and `unlines` work on it.
 - **What may not be there is a `Maybe`:** `head`, `last`, `(!!)`, `lookup`, `maximum`, `minimum`, `foldr1` and
-  `read`, which is `readMaybe`.
+  `read`. `readMaybe` is in `Text.Read`.
 - **An argument is computed before the call.** `fromMaybe (error "none") x` fails always: write the `case`. `if`,
   `case`, `&&`, `||`, guards and the tail of a list wait, and so does what has the type `Lazy a`.
 - **A field is read with a dot,** `point.x`, and is not a function: `map (.x) points`. Several records may have
   a field of the same name. `point {x = 1}` changes it, and `Point {x, y}` is `Point {x = x, y = y}`, also in
   a pattern.
 - **A `case` covers every constructor,** or it does not compile.
+- **A name is the nearest thing that has it:** what the module defines, then what an import lists, then what the program's
+  own modules give, then the library, then the Prelude. A type of yours may have a constructor `Sum`, with nothing to hide.
 - **The library's names and types are those of `base`, `containers`, `mtl` and `parsec`,** with no package to
   install, so there is no need to read its pages for them. As there, `sortOn`, `nub`, `partition`, `intercalate` and
   `foldl'` are in `Data.List`, `isJust`, `mapMaybe` and `catMaybes` in `Data.Maybe`, `isDigit`, `ord` and `toUpper` in
   `Data.Char`. An error for a name that is missing says the import. What is different:
-  - `Prelude`: `fromMaybe`, `find`, `forM_`, `for_`, `when`, `unless`, `forever`, `(|>)` (`x |> f` is `f x`), `Sum`, `Product`, `Any`
-    and `All` are there too, so a type of yours with one of those names needs `import Prelude hiding (Sum)`.
+  - `Prelude`: `fromMaybe`, `find`, `forM_`, `for_`, `when`, `unless`, `forever` and `(|>)` (`x |> f` is `f x`)
+    are there too.
   - `Data.Map`, `Data.Set`, `Data.IntMap`: all but what may fail: no `(!)`, `findMin`, `deleteFindMin` or `elemAt`, but `(!?)`,
     `lookupMin`, `minView` and `lookupIndex`.
   - `Text.Parser` is Parsec's, for a `Parser a` with no state of one's own: `parse p input` is an `Either ParseError a`, which
@@ -46,7 +46,7 @@ instead. Believe its hint.
     no `catch`, `throwIO` or type of exceptions.
   - `Control.Concurrent`: `forkIO` gives nothing back; what can be stopped is in `Control.Concurrent.Async`, as in `async`'s.
   - Others that Haskell does not have so: `Data.Json` (`deriving (ToJson, FromJson)`, `encode`, `decode`), `Network.HTTP.Server`,
-    `Network.HTTP.Call`, `Data.Time`, `Text.Regex`, `System.Process`. These do need their page.
+    `Network.HTTP.Call`, `Data.Time`, `Text.Regex`, `System.Process`. Ask `hago api` for these.
 - `Int` has 64 bits; `Integer` has no limit. `showFFloat` is in `Numeric`. `round` takes a half to the even one, as in
   Haskell; away from zero is `floor (abs x + 0.5)`, with the sign.
 - `\case`, `LambdaCase`, tuple sections, `forall`, GADTs and existentials are on, with no pragma. There are no

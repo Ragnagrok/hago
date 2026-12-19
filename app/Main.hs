@@ -3,19 +3,20 @@
 module Main (main) where
 
 import Hago.Diff (apiOf, packageModules, report, verdict)
-import Hago.Doc (documentLibrary)
-import Hago.Driver (SearchPath (..), checkFile, compileFile, interfacesOf, libraryInterfaces, moduleRoot, packageSearchPath, quoteSource, reportError, searchPath, writeGo)
+import Hago.Doc (documentLibrary, lookUp, signatures)
+import Hago.Driver (SearchPath (..), checkFile, checkFiles, compileFile, interfacesOf, libraryInterfaces, moduleRoot, packageSearchPath, quoteSource, reportError, searchPath, writeGo)
 import Hago.Format (format)
 import Hago.GoModule (goBuildFast, goModRoot, goPackageIn, importsOutside, modulePathOf, needsGoMod)
+import Hago.Parser (parseModule)
 import Hago.Repl (repl)
-import Hago.Syntax (unqual)
+import Hago.Syntax (Module (..), splitQual, unqual)
 import qualified Hago.Test as Test
 import Hago.Wire (Calls (..), Line (..), Severity (..), callsIn, compareCalls, pairRecords, sideOf)
 import Control.Exception (finally, try)
 import Control.Monad (filterM, forM, when)
 import qualified Data.ByteString.Char8 as B
-import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace, toLower)
-import Data.List (dropWhileEnd, isPrefixOf, nub, sort)
+import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace, isUpper, toLower)
+import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, sort)
 import Data.Maybe (fromMaybe, listToMaybe)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile)
 import System.Environment (getArgs)
@@ -36,6 +37,14 @@ usage = unlines
   , "                                                     the current directory if none is given: those whose name"
   , "                                                     matches REGEX, with N cases each (100), repeating a run"
   , "                                                     by its seed"
+  , "       hago verify [-i DIR]... [-o OUT] [FILE.hgo|DIR]..."
+  , "                                                     all that a change needs: lays out the files under the"
+  , "                                                     current directory, if none is given, checks them and runs"
+  , "                                                     their tests, and with -o builds the program; it says what"
+  , "                                                     is wrong, every error at once, and little else"
+  , "       hago api [-i DIR]... MODULE|NAME...           what a module exports, a line for each name, or where a"
+  , "                                                     name is, its type and what it does: of the library, of a"
+  , "                                                     package or of the program (Data.Map, Data.Map.alter, alter)"
   , "       hago doc [-o DIR]                             write the standard library's reference (to docs/library)"
   , "       hago fmt [--check] FILE.hgo...                normalise whitespace in place, or say which files need it"
   , "       hago diff OLD [NEW]                           what changed in a package's API since OLD, and the version"
@@ -92,6 +101,7 @@ filesOf cmd rest = case cmd of
   "check" -> snd (includes rest)
   "repl" -> snd (includes rest)
   "fmt" -> filter (/= "--check") rest
+  "verify" -> filter ((== ".hgo") . takeExtension) (withoutOut (snd (includes rest)))
   _ -> []
   where
     withoutOut = \case
@@ -107,6 +117,8 @@ dispatch args = case args of
   "run" : rest | (dirs, file : progArgs) <- leadingIncludes rest, not ("-" `isPrefixOf` file) -> withPath dirs file $ \path -> run path file progArgs
   "check" : rest | (dirs, [file]) <- includes rest -> withPath dirs file $ \path -> checkFile path file >>= either (\err -> reportError err >> exitFailure) pure
   "test" : rest -> either (\e -> reportError ("hago test: " ++ e) >> exitFailure) (\o -> Test.runTests o >>= exitWith) (Test.options rest)
+  "verify" : rest | (dirs, others) <- includes rest, (files, Right out) <- outOf others -> verify dirs files out
+  "api" : rest | (dirs, names@(_ : _)) <- includes rest -> searchPath dirs "." >>= \path -> api path names
   ["doc"] -> doc ("docs" </> "library")
   ["doc", "-o", dir] -> doc dir
   "fmt" : "--check" : files@(_ : _) -> fmt True files
@@ -120,6 +132,12 @@ dispatch args = case args of
   where
     -- the packages are those of the go.mod above the file
     withPath dirs file k = searchPath dirs (takeDirectory file) >>= k
+    -- the argument of -o, if there is one, and the others
+    outOf = \case
+      ["-o"] -> ([], Left ())
+      "-o" : out : more -> let (files, rest) = outOf more in (files, Just out <$ rest)
+      f : more -> let (files, rest) = outOf more in (f : files, rest)
+      [] -> ([], Right Nothing)
 
 -- | The directories of every -i DIR, and the other arguments.
 includes :: [String] -> ([FilePath], [String])
@@ -159,11 +177,15 @@ buildExecutable path file out = do
 
 -- | What an action gives in a temporary directory of its own ends hago.
 inTemporary :: String -> (FilePath -> IO ExitCode) -> IO ()
-inTemporary name act = do
+inTemporary name act = withTemporary name act >>= exitWith
+
+-- | Runs an action with a temporary directory of its own.
+withTemporary :: String -> (FilePath -> IO a) -> IO a
+withTemporary name act = do
   pid <- getCurrentPid
   dir <- (</> (name ++ show pid)) <$> getTemporaryDirectory
   createDirectoryIfMissing True dir
-  (act dir `finally` removeDirectoryRecursive dir) >>= exitWith
+  act dir `finally` removeDirectoryRecursive dir
 
 -- | Compiles a program to an executable, with its Go in a directory.
 executable :: SearchPath -> FilePath -> FilePath -> FilePath -> IO ExitCode
@@ -328,6 +350,74 @@ doc dir = do
       old <- listDirectory dir
       mapM_ (\f -> removeFile (dir </> f)) [f | f <- old, takeExtension f == ".md", f `notElem` map fst files]
       mapM_ (\(f, text) -> writeFile (dir </> f) text) files
+
+-- | hago api: each module asked for, and where each name is. A module is of
+-- the library, of the program or of a package; a name alone is looked for in
+-- the library, and one with its module in that module.
+api :: SearchPath -> [String] -> IO ()
+api path names = do
+  library <- libraryInterfaces >>= either failApi pure
+  let here = path {spDirs = "." : spDirs path}
+      libraryHas m = any (\(n, _, _, _) -> n == m) library
+      unitsOf m = if libraryHas m then pure (Right library) else interfacesOf here [m]
+      named x units = case lookUp x units of
+        [] -> Left ("nothing is named " ++ x)
+        ls -> Right ls
+      -- what is wrong with a module, or that there is none
+      wrong n e = if "<modules>" `isPrefixOf` e then pure (Left ("there is no module " ++ n ++ ", here, in the library or in a package of go.mod")) else Left <$> quoteSource e
+  shown <- forM names $ \n -> if not (any isUpper (take 1 n)) then pure (named n library) else unitsOf n >>= \case
+    Right units -> pure (Right (signatures [n] units))
+    -- a constructor or a type, or a name in its module
+    Left e -> case splitQual n of
+      (Just m, x) -> unitsOf m >>= either (const (wrong m e)) (pure . named x . filter (\(u, _, _, _) -> u == m))
+      _ -> either (const (wrong n e)) (pure . Right) (named n library)
+  putStr (unlines (intercalate [""] [ls | Right ls <- shown]))
+  hFlush stdout
+  mapM_ reportError [e | Left e <- shown]
+  when (or [True | Left _ <- shown]) exitFailure
+  where
+    failApi e = reportError e >> exitFailure
+
+-- | hago verify: what is done after each change, in one command. It stops at
+-- the first part that finds something wrong, and says little when nothing is:
+-- whoever runs it, above all an agent, reads all that it prints.
+verify :: [FilePath] -> [FilePath] -> Maybe FilePath -> IO ()
+verify dirs paths out = do
+  found <- forM given $ \p -> Test.filesUnder ((== ".hgo") . takeExtension) p >>= maybe (failVerify (p ++ ": no such file or directory")) pure
+  let files = nub (concat found)
+  when (null files) (failVerify ("there are no .hgo files in " ++ unwords given))
+  changed <- filterM layOut files
+  when (not (null changed)) (putStrLn ("laid out " ++ intercalate ", " changed))
+  errors <- checkFiles (searchPath dirs . takeDirectory) files
+  when (not (null errors)) (reportError (intercalate "\n\n" errors) >> exitFailure)
+  putStrLn ("checked " ++ show (length files) ++ (if length files == 1 then " file" else " files"))
+  hFlush stdout
+  let tests = filter Test.isTestFile files
+  if null tests then putStrLn "no tests" else
+    Test.runTests (Test.Options dirs Nothing Nothing Nothing tests True) >>= \case
+      ExitSuccess -> pure ()
+      failure -> exitWith failure
+  programs <- filterM (fmap isProgram . readFile) files
+  case (out, programs) of
+    (Nothing, _) -> pure ()
+    (Just o, [file]) -> do
+      exe <- makeAbsolute o
+      path <- searchPath dirs (takeDirectory file)
+      built <- withTemporary "hago-build-" $ \dir -> executable path file dir exe
+      when (built == ExitSuccess) (putStrLn ("built " ++ o))
+      exitWith built
+    (Just _, []) -> failVerify "-o builds a program, and there is none here: one is a file whose module is Main"
+    (Just _, several) -> failVerify ("-o builds one program, and here are several: " ++ intercalate ", " several ++ "; name its file, and build it with hago build")
+  where
+    given = if null paths then ["."] else paths
+    failVerify msg = reportError ("hago verify: " ++ msg) >> exitFailure
+    isProgram src = either (const False) ((== "Main") . modName) (parseModule "" src)
+    -- whether it was changed; one that does not parse is left for the check
+    layOut file = do
+      src <- readFile file
+      case format file src of
+        Right new | new /= src -> length src `seq` writeFile file new >> pure True
+        _ -> pure False
 
 -- | Formats files in place, or with --check says which are not formatted.
 -- Fails if a file does not parse, or is not formatted when checking.

@@ -13,6 +13,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Control.Concurrent.Async](Control.Concurrent.Async.md) | Running actions at the same time and waiting for their results, without handling threads: async starts one, wait gives its result. |
 | [Control.Concurrent.Channel](Control.Concurrent.Channel.md) | Go's channels. |
 | [Control.Concurrent.Context](Control.Concurrent.Context.md) | Go's context.Context, which tells Go code to stop: the one a thread runs under, to give a Go function that takes one, and running an action under one that Go gives, as net/http does with each request. |
+| [Control.Concurrent.MVar](Control.Concurrent.MVar.md) | MVars, under the module that Haskell gives them: they are those of Control.Concurrent. |
 | [Control.Exception](Control.Exception.md) | Failures and cleanup. |
 | [Control.Lens](Control.Lens.md) | Lenses and the rest of the optics, as Haskell's lens library has them, by name (view, over, set), without its operators. |
 | [Control.Monad](Control.Monad.md) | Functions on monads beyond the Prelude's (which has when, unless, join, guard, forever, mapM_, forM_ and sequence, and which this module also exports, so that importing it works as it does in Haskell). |
@@ -26,6 +27,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Control.Parallel](Control.Parallel.md) | Pure parallelism: computing the elements of a list on all the processors at once. |
 | [Crypto.Hash](Crypto.Hash.md) | Hashes of a String's bytes, in hexadecimal: SHA-1 (only for checking data against what other programs give; it is broken for security), SHA-256 and SHA-512. |
 | [Data.Array](Data.Array.md) | Immutable arrays indexed by any Ix, as Haskell's Data.Array, over a vector. |
+| [Data.Bifunctor](Data.Bifunctor.md) | What has two types to map over, as Haskell's Data.Bifunctor. |
 | [Data.Bits](Data.Bits.md) | Operations on the bits of integers, as Haskell's Data.Bits: Int here, and the integers of Data.Word and Data.Int. |
 | [Data.ByteString](Data.ByteString.md) | Bytes: the files that are not text, and what goes over a network, through a compressor or into a hash. |
 | [Data.ByteString.Binary](Data.ByteString.Binary.md) | Integers as the bytes of a file's header or a network's message has them: the lowest byte first (le, little endian) or the highest (be, big endian, the order of most network protocols). |
@@ -35,6 +37,8 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Data.Either](Data.Either.md) | Functions on lists of Eithers, as Haskell's Data.Either. |
 | [Data.Encoding](Data.Encoding.md) | Writing any bytes with a few safe characters, and back: base64 (RFC 4648, with padding) and hexadecimal; any text in the address of a page, and in a page of HTML. |
 | [Data.Foldable](Data.Foldable.md) | Foldable and its functions, as Haskell's Data.Foldable: all of them are the Prelude's, so this module only gives them under that name, with foldl' (which is foldl: Hago computes as it goes). |
+| [Data.Function](Data.Function.md) | Functions on functions, as Haskell's Data.Function. |
+| [Data.Functor](Data.Functor.md) | Functor and its functions, as Haskell's Data.Functor. |
 | [Data.Functor.Const](Data.Functor.Const.md) | The functor that holds a value of another type and none of its own: fmap leaves it as it is. |
 | [Data.Functor.Identity](Data.Functor.Identity.md) | The identity monad, trampolined: it runs on the same machinery as IO, so a long chain of binds runs in constant stack, and so does every transformer over it (State s is StateT s Identity). |
 | [Data.HashTable](Data.HashTable.md) | Mutable hash tables, on Go's maps: insert, lookup and delete in constant time on average. |
@@ -60,6 +64,8 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Data.String.Builder](Data.String.Builder.md) | Building a long String from many pieces. |
 | [Data.Symbol](Data.Symbol.md) | Symbols: strings compared by pointer. |
 | [Data.Time](Data.Time.md) | Points in time, Go's time.Time: the current time, the seconds between two, and dates written and read. |
+| [Data.Traversable](Data.Traversable.md) | Traversable and its functions, as Haskell's Data.Traversable. |
+| [Data.Tuple](Data.Tuple.md) | Functions on pairs, as Haskell's Data.Tuple. |
 | [Data.Vector](Data.Vector.md) | Vectors: sequences of a fixed length, each element reached in constant time. |
 | [Data.Vector.Mutable](Data.Vector.Mutable.md) | Mutable vectors: a fixed number of elements, each read and written in constant time. |
 | [Data.Word](Data.Word.md) | Unsigned integers of fixed sizes, as Haskell's Data.Word: Go's uint8, uint16, uint32, uint64 and uint. |
@@ -80,4 +86,5 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Test.QuickCheck](Test.QuickCheck.md) | Properties tested on random values, as Haskell's QuickCheck (Claessen and Hughes, "QuickCheck: a lightweight tool for random testing of Haskell programs", 2000). |
 | [Text.Parser](Text.Parser.md) | Parser combinators in the style of Parsec: a parser that fails after consuming input does not let <\|> try the next one, so a choice looks at one character and errors point at the place where the input went wrong. |
 | [Text.Pretty](Text.Pretty.md) | Wadler's pretty printer, in the form Lindig gave it for strict languages ("Strictly Pretty", 2000): a group is printed flat when it fits in what is left of the line, and the choice is made by measuring instead of by building both layouts lazily. |
+| [Text.Read](Text.Read.md) | Reading values from text, under the names of Haskell's Text.Read: the Prelude's read gives a Maybe already, so readMaybe is the same. |
 | [Text.Regex](Text.Regex.md) | Regular expressions, Go's regexp: the syntax of RE2, as Go documents it. |

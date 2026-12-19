@@ -11,6 +11,8 @@ cabal run -v0 hago -- build examples/lazy.hgo -o lazy       # just compile, to a
 cabal run -v0 hago -- build examples/lazy.hgo -o lazy.go    # or to Go
 cabal run -v0 hago -- check examples/lazy.hgo              # just type check
 cabal run -v0 hago -- test                                  # run the tests under the current directory
+cabal run -v0 hago -- verify                                # lay out, check and test what is in this directory
+cabal run -v0 hago -- api Data.Map                          # what a module exports, or where a name is
 cabal run -v0 hago -- doc                                   # the library's reference, into docs/library
 cabal run -v0 hago -- fmt --check examples/*.hgo            # which files hago fmt would change
 cabal run -v0 hago -- diff v1.2.0                           # what a package's API changed since a tag
@@ -38,8 +40,9 @@ hago makes, which has Go copy more calls than it does by itself, or with the `de
 to the program, if there is one (see [Performance](16-performance.md#profiles)).
 
 `hago check FILE` type checks a file and the modules it imports, and stops there: no Go is
-generated or built. It prints the first error as the compiler does and exits with 1, or exits
-with 0 and prints nothing. With the cache full it takes about 0.05 s, so an editor can run it on
+generated or built. It prints every error at once, up to twelve, of all the modules, and exits
+with 1, or exits with 0 and prints nothing. What only follows from another error is not said: a
+module that imports one with errors is checked with what is known of that one. With the cache full it takes about 0.05 s, so an editor can run it on
 every save. The file can be a program, one of its modules (`hago check examples/Text/Json.hgo`
 looks for `Text.Json`'s imports from
 [`examples/`](https://github.com/Ragnagrok/hago/tree/main/examples), since the module lives in
@@ -48,6 +51,25 @@ looks for `Text.Json`'s imports from
 is checked as it is on disk) or the Prelude.
 
 `hago test` runs a project's tests (see [Tests](#tests)).
+
+`hago verify` does all that a change needs: it lays out every `.hgo` file under the current
+directory (or the files and directories given), checks them, runs their tests, and with
+`-o NAME` builds the program. It stops at the first part that finds something wrong. It says
+every error, of every file, or a few lines if there is none, since who runs it most is an agent,
+to which each line read has a cost:
+
+```
+$ hago verify -o count
+laid out Count.hgo
+checked 3 files
+2 passed
+built count
+```
+
+`hago api Text.Parser` says what a module exports, a line for each name: its type and the first
+sentence of its comment. `hago api alter` says where that name is in the library, with its type
+and its whole comment, and `hago api Data.Map.alter` looks in one module. The modules are the
+library's, the program's and those of the packages that its `go.mod` requires.
 
 `hago doc` writes the reference of the Prelude and the standard library into `docs/library`
 (`-o DIR` puts it elsewhere): a Markdown file per module and an index. Each page lists what the
