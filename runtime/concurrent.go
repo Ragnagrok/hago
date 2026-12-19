@@ -550,7 +550,13 @@ func rt_withContext[A any](ctx rt_context.Context, m *rt_thunk[IO[A]]) A {
 	return a
 }
 
-func rt_currentContext() rt_context.Context { return rt_outer().goContext() }
+func rt_currentContext() rt_context.Context {
+	if !rt_cancels {
+		// and then a program that only asks for it has nothing of what cancels
+		return rt_context.Background()
+	}
+	return rt_outer().goContext()
+}
 
 // Control.Concurrent.Async. Starts a thread under a context of its own,
 // which is under this thread's if it is a part of it, and gives what ends it.
