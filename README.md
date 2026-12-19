@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo.svg">
+  <img src="docs/logo-light.svg" alt="" width="120">
+</picture>
+
 # Hago
 
 A prototype compiler for a language that looks like Haskell but evaluates like Go: strict by

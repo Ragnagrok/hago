@@ -10,6 +10,7 @@
 #   docs/library/*.md      ->  apps/hago-book/content/library/
 #   docs/compare.md        ->  apps/hago-book/content/compare.md
 #   docs/status.md         ->  apps/hago-book/content/status.md
+#   docs/icon.svg          ->  apps/hago-book/public/hago.svg
 #
 # Pages that are no longer here are removed there. Then build and commit there.
 set -euo pipefail
@@ -19,7 +20,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 app="$web/apps/hago-book"
 [ -d "$app" ] || { echo "no apps/hago-book in $web" >&2; exit 1; }
 
-for f in docs/library/README.md docs/compare.md docs/status.md; do
+for f in docs/library/README.md docs/compare.md docs/status.md docs/icon.svg; do
   [ -e "$here/$f" ] || { echo "no $f in $here" >&2; exit 1; }
 done
 shopt -s nullglob
@@ -53,5 +54,6 @@ cp "${guide[@]}" "$app/content/guide/"
 cp "$here"/docs/library/*.md "$app/content/library/"
 cp "$here/docs/compare.md" "$app/content/compare.md"
 cp "$here/docs/status.md" "$app/content/status.md"
+cp "$here/docs/icon.svg" "$app/public/hago.svg"
 
 echo "copied $(ls "$app/content/guide" | wc -l) guide pages, $(ls "$app/content/library" | wc -l) library pages, compare.md and status.md to $app/content"
