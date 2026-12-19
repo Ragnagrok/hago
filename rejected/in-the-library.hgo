@@ -1,0 +1,3 @@
+-- expects: Hint: sortOn is in Data.List
+main :: IO ()
+main = print (sortOn negate [1, 2, 3 :: Int])

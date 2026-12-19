@@ -10,7 +10,7 @@ import Control.Applicative ((<|>))
 import Control.Exception (IOException, try)
 import Control.Monad (filterM, foldM, forM, when)
 import Data.Char (isAlphaNum, isDigit, isSpace, isUpper)
-import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, stripPrefix)
+import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, sortOn, stripPrefix)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Maybe (listToMaybe, mapMaybe)
 import qualified Data.ByteString.Char8 as B
@@ -725,6 +725,28 @@ quoteSource err = case location err of
 quoteIn :: String -> String -> String
 quoteIn src err = intercalate "\n\n" (map (quoteOne src) (splitErrors err))
 
+-- | For a name that is not in scope and that the library has, where it is:
+-- a common one of Haskell's is often in another module than the Prelude, and
+-- who writes the program, a person or a tool, need not look for it.
+inLibrary :: String -> String
+inLibrary headline = case mapMaybe (`after` headline) ["not in scope: ", "unknown type: "] of
+  name : _ | all (\c -> isAlphaNum c || c `elem` "_'") name, m : others <- sortOn far (modulesWith name) ->
+    "\n\nHint: " ++ name ++ " is in " ++ m ++ (if null others then "" else ", and in " ++ joinAnd (take 3 others)) ++ ":\n\n    import " ++ m ++ " (" ++ name ++ ")"
+  _ -> ""
+  where
+    after word t = case t of
+      [] -> Nothing
+      _ | Just rest <- stripPrefix word t -> Just rest
+      _ : rest -> after word rest
+    -- of a list's and a map's, the list's; and the shortest name
+    far m = (m `notElem` ["Data.List", "Data.Maybe", "Data.Char", "Control.Monad"], length m, m)
+    modulesWith name = [m | (m, src) <- M.toList libraryModules, Right header <- [parseHeader m src], Just items <- [modExports header], any (gives name) items]
+    gives name = \case
+      IVar v -> v == name
+      IType t (SubSome cs) -> t == name || name `elem` cs
+      IType t _ -> t == name
+      IModule _ -> False
+
 -- | The errors of a message that has several.
 splitErrors :: String -> [String]
 splitErrors s = case breakOn s of
@@ -750,7 +772,7 @@ quoteOne src err = case location err of
               , pad ++ " |"
               , n ++ " | " ++ line
               , pad ++ " | " ++ map (\ch -> if ch == '\t' then '\t' else ' ') (take (c - 1) line) ++ replicate (tokenWidth rest) '^' ]
-              ++ wrapped details
+              ++ wrapped (if null (inLibrary headline) then details else inLibrary headline)
       _ -> err
   where
     -- the paragraphs after the quote at 90 columns; indented lines, code,

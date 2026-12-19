@@ -46,7 +46,8 @@ An error is written for whoever reads it, as Elm's are. Its first line is the pl
 wrong, `file:line:column: in f: ...`, as Go's tools and editors expect; then the line it is in,
 marked; then, after a blank line, what helps: which argument of which function, with its type
 (also for a missing instance, found once the argument is checked: `map (+ 1) 5`), the whole
-types when they differ deep inside, the name meant when one is misspelt, and a hint for the
+types when they differ deep inside, the name meant when one is misspelt, the module of the
+library that has one that is not imported, and a hint for the
 mixes that are common, the differences from Haskell first. On a terminal the place, the marks
 and the hints are in colour, unless `NO_COLOR` is set:
 
