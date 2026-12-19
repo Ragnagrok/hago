@@ -26,7 +26,7 @@ module Test.QuickCheck
   ( Gen, generate, sample, choose, elements, oneof, frequency, sized, getSize, resize
   , listOf, listOf1, vectorOf, suchThat
   , Arbitrary (..), shrinkIntegral, shrinkList
-  , Property, Testable (..), forAll, forAllShrink, (==>), (===), (.&&.), conjoin, counterexample, ioProperty
+  , Property, Testable (..), forAll, forAllShrink, (==>), (===), (=/=), (.&&.), conjoin, counterexample, ioProperty
   , Args (..), stdArgs, Result (..), isSuccess
   , quickCheck, quickCheckWith, quickCheckResult, quickCheckWithResult, runTests
   ) where
@@ -37,7 +37,7 @@ import Data.Char (isDigit, isLower, isUpper, toLower)
 
 infixr 0 ==>
 infixr 1 .&&.
-infix 4 ===
+infix 4 ===, =/=
 
 -- Generators ----------------------------------------------------------------------------
 
@@ -346,6 +346,10 @@ c ==> p = if c then property p else Property (pure (Rose (Outcome Discard False 
 -- Equal, and both shown if they are not.
 (===) :: (Eq a, Show a) => a -> a -> Property
 x === y = counterexample (show x ++ (if x == y then " == " else " /= ") ++ show y) (x == y)
+
+-- Different, and both shown if they are equal.
+(=/=) :: (Eq a, Show a) => a -> a -> Property
+x =/= y = counterexample (show x ++ (if x == y then " == " else " /= ") ++ show y) (x /= y)
 
 -- Both hold. The second is not tested when the first fails, and what is
 -- shown is the one that failed: a === b .&&. c === d.

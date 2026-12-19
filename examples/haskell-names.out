@@ -14,3 +14,4 @@ Left "cannot read \"4x\""
 3
 ("ABC","abc")
 fromList [1,2,3]
+("","abab")

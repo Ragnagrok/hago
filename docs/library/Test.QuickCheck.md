@@ -191,6 +191,13 @@ infix 4 ===
 Equal, and both shown if they are not.
 
 ```haskell
+infix 4 =/=
+(=/=) :: (Eq a, Show a) => a -> a -> Property
+```
+
+Different, and both shown if they are equal.
+
+```haskell
 infixr 1 .&&.
 (.&&.) :: (Testable p, Testable q) => Lazy p -> Lazy q -> Property
 ```

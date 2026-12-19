@@ -7,6 +7,7 @@ import Data.Bifunctor (first, second, bimap)
 import Data.Function (fix, on, (&), applyWhen)
 import Data.Functor ((<&>), ($>), void)
 import Data.List (sortBy)
+import qualified Data.String as S
 import Data.Traversable (for)
 import Data.Tuple (swap)
 import Nearest
@@ -36,3 +37,5 @@ main = do
   print (total (Sum [Single 1, Single 2]))
   print (upper "abc", either showError id (parse (pack <$> many letter) "abc"))
   print three
+  -- a count below zero is none, as in Haskell
+  print (S.replicate (-1) "ab", S.replicate 2 "ab")

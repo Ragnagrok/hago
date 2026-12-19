@@ -91,7 +91,7 @@ intercalate sep xs = concat (go xs)
     go (x : rest) = x : sep : go rest
 
 replicate :: Int -> String -> String
-replicate n s = repeatString s n
+replicate n s = repeatString s (max 0 n)
 
 -- replace old new s: s with every old in it made new, from left to right.
 replace :: String -> String -> String -> String
