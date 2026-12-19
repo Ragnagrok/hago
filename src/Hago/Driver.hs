@@ -4,7 +4,7 @@
 -- | From a source file to Go source: loading modules, renaming, type
 -- synonyms, deriving, type checking, specialisation, newtype erasure, code
 -- generation.
-module Hago.Driver (Virtual, SearchPath (..), Package (..), GoSource (..), writeGo, compileFile, checkFile, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, testInterfaces, compileTests, moduleFile, moduleRoot, searchPath, packageSearchPath) where
+module Hago.Driver (Virtual, SearchPath (..), Package (..), GoSource (..), GoCompiler (..), writeGo, compileFile, checkFile, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, testInterfaces, compileTests, moduleFile, moduleRoot, searchPath, packageSearchPath) where
 
 import Control.Applicative ((<|>))
 import Control.Exception (IOException, try)
@@ -135,9 +135,19 @@ libraryModules = M.fromList
 
 -- | The runtime copied into every program: runtime.go, and the thunks of
 -- thunk_sequential.go, or concurrent.go for a program that starts goroutines.
-runtimeSource :: Bool -> String
-runtimeSource concurrent = body shared ++ body (if concurrent then conc else seqThunks)
+--
+-- For TinyGo, what they ask of the goroutine they are on is another: the
+-- parts of goroutine_tinygo.go go where those two say.
+runtimeSource :: Bool -> Bool -> String
+runtimeSource tinygo concurrent = (if tinygo then unlines . forTinyGo . lines else id) (body shared ++ body (if concurrent then conc else seqThunks))
   where
+    forTinyGo ls = case break (marker `isPrefixOf`) ls of
+      (before, mark : rest) ->
+        before ++ partNamed (drop (length marker) mark) ++ forTinyGo (drop 1 (dropWhile (/= "// --- the same for both ---") rest))
+      (before, []) -> before
+    -- "thread ---", up to the next one
+    partNamed name = takeWhile (not . ("// --- " `isPrefixOf`)) (drop 1 (dropWhile (/= "// --- " ++ name) (lines $(embedFile "runtime/goroutine_tinygo.go"))))
+    marker = "// --- for TinyGo: goroutine_tinygo.go, "
     body raw = unlines (drop 1 (dropWhile (not . ("// --- runtime ---" `isPrefixOf`)) (lines raw)))
     shared = $(embedFile "runtime/runtime.go")
     seqThunks = $(embedFile "runtime/thunk_sequential.go")
@@ -147,9 +157,9 @@ concurrentRuntime :: String
 concurrentRuntime = $(embedFile "runtime/concurrent.go")
 
 -- | The runtime, with the parts a program gets only if it uses them.
-runtime :: Runtime
-runtime = Runtime
-  { rtCore = runtimeSource
+runtimeFor :: GoCompiler -> Runtime
+runtimeFor compiler = Runtime
+  { rtCore = runtimeSource (compiler == TinyGo)
   , rtConcurrentSymbols = definedIn concurrentRuntime
   , rtParts = map part
       [ $(embedFile "runtime/lib_codec.go")
@@ -347,10 +357,10 @@ compileFile dirs file = do
   either (const (pure ())) (warn dirs file) checked
   cwd <- getCurrentDirectory
   optimise <- (/= Just "0") <$> lookupEnv "HAGO_OPTIMISE"
-  int64 <- int64Wanted
+  compiler <- goCompiler
   wasm <- (`elem` [Just "js", Just "wasip1"]) <$> lookupEnv "GOOS"
   let target source = if wasm then source {goText = withoutExec (goText source)} else source
-  either (fmap Left . quoteSource) (pure . Right . target) (checked >>= generateProgram optimise int64 (sourceLines cwd) file)
+  either (fmap Left . quoteSource) (pure . Right . target) (checked >>= generateProgram optimise compiler (sourceLines cwd) file)
 
 -- | The Go of a program for WebAssembly, which cannot start itself again:
 -- there syscall.Exec does not exist, so what calls it would not compile.
@@ -585,11 +595,11 @@ compileTests compiled tests source = locateEmbeds compiled >>= either (pure . Le
     compileWith ifaces = do
       cwd <- getCurrentDirectory
       optimise <- (/= Just "0") <$> lookupEnv "HAGO_OPTIMISE"
-      int64 <- int64Wanted
+      compiler <- goCompiler
       let result = do
             m <- parseModule "<tests>" source
             ifMain <- compileModule (mconcat (map snd ifaces)) ("<tests>", m)
-            generateProgram optimise int64 (sourceLines cwd) "<tests>" ([(n, eachTime (ifChecked i)) | (n, i) <- ifaces] ++ [("Main", ifChecked ifMain)])
+            generateProgram optimise compiler (sourceLines cwd) "<tests>" ([(n, eachTime (ifChecked i)) | (n, i) <- ifaces] ++ [("Main", ifChecked ifMain)])
       case result of
         Right _ -> warnDebug [(n, ifChecked i) | (n, i) <- ifaces]
         Left _ -> pure ()
@@ -619,16 +629,24 @@ duplicateInstances file checked =
 -- functions and constants stay where they are, lists are not fused into
 -- loops and maps are not built in place. What makes a call at the end a
 -- loop stays, since without it a program may run out of stack.
-generateProgram :: Bool -> Bool -> Lines -> FilePath -> [(Name, Checked)] -> Either String GoSource
-generateProgram optimise int64 lns file modules = do
+generateProgram :: Bool -> GoCompiler -> Lines -> FilePath -> [(Name, Checked)] -> Either String GoSource
+generateProgram optimise compiler lns file modules = do
   prog <- specializeProgram file modules
   let passes = if optimise then floatStatics . liftLocals . inlineSmall . etaValues else uniqueBinders
-  pure (uncurry GoSource (generate optimise int64 runtime lns (reachableFromMain (tailBools (passes (eraseNewtypes prog))))))
+  pure (uncurry GoSource (generate optimise (compiler /= Go) (runtimeFor compiler) lns (reachableFromMain (tailBools (passes (eraseNewtypes prog))))))
 
--- | Whether Int is to be Go's int64 and not its int (HAGO_INT=64), for a
--- compiler whose int has 32 bits: TinyGo, in WebAssembly.
-int64Wanted :: IO Bool
-int64Wanted = (== Just "64") <$> lookupEnv "HAGO_INT"
+-- | What is to compile the Go: Go, where Int is its int; TinyGo
+-- (HAGO_GO=tinygo), whose int has 32 bits in WebAssembly, so Int is int64,
+-- and whose goroutines are others; or Go where its int has 32 bits too
+-- (HAGO_INT=64), by which check.sh tries what is made for TinyGo without it.
+data GoCompiler = Go | GoInt64 | TinyGo
+  deriving (Eq)
+
+goCompiler :: IO GoCompiler
+goCompiler = do
+  compiler <- lookupEnv "HAGO_GO"
+  int <- lookupEnv "HAGO_INT"
+  pure (if compiler == Just "tinygo" then TinyGo else if int == Just "64" then GoInt64 else Go)
 
 -- | A program in Go, without the contents of the files it embeds: the
 -- variables they go in, and where each file is.

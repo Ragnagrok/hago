@@ -109,6 +109,28 @@ example64() {
   fi
 }
 export -f example64
+# the Go for TinyGo (HAGO_GO=tinygo) type checks, with threads and without,
+# and where there is TinyGo, what stops threads does there what it does with Go
+tinygo=${TINYGO:-tinygo}
+for name in concurrent-async concurrent-escapes concurrent-failures concurrent-shared callback-failures map-in-place; do
+  dir="$out/tinygo/$name"
+  mkdir -p "$dir"
+  HAGO_GO=tinygo GOOS=js "$hago" build "examples/$name.hgo" -o "$dir/main.go" >/dev/null
+  if ! output=$(cd "$dir" && GOOS=js GOARCH=wasm go build -o page.wasm main.go 2>&1); then
+    echo "FAIL examples/$name.hgo with HAGO_GO=tinygo:"; head -5 <<<"$output"; failures=1
+  elif command -v "$tinygo" >/dev/null; then
+    (cd "$dir" && "$tinygo" build -target=wasm -no-debug -opt=2 -stack-size=1MB -o page.wasm main.go)
+    actual=$(node -e 'require(process.argv[1]); const go = new Go(); go.argv = ["main"]; WebAssembly.instantiate(require("fs").readFileSync(process.argv[2]), go.importObject).then((r) => go.run(r.instance))' \
+      "$("$tinygo" env TINYGOROOT)/targets/wasm_exec.js" "$dir/page.wasm" 2>&1 </dev/null) || true
+    if [ "$actual" == "$(cat "examples/$name.out")" ]; then
+      echo "ok   examples/$name.hgo with TinyGo"
+    else
+      echo "FAIL examples/$name.hgo with TinyGo gave:"; diff <(echo "$actual") "examples/$name.out" | head -10 || true; failures=1
+    fi
+  fi
+done
+echo "ok   the Go made for TinyGo (HAGO_GO=tinygo) compiles"
+
 if each example64 $examples; then echo "ok   every example with Int as int64 (HAGO_INT=64), where Go's int has 32 bits"; fi
 
 # the concurrent examples again under Go's race detector, which fails a

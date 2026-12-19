@@ -171,19 +171,19 @@ rows is 137 KB compressed, and 746 with Go, as fast. It takes some seconds, so i
 publishing:
 
 ```sh
-HAGO_INT=64 GOOS=js hago build Main.hgo -o main.go
+HAGO_GO=tinygo GOOS=js hago build Main.hgo -o main.go
 tinygo build -target=wasm -no-debug -opt=2 -stack-size=1MB -o page.wasm main.go
 ```
 
-Its `int` has 32 bits in WebAssembly, and Hago's `Int` has 64 wherever a program runs, so
-`HAGO_INT=64` makes `Int` Go's `int64`, and `Word` its `uint64`. A function of Go's standard
+`HAGO_GO=tinygo` asks for Go that is for TinyGo, whose `int` has 32 bits in WebAssembly: Hago's
+`Int` has 64 wherever a program runs, so it is Go's `int64` there, and `Word` its `uint64`. A function of Go's standard
 library that a program [imports](#calling-go) with an `Int` is given an `int`, converted. One of
 another package has to take an `int64` there, which an alias in two files with build tags says
 (`type Int = int`, and `type Int = int64` with `//go:build tinygo`).
 
-What TinyGo does not have: threads that are stopped (`timeout`, `race`, `withAsync`, `cancel`) do
-not link, nor does an HTTP server; and a program that fails in deep recursion may say less than
-with Go.
+Threads work as with Go, those that are stopped too (`timeout`, `race`, `withAsync`, `cancel`). What
+TinyGo does not have is an HTTP server; and a program that fails in deep recursion may say less
+than with Go.
 
 ## What the Go looks like
 

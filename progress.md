@@ -2100,6 +2100,20 @@ What does:
       each type hidden has to be known; now a function has a copy for each type it hides, itself
       or through what it calls (`examples/existentials-any.hgo`, refused before).
 
+### Threads that are stopped, with TinyGo (2026-12-18)
+
+- [x] **`HAGO_GO=tinygo`** writes Go for TinyGo: `Int` is `int64`, as `HAGO_INT=64` made it, which
+      is now only how `check.sh` tries that without TinyGo; and what the runtime asks of the
+      goroutine it is on is another (`runtime/goroutine_tinygo.go`). Go keeps the scope of a thread
+      in the labels of its goroutine, which TinyGo does not have, and knows what is a thread by its
+      stack, which TinyGo does not tell. TinyGo says which goroutine it is (`internal/task.Current`),
+      so a table has both, of those of which there is something to know. A goroutine does not get
+      its maker's scope there, which is what a thread of Hago's starts by leaving anyway.
+- **With TinyGo** in Node, `timeout`, `race`, `withAsync`, `cancel` and the cleanups of what they
+  stop now print what they do with Go. Of the examples with threads, those that still differ use a
+  network or a process, and `memo-weak`, whose values TinyGo's collector had not taken yet.
+- The Go of a program that is not for TinyGo is what it was.
+
 ### What Vef's addresses and a page left open needed (2026-12-18)
 
 - [x] **`hago diff --calls OLD [NEW]`** (`Hago.Wire`): which calls (`Network.HTTP.Call`) stop
@@ -2139,10 +2153,7 @@ What does:
 - **With TinyGo itself,** in Node, 105 of 130 examples print the same, and Vef's 28 pages pass
   their browser tests. The others: 7 use files or run
   other programs, 4 use the HTTP server (`os.OpenInRoot`), 3 recurse
-  deeper than a browser lets any program; and 11 stop threads, whose scope is in the labels Go
-  keeps in each goroutine (`runtime_getProfLabel`), which TinyGo does not have. A table by
-  TinyGo's task (`internal/task.Current`) could do, but a goroutine would have to be given its
-  maker's, which Go does by itself.
+  deeper than a browser lets any program; and 11 stop threads, which came after (above).
 
 ### Calls with types between a server and its clients (2026-12-17)
 

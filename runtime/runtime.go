@@ -324,6 +324,8 @@ func rt_placed(r any) any {
 	return rt_failure{r, rt_failedAt()}
 }
 
+// --- for TinyGo: goroutine_tinygo.go, started ---
+
 // Whether this goroutine is main's or a thread's: what it started from. One
 // of net/http's is a thread while it answers a request (lib_http_server.go).
 func rt_startedByHago() bool {
@@ -352,6 +354,8 @@ func rt_onStack(names ...string) bool {
 		}
 	}
 }
+
+// --- the same for both ---
 
 // Where in the program's own source the failure happened: the innermost
 // frame of the panic that is in a .hgo file, which the line directives of

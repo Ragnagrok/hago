@@ -156,6 +156,8 @@ func init() {
 // Threads. A failure in any of them ends the program, as in the main one.
 func rt_forkIO(m IO[struct{}]) { go rt_runThread(func() { rt_run(m) }) }
 
+// --- for TinyGo: goroutine_tinygo.go, thread ---
+
 // What every thread starts from, by which rt_startedByHago knows it: under
 // no context, where a new goroutine is under the one of who starts it.
 func rt_runThread(body func()) {
@@ -167,6 +169,8 @@ func rt_runThread(body func()) {
 	rt_shield()
 	body()
 }
+
+// --- the same for both ---
 
 func rt_threadDelay(micros rt_Int) {
 	s := rt_listen()
@@ -214,12 +218,16 @@ func rt_yield() {
 // Passing the context to each action as a parameter cost as little, but
 // changed the type of every action in every program; a table by the
 // goroutine's number costs 5 us a look, since only a trace says the number.
-//
+
+// --- for TinyGo: goroutine_tinygo.go, nothing ---
+
 //go:linkname rt_getLabels runtime/pprof.runtime_getProfLabel
 func rt_getLabels() rt_unsafe.Pointer
 
 //go:linkname rt_setLabels runtime/pprof.runtime_setProfLabel
 func rt_setLabels(rt_unsafe.Pointer)
+
+// --- the same for both ---
 
 type rt_scope struct {
 	labels []byte // rt_noLabels, and first
@@ -381,6 +389,8 @@ type rt_cancelContext rt_context.CancelFunc
 
 func (cancel rt_cancelContext) tell() { cancel() }
 
+// --- for TinyGo: goroutine_tinygo.go, scope ---
+
 // What this goroutine runs under, or nil.
 func rt_current() *rt_scope {
 	if !rt_cancels {
@@ -395,6 +405,8 @@ func rt_current() *rt_scope {
 
 // Puts this goroutine under s, or under nothing.
 func (s *rt_scope) enter() { rt_setLabels(rt_unsafe.Pointer(s)) }
+
+// --- the same for both ---
 
 // For what is about to wait: what to wait for the end of too, or nil. If it
 // ended already, the thread stops here.
@@ -423,9 +435,13 @@ func (s *rt_scope) stop() {
 	panic(rt_cancelled{})
 }
 
+// --- for TinyGo: goroutine_tinygo.go, in thread ---
+
 func rt_inThread() bool {
 	return !rt_calledByGo || rt_startedByHago() || rt_onStack("main.rt_under", "main.rt_together")
 }
+
+// --- the same for both ---
 
 // What a context made here is under.
 func rt_outer() *rt_scope {
