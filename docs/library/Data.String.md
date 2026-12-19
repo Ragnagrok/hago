@@ -57,6 +57,32 @@ strip :: String -> String
 Without the white space at both ends.
 
 ```haskell
+toLower :: String -> String
+```
+
+In small letters, and in capitals: of any alphabet, as Unicode says.
+
+```haskell
+toUpper :: String -> String
+```
+
+```haskell
+take :: Int -> String -> String
+```
+
+The first n characters, and the rest without them.
+
+```haskell
+drop :: Int -> String -> String
+```
+
+The first n characters, and the rest without them.
+
+```haskell
+map :: (Char -> Char) -> String -> String
+filter :: (Char -> Bool) -> String -> String
+any :: (Char -> Bool) -> String -> Bool
+all :: (Char -> Bool) -> String -> Bool
 intercalate :: String -> [String] -> String
 replicate :: Int -> String -> String
 ```

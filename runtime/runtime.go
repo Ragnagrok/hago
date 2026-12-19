@@ -799,6 +799,25 @@ func rt_spanBytes(f func(rune) bool, s string) rt_Int {
 	return rt_Int(len(s))
 }
 
+// How many bytes the first n characters take.
+func rt_runesBytes(n rt_Int, s string) rt_Int {
+	i := 0
+	for ; n > 0 && i < len(s); n-- {
+		_, size := rt_utf8.DecodeRuneInString(s[i:])
+		i += size
+	}
+	return rt_Int(i)
+}
+
+func rt_filterString(f func(rune) bool, s string) string {
+	return rt_strings.Map(func(c rune) rune {
+		if f(c) {
+			return c
+		}
+		return -1
+	}, s)
+}
+
 func rt_takeBytes(n rt_Int, s string) string { return s[:n] }
 
 func rt_dropBytes(n rt_Int, s string) string { return s[n:] }

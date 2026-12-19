@@ -1,5 +1,6 @@
 -- Data.Either, the parts of Data.String that work on pieces of a text, and
 -- foldl', which Data.List and Data.Foldable both give: it is the same one.
+import Data.Char (toUpper)
 import Data.Either (partitionEithers)
 import Data.Foldable
 import Data.List
@@ -24,3 +25,5 @@ main = do
   print (String.replace "a" "oo" "banana", String.isInfixOf "nan" "banana", String.isSuffixOf "na" "banana")
   print (String.splitOn ", " "a, b,, c", String.splitOn "," "", String.strip "\t a b \n")
   print (String.intercalate "-" (String.splitOn "." "1.2.3") |> String.replace "-" ".")
+  print (String.toLower "ÑANDÚ Go", String.toUpper "ñandú", String.take 2 "ñandú", String.drop 2 "ñandú", String.drop 9 "ab")
+  print (String.map toUpper "ñu", String.filter isDigit "tel 11-22", String.any isDigit "a1", String.all isDigit "1a", String.all isDigit "")

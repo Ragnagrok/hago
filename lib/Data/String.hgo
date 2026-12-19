@@ -5,6 +5,7 @@
 module Data.String
   ( uncons, null, length, elem, isPrefixOf, isSuffixOf, isInfixOf, stripPrefix, stripSuffix, strip
   , concat, intercalate, replicate, replace, splitOn, span, break, takeWhile, dropWhile
+  , take, drop, map, filter, any, all, toLower, toUpper
   ) where
 
 foreign import go "rt_firstRune" firstRune :: String -> Char
@@ -63,6 +64,24 @@ stripSuffix suffix s = if hasSuffix s suffix then Just (trimSuffix s suffix) els
 
 -- Without the white space at both ends.
 foreign import go "strings.TrimSpace" strip :: String -> String
+
+-- In small letters, and in capitals: of any alphabet, as Unicode says.
+foreign import go "strings.ToLower" toLower :: String -> String
+foreign import go "strings.ToUpper" toUpper :: String -> String
+
+-- The first n characters, and the rest without them.
+take, drop :: Int -> String -> String
+take n s = takeBytes (runesBytes n s) s
+drop n s = dropBytes (runesBytes n s) s
+
+foreign import go "rt_runesBytes" runesBytes :: Int -> String -> Int
+
+foreign import go "strings.Map" map :: (Char -> Char) -> String -> String
+foreign import go "rt_filterString" filter :: (Char -> Bool) -> String -> String
+
+any, all :: (Char -> Bool) -> String -> Bool
+any f s = dropWhile (\c -> not (f c)) s /= ""
+all f s = dropWhile f s == ""
 
 intercalate :: String -> [String] -> String
 intercalate sep xs = concat (go xs)

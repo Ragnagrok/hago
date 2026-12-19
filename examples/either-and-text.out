@@ -4,3 +4,5 @@ Left ["cannot read \"height\"","cannot read \"depth = x\""]
 ("boonoonoo",True,True)
 (["a","b,","c"],[""],"a b")
 "1.2.3"
+("ñandú go","ÑANDÚ","ña","ndú","")
+("ÑU","1122",True,False,True)
