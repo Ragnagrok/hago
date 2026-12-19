@@ -78,7 +78,7 @@ data St = St
     -- ^ the types of what the qualifiers of a guard match or define, by where
     -- they are, for the second time they are checked (see 'sameAsBefore')
   , stIn :: [Name]                         -- ^ the definitions being checked, innermost first
-  , stReports :: [TcErr]                   -- ^ the holes reported so far, last first: errors once the module is checked
+  , stReports :: [TcErr]                   -- ^ the holes and the errors kept so far, last first: errors once the module is checked
   , stDebug :: [(Loc, Name)]               -- ^ the uses of Debug.Trace, last first, for a warning
   , stMarks :: Bool                        -- ^ whether bodies get the marks of their lines (see 'markedAt')
   , stFields :: M.Map Name [Name]          -- ^ the record types whose fields are visible here, by field
@@ -109,14 +109,32 @@ initialSt marks m spelt fields = St
 data Hole = Hole (Maybe Loc) Name Type [(Name, Scheme)]
 
 -- | An error: where, inside which definitions (outermost first), and what.
-data TcErr = TcErr (Maybe Loc) [Name] String
+data TcErr = TcErr (Maybe Loc) [Name] String [TcErr] -- the last, those kept when it was thrown (see 'recovering')
 
 type TC = StateT St (Either TcErr)
 
 throw :: String -> TC a
 throw msg = do
   l <- gets stLoc
-  throwError (TcErr l [] msg)
+  kept <- gets stReports
+  throwError (TcErr l [] msg kept)
+
+-- | Checks a part of the module that others do not need checked to be: if it
+-- fails its error is kept, checking goes on with something in its place, and
+-- they are all reported together (see typecheckModule). An error after others
+-- of the same part is not kept, since it may only come from them.
+recovering :: a -> TC a -> TC a
+recovering = recoveringIf True
+
+-- | The same, unless the part uses something whose type is not known because
+-- it has an error itself: then it may only be wrong for that.
+recoveringIf :: Bool -> a -> TC a -> TC a
+recoveringIf sound other act = act `catchError` \(TcErr l cs m kept) -> do
+  before <- gets stReports
+  within <- gets (reverse . stIn)
+  here <- gets stLoc
+  modify (\s -> s {stReports = if length kept > length before then kept else if not sound && not ("not in scope: " `isPrefixOf` m) then before else TcErr (maybe here Just l) (within ++ cs) m [] : before})
+  pure other
 
 withCtx :: Name -> TC a -> TC a
 withCtx n act
@@ -124,7 +142,7 @@ withCtx n act
   | take 3 (unqual n) == "_pb" = act
   | otherwise = do
       modify (\s -> s {stIn = n : stIn s})
-      r <- act `catchError` \(TcErr l cs m) -> throwError (TcErr l (n : cs) m)
+      r <- act `catchError` \(TcErr l cs m kept) -> throwError (TcErr l (n : cs) m kept)
       modify (\s -> s {stIn = drop 1 (stIn s)})
       pure r
 
@@ -158,7 +176,7 @@ atLoc = maybe id withLoc
 
 -- | file:line:col: in f, in g: message. Without a location, the file alone.
 formatErr :: FilePath -> TcErr -> String
-formatErr file (TcErr l cs m) =
+formatErr file (TcErr l cs m _) =
   maybe file showLoc l ++ ": " ++ (if null cs then "" else "in " ++ intercalate ", in " (map unqual cs) ++ ": ") ++ m
 
 next :: TC Int
@@ -668,8 +686,8 @@ solveGen env gen0 = do
       note <- gets (IM.lookup h . stArgOf)
       case note of
         Nothing -> withArg Nothing (step' w)
-        Just n -> withArg (Just n) (step' w) `catchError` \(TcErr l cs m) ->
-          throwError (TcErr l cs (if "no instance" `isPrefixOf` m || fieldError m then inArgument n m else m))
+        Just n -> withArg (Just n) (step' w) `catchError` \(TcErr l cs m kept) ->
+          throwError (TcErr l cs (if "no instance" `isPrefixOf` m || fieldError m then inArgument n m else m) kept)
     fieldError m = any (`isInfixOf` takeWhile (/= '\n') m) [" has no field ", "has the type", "not every "]
     step' (h, IsIn c ts, l) = atLoc l $ do
       p <- IsIn c <$> mapM zonkT ts

@@ -4,7 +4,7 @@
 module Control.Monad.State
   ( StateT (..), runStateT, evalStateT, execStateT
   , State, runState, evalState, execState
-  , MonadState (..), modify, gets
+  , MonadState (..), state, modify, modify', gets, withState, mapState
   , module Control.Monad.Trans
   , module Data.Functor.Identity
   ) where
@@ -76,3 +76,19 @@ modify f = get >>= \s -> put (f s)
 
 gets :: MonadState s m => (s -> a) -> m a
 gets f = fmap f get
+
+-- What a function of the state gives, and the state it leaves.
+state :: MonadState s m => (s -> (a, s)) -> m a
+state f = get >>= \s -> case f s of
+  (a, s') -> a <$ put s'
+
+-- modify, under the name mtl gives the one that computes as it goes.
+modify' :: MonadState s m => (s -> s) -> m ()
+modify' f = modify f
+
+-- The state changed before, and what comes out changed after.
+withState :: (s -> s) -> State s a -> State s a
+withState f m = modify f >> m
+
+mapState :: ((a, s) -> (b, s)) -> State s a -> State s b
+mapState f m = StateT (\s -> pure (f (runState m s)))

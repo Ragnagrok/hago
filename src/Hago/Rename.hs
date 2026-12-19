@@ -222,8 +222,14 @@ renameDecls exportTables brought fields ownTable m = do
         , scPrelude = prelude
         }
       visible = S.fromList (M.elems (tVals ownTable) ++ concat (M.elems (unq fst)) ++ M.elems (qual fst))
-  ds <- mapM (topDecl scope) (modDecls m)
+  ds <- together (map (topDecl scope) (modDecls m))
   pure (ds, spellings scope, scFields scope)
+
+-- | What is wrong in each declaration, all of it.
+together :: [Rn a] -> Rn [a]
+together rs = case [e | Left e <- rs] of
+  [] -> sequence rs
+  errors -> Left (intercalate errorSeparator (nub errors))
 
 -- | The ways the values in scope, and the types and classes, can be written:
 -- unqualified, and qualified by each module or alias that brings them.
@@ -390,7 +396,9 @@ rnLocals sc ds = do
 
 rnExpr :: Scope -> Expr -> Rn Expr
 rnExpr sc = \case
-  EVar x -> EVar <$> resolveVal sc x
+  -- what is wrong with the name is said by the type checker, with the
+  -- errors of the rest of the module
+  EVar x -> pure (EVar (either wrongName id (resolveVal sc {scLoc = Nothing} x)))
   ECon k -> ECon <$> resolveVal sc k
   ELit l -> pure (ELit l)
   EApp f a -> EApp <$> rnExpr sc f <*> rnExpr sc a

@@ -504,6 +504,7 @@ typeArgs = \case
 
 -- | A name with type arguments, if it has any.
 inferVarAt :: Env -> Name -> [(Loc, SType)] -> TC (CExpr, Type)
+inferVarAt _ ('\0' : msg) _ = throw msg
 inferVarAt env x _
   | x == runSTName, not (S.member x (envLocal env)) =
       throw "runST must be applied to its argument, as in runST (do ...) or runST $ do ...: \
@@ -647,8 +648,8 @@ inferApp env expected e = do
     -- which argument of the function around it the runST is
     (EVar n, a : rest) | n == runSTName, not (S.member n (envLocal env)) -> do
       let note = "\n\nThis is the argument of runST:\n\n    runST :: (forall s. ST s a) -> a"
-      (c, t) <- atLoc (firstLoc f) $ withArg (Just note) (inferRunST env a) `catchError` \(TcErr l cs m) ->
-        throwError (TcErr l cs (if "type mismatch" `L.isPrefixOf` m then inArgument note m else m))
+      (c, t) <- atLoc (firstLoc f) $ withArg (Just note) (inferRunST env a) `catchError` \(TcErr l cs m kept) ->
+        throwError (TcErr l cs (if "type mismatch" `L.isPrefixOf` m then inArgument note m else m) kept)
       if null rest then pure (c, t) else applyTo c t rest
     -- error, todo and runST with the type of their result: error @Int "..."
     (ETypeApp g l st, a : rest) | EVar n <- unLoc g, n `elem` ["error", todoName, runSTName], not (S.member n (envLocal env)) -> do
@@ -687,8 +688,8 @@ inferApp env expected e = do
               | otherwise = "the " ++ ordinal i ++ " argument of " ++ name
             note = "\n\nThis is " ++ which ++ ":\n\n    " ++ (if operator then "(" ++ name ++ ")" else name)
               ++ " :: " ++ prettyScheme (envClasses env) sc
-        withArg (Just note) act `catchError` \(TcErr l cs m) ->
-              throwError (TcErr l cs (if "type mismatch" `L.isPrefixOf` m then inArgument note m else m))
+        withArg (Just note) act `catchError` \(TcErr l cs m kept) ->
+              throwError (TcErr l cs (if "type mismatch" `L.isPrefixOf` m then inArgument note m else m) kept)
       _ -> withArg Nothing act
     spine (EApp g a) = let (h, as) = spine g in (h, as ++ [a])
     spine x = (x, [])
@@ -749,7 +750,7 @@ reportHoles env defining = do
           _ -> "\n\nWhat fits:\n\n" ++ L.intercalate "\n" ["    " ++ f | f <- fits]
     within <- gets (reverse . stIn)
     here <- gets stLoc
-    let report = TcErr (maybe here Just l) within ("hole: " ++ x ++ " :: " ++ pretty (named t') ++ inScope ++ fitting)
+    let report = TcErr (maybe here Just l) within ("hole: " ++ x ++ " :: " ++ pretty (named t') ++ inScope ++ fitting) []
     modify (\s -> s {stReports = report : stReports s})
 
 -- | What has a hole's type: local variables, then the definitions of the
@@ -847,10 +848,10 @@ inferRunST env m = do
     _ -> throw "runST must have the type ST s a -> a"
   -- the state is s' when the argument does not fit it, since the argument
   -- has a state of its own, often s
-  cm <- check env m p `catchError` \(TcErr l cs msg) ->
+  cm <- check env m p `catchError` \(TcErr l cs msg kept) ->
     throwError (TcErr l cs (if sk `L.isInfixOf` msg
       then otherStates (replaceAll sk "s'" msg) ++ (if hint `L.isInfixOf` msg then "" else "\n\n" ++ hint)
-      else msg))
+      else msg) kept)
   improve env
   r' <- zonkT r
   when (sk `elem` tyVarsOf r') $
@@ -933,7 +934,8 @@ check env e expected = do
       case alts of
         [_, Alt PWild _] -> sameAsBefore (firstLoc s) [("", ts)]
         _ -> pure ()
-      rows <- forM alts $ \(Alt p r) -> do
+      known <- all (null . metas) <$> mapM zonkT [ex, ts]
+      rows <- fmap concat . forM alts $ \(Alt p r) -> apart (known && several) $ do
         ((cp, _), (binds, guards)) <- withHidden env (checkPat env p ts) (\env' (_, bs) -> checkRhs several (extend env' bs) r ex) ex
         pure (CRow [cp] binds guards)
       -- a pattern binding and a pattern bound with <- are cases too
@@ -1570,7 +1572,8 @@ tcClauses env cs t = do
     else do
       (ps, r) <- peel ar t
       let names = ["_arg" ++ show i | i <- [0 .. ar - 1]]
-      rows <- forM cs $ \(Clause pats rhs) -> do
+      known <- all (null . metas) <$> mapM zonkT (r : ps)
+      rows <- fmap concat . forM cs $ \(Clause pats rhs) -> apart known $ do
         (res, (bs, alts)) <- withHidden env (zipWithM (checkPat env) pats ps) (\env' res -> checkRhs (length cs > 1) (extend env' (concatMap snd res)) rhs r) r
         pure (CRow (map fst res) bs alts)
       let scruts = zipWith (\n p -> CVar n (Inst [] []) p) names ps
@@ -1584,6 +1587,13 @@ tcClauses env cs t = do
       (p, r) <- splitArrow ty
       (ps, res) <- peel (n - 1 :: Int) r
       pure (p : ps, res)
+
+-- | A clause, or an alternative: when the types around it are known, what is
+-- wrong in one says nothing of the others.
+apart :: Bool -> TC CRow -> TC [CRow]
+apart known row
+  | known = recovering [] (pure <$> row)
+  | otherwise = pure <$> row
 
 -- | Brings a body of arity k up to the n arrows of its type, so methods can
 -- be called uncurried whatever way their instance defines them.
@@ -1643,8 +1653,9 @@ instance Monoid Checked where
 -- among them). Errors without a location of their own are reported against
 -- the module's file.
 --
--- The holes of every definition are reported together, in the order of
--- the source, unless there is another error, which is reported alone.
+-- The errors of every definition, clause and alternative are reported
+-- together, in the order of the source, and the holes with them: whoever
+-- corrects them, a person or an agent, does it in one go.
 --
 -- The classes of the fields the module declares or uses are made here, if
 -- no module before made them, and so are the instances for its records
@@ -1658,11 +1669,19 @@ instance Monoid Checked where
 typecheckModule :: Bool -> FilePath -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> S.Set Name -> Checked -> [Decl] -> Either String Checked
 typecheckModule marks file m spelt visible opened before ds =
   case runStateT (tcModule (file == "<interactive>") m opened before' (ds ++ fieldInstances ds)) (initialSt marks m spelt visible) of
-    Left e -> Left (formatErr file e)
-    Right (ck, st) -> case L.sortOn (\(TcErr l _ _) -> fmap (\(_, line, col) -> (line, col)) l) (stReports st) of
+    Left e@(TcErr _ _ _ kept) -> Left (said (e : kept))
+    Right (ck, st) -> case stReports st of
       [] -> Right ck {ckDebug = reverse (stDebug st), ckClasses = M.union (ckClasses ck) made, ckVars = M.union (ckVars ck) methods}
-      holes -> Left (L.intercalate errorSeparator (map (formatErr file) holes))
+      -- what is typed at the prompt goes in several definitions, each with its
+      -- error: the first is enough
+      errors | file == "<interactive>", others@(_ : _) <- filter (not . isHoleErr) (reverse errors) -> Left (said (take 1 others))
+             | otherwise -> Left (said errors)
   where
+    -- in the order of the source, and no more than can be read at once
+    said errors = L.intercalate errorSeparator (take most texts ++ ["and " ++ show (length texts - most) ++ " errors more" | length texts > most])
+      where texts = nub (map (formatErr file) (L.sortOn (\(TcErr l _ _ _) -> fmap (\(_, line, col) -> (line, col)) l) errors))
+    most = 12
+    isHoleErr (TcErr _ _ m _) = "hole: " `L.isPrefixOf` m
     made = fieldClasses (fieldsIn ds) `M.difference` ckClasses before
     methods = M.fromList [(n, sc) | ci <- M.elems made, (n, sc) <- clsMethods ci]
     before' = before {ckClasses = M.union (ckClasses before) made, ckVars = M.union (ckVars before) methods}
@@ -2010,7 +2029,7 @@ tcModule interactive modName' opened before ds = do
     [] -> pure ()
   modify (\st -> st {stTaken = S.fromList names})
   lonelySignatures sigs names
-  sigSchemes <- forM (M.toList sigs) $ \(n, (l, ctx, st0)) -> withLoc l $ withCtx n $ do
+  sigSchemes <- fmap concat . forM (M.toList sigs) $ \(n, (l, ctx, st0)) -> recovering [] $ fmap pure $ withLoc l $ withCtx n $ do
     forallNames [] ctx st0
     -- a variable only in the context is fixed by a dependency, as s in
     -- MonadState s m => m ()
@@ -2024,15 +2043,21 @@ tcModule interactive modName' opened before ds = do
         { envVars = M.fromList ([(n, (sc, False)) | (n, sc) <- M.toList primSchemes]
             ++ beforeVars
             ++ [(n, (sc, False)) | (n, (sc, _)) <- foreigns ++ embeds]
+            ++ [(n, (anything, False)) | n <- M.keys unknownSigs]
             ++ [(n, (sc, False)) | (n, sc) <- sigSchemes]
             ++ [(n, (sc, False)) | (n, sc) <- methodSchemes])
         , envUnsigned = S.union (ckUnsigned before) (S.fromList unsignedNames) }
       unsigned = [b | b@(n, _) <- binds, n `M.notMember` sigs]
+      -- those whose signature is wrong have every type, so that their uses
+      -- are not errors too, and their definitions are not checked
+      unknownSigs = sigs `M.difference` M.fromList sigSchemes
       unsignedNames = map fst unsigned
       sccs = stronglyConnComp [(b, n, filter (`elem` unsignedNames) (clausesRefs cs)) | b@(n, cs) <- unsigned]
-  (env2, groupBinds) <- foldM tcGroup (env1, []) (zip [1 :: Int ..] sccs)
+      signedNames = M.keys unknownSigs
+  (env2, groupBinds, broken) <- foldM group (env1, [], signedNames) (zip [1 :: Int ..] sccs)
+  let definition cs = recoveringIf (not (any (`elem` broken) (clausesRefs cs)))
   -- bindings with signatures
-  signedBinds <- forM [b | b@(n, _) <- binds, n `M.member` sigs] $ \(n, cs) -> withCtx n $ do
+  signedBinds <- fmap concat . forM [b | b@(n, _) <- binds, n `M.member` sigs, n `M.notMember` unknownSigs] $ \(n, cs) -> definition cs [] $ fmap pure $ withCtx n $ do
     let (_, _, st0) = sigs M.! n
         st = snd (splitForall st0)
         Forall vs preds _ = M.fromList sigSchemes M.! n
@@ -2045,7 +2070,7 @@ tcModule interactive modName' opened before ds = do
   -- default methods, as ordinary constrained functions
   defaultBinds <- fmap concat . forM classDecls $ \(_, c, _, _, body) -> do
     let ci = classes M.! c
-    forM [(m, cs) | DBind m cs <- body] $ \(m, cs) -> withCtx (c ++ "." ++ m) $ do
+    fmap concat . forM [(m, cs) | DBind m cs <- body] $ \(m, cs) -> definition cs [] $ fmap pure $ withCtx (c ++ "." ++ m) $ do
       let Forall vs preds t = M.fromList (clsMethods ci) M.! m
           envG = withSigVars (M.fromList [(v, TVar v) | v <- vs]) (schemeKinds env0 (Forall vs preds t)) (withGivens env2 preds)
       body' <- tcClauses envG cs t >>= etaTo t
@@ -2053,7 +2078,7 @@ tcModule interactive modName' opened before ds = do
       _ <- solve envG M.empty
       pure ((topBind (defaultName c m) vs preds t (arrows t) body') {tbShared = False})
   -- instance bodies
-  insts <- forM instDecls $ \((c, _), ih, heads, (l, body)) -> atLoc l $ withCtx ("instance " ++ showPred (IsIn c heads)) $ do
+  insts <- fmap concat . forM instDecls $ \((c, _), ih, heads, (l, body)) -> recovering [] $ fmap pure $ atLoc l $ withCtx ("instance " ++ showPred (IsIn c heads)) $ do
     let ci = envClasses envCl M.! c
         headMap = M.fromList (zip (clsVars ci) heads)
         defined = M.fromListWith (flip (++)) [(m, cs) | DBind m cs <- body]
@@ -2086,7 +2111,7 @@ tcModule interactive modName' opened before ds = do
     forM_ (take 1 loops) $ \ms ->
       throw ("this instance defines none of " ++ joinAnd (shown ms) ++ ", whose defaults use each other: \
              \it has to define at least one of them" ++ atTop ms)
-    methods <- flip fromMaybe (viaMethods shapes env2 ci ih c <$> via) $ forM [(m, written, methodFor (ihVars ih) (length (clsVars ci)) sc) | (m, sc@(Forall written _ _)) <- clsMethods ci] $ \(m, written, Forall mvs mps mt) -> withCtx m $ do
+    methods <- flip fromMaybe (viaMethods shapes env2 ci ih c <$> via) $ forM [(m, written, methodFor (ihVars ih) (length (clsVars ci)) sc) | (m, sc@(Forall written _ _)) <- clsMethods ci] $ \(m, written, Forall mvs mps mt) -> definition (fromMaybe [] (M.lookup m defined)) (m, Nothing) $ withCtx m $ do
       let own = drop (length (clsVars ci)) mvs
           mpreds = drop 1 mps
           t = norm (substT headMap mt)
@@ -2230,6 +2255,13 @@ tcModule interactive modName' opened before ds = do
   where
     isTVar (TVar _) = True
     isTVar _ = False
+    anything = Forall ["a"] [] (TVar "a")
+    group (env, acc, broken) (gi, scc) = do
+      let members = flattenSCC scc
+      checked <- recoveringIf (not (any (`elem` broken) (clausesRefs (concatMap snd members)))) Nothing (Just <$> tcGroup (env, acc) (gi, scc))
+      pure $ case checked of
+        Just (env', acc') -> (env', acc', broken)
+        Nothing -> (env {envVars = foldr (\(n, _) -> M.insert n (anything, False)) (envVars env) members}, acc, map fst members ++ broken)
     tcGroup (env, acc) (gi, scc) = do
       let members = flattenSCC scc
       tys <- mapM (const fresh) members

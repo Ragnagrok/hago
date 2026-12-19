@@ -2287,6 +2287,10 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       `Lazy` parameter, so that a named local function that reads the table is not taken for a
       cycle. `listArray (0, n) [f i | i <- ...]` cannot be that table in Hago: a list's
       elements are computed as it is made. (`examples/arrays.hgo`.)
+- [x] **For agents** (2026-12-19): a check says the errors of every definition, clause and alternative at once, and not
+      only the first (`recovering`, in `TcMonad.hs`); `AGENTS.md`, what differs from Haskell and a program with its test,
+      which `tools/agents.sh` keeps true; and the rest of the names of containers in `Data.Map` and `Data.Set`
+      (`examples/containers-names.hgo`, which prints the same with GHC), so that what a model knows of them holds.
 - [x] **Files through a `Handle`** (2026-12-05): `openFile` and `withFile` in `ReadMode`,
       `WriteMode` and `AppendMode` (no `ReadWriteMode`), over `*os.File` and `bufio`
       (`runtime/lib_files.go`); `hGetLine`, `hGetChar`, `hGetContents`, `hIsEOF`, `hPutStr`,

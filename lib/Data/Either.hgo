@@ -1,6 +1,6 @@
 -- Functions on lists of Eithers, as Haskell's Data.Either. either is in the
--- Prelude, and so is rightToMaybe; case says the rest.
-module Data.Either (either, lefts, rights, partitionEithers) where
+-- Prelude, and so is rightToMaybe.
+module Data.Either (either, lefts, rights, partitionEithers, isLeft, isRight, fromLeft, fromRight) where
 
 lefts :: [Either a b] -> [a]
 lefts es = [x | Left x <- es]
@@ -12,3 +12,14 @@ rights es = [y | Right y <- es]
 -- input at once, and not only the first, as traverse gives.
 partitionEithers :: [Either a b] -> ([a], [b])
 partitionEithers es = (lefts es, rights es)
+
+isLeft, isRight :: Either a b -> Bool
+isLeft e = either (\_ -> True) (\_ -> False) e
+isRight e = not (isLeft e)
+
+-- What is there, or the first argument if it is the other.
+fromLeft :: a -> Either a b -> a
+fromLeft other e = either id (\_ -> other) e
+
+fromRight :: b -> Either a b -> b
+fromRight other e = either (\_ -> other) id e

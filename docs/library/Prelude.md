@@ -171,16 +171,6 @@ showString :: String -> String -> String
 showParen :: Bool -> (String -> String) -> String -> String
 ```
 
-```haskell
-thenCmp :: Ordering -> Lazy Ordering -> Ordering
-```
-
-Used by derived instances.
-
-```haskell
-showParenString :: Bool -> String -> String
-```
-
 ## Semigroups and monoids
 
 ```haskell
@@ -431,27 +421,6 @@ foldl1 :: Foldable t => (a -> a -> a) -> t a -> Maybe a
 logBase :: Floating a => a -> a -> a
 infixr 8 ^
 (^) :: (Num a, Integral b) => a -> b -> a
-goSqrt :: Double -> Double
-goExp :: Double -> Double
-goLog :: Double -> Double
-goSin :: Double -> Double
-goCos :: Double -> Double
-goPow :: Double -> Double -> Double
-goFloor :: Double -> Double
-goCeil :: Double -> Double
-goRound :: Double -> Double
-goPi :: Double
-goTan :: Double -> Double
-goAsin :: Double -> Double
-goAcos :: Double -> Double
-goAtan :: Double -> Double
-goSinh :: Double -> Double
-goCosh :: Double -> Double
-goTanh :: Double -> Double
-goAsinh :: Double -> Double
-goAcosh :: Double -> Double
-goAtanh :: Double -> Double
-goAtan2 :: Double -> Double -> Double
 ```
 
 ```haskell
@@ -478,42 +447,6 @@ round :: (RealFrac a, Integral b) => a -> b
 ```
 
 ```haskell
-integerFromInt :: Int -> Integer
-```
-
-Integer, of any size, is Go's *big.Int.
-
-```haskell
-integerFromString :: String -> Integer
-integerParse :: String -> Either String Integer
-integerAdd :: Integer -> Integer -> Integer
-integerSub :: Integer -> Integer -> Integer
-integerMul :: Integer -> Integer -> Integer
-integerNeg :: Integer -> Integer
-integerDiv :: Integer -> Integer -> Integer
-integerMod :: Integer -> Integer -> Integer
-integerQuot :: Integer -> Integer -> Integer
-integerRem :: Integer -> Integer -> Integer
-integerCompare :: Integer -> Integer -> Int
-integerShow :: Integer -> String
-integerToInt :: Integer -> Int
-integerToDouble :: Integer -> Double
-```
-
-```haskell
-goFloat64 :: Float -> Double
-```
-
-Float is Go's float32: half the memory of a Double and less precision,
-what graphics libraries such as Ebitengine take. Its functions are
-Double's, rounded back.
-
-```haskell
-goFloat32 :: Double -> Float
-goIntToFloat :: Int -> Float
-```
-
-```haskell
 class (RealFrac a, Floating a) => RealFloat a where
   isNaN :: a -> Bool
   isInfinite :: a -> Bool
@@ -529,12 +462,6 @@ values, and floatDigits is how many binary digits they keep (53 for a
 Double, 24 for a Float).
 
 Methods with a default definition: `atan2`.
-
-```haskell
-goIsNaN :: Double -> Bool
-goIsInf :: Double -> Int -> Bool
-goSignbit :: Double -> Bool
-```
 
 ## Functor, Applicative, Monad
 
@@ -752,69 +679,10 @@ read :: Read a => String -> Maybe a
 ```
 
 ```haskell
-readWithPrec :: Read a => String -> Maybe a
-```
-
-What read gives, through readsPrec: a value with only spaces after it.
-
-```haskell
-readPlain :: Read a => Bool -> (String -> Maybe a) -> String -> Maybe a
-```
-
-A plain number, through the function given, or else through readsPrec.
-
-```haskell
-goPlainNumber :: String -> Bool -> Either String String
-```
-
-```haskell
-lexToken :: [Char] -> Maybe ([Char], [Char])
-```
-
-The next token, Haskell style, after any spaces: a name, a number, a
-string or character literal, a parenthesis or bracket, or an operator.
-
-```haskell
-lexNumber :: [Char] -> ([Char], [Char])
-```
-
-digits, then maybe a fraction, then maybe an exponent; or a whole number
-in hexadecimal, octal or binary (0xFF, 0o17, 0b101), as its decimal digits
-
-```haskell
-goInDecimal :: String -> String
-lexDecimal :: [Char] -> ([Char], [Char])
-```
-
-```haskell
 expectToken :: String -> [Char] -> Maybe [Char]
 ```
 
 The text after the token t, if t comes next.
-
-```haskell
-readInfixes :: (Int -> a -> [Char] -> Maybe (a, [Char])) -> (Int -> [Char] -> Maybe (a, [Char])) -> Int -> [Char] -> Maybe (a, [Char])
-```
-
-A derived reader of a type with infix constructors whose left field is
-the type itself (a :+: b): an operand (a prefix form, or anything in
-parentheses), then while an operator of the precedence d or more
-follows, it with its right operand. Each operand is read once, so
-nesting costs no more than it does without operators.
-
-```haskell
-readOp :: Read b => String -> Int -> (a -> b -> a) -> Int -> a -> [Char] -> Maybe (a, [Char])
-```
-
-An infix constructor of precedence p after the left operand x, if it
-comes next and d allows it, with its right operand.
-
-```haskell
-readInfix :: (Read b, Read c) => String -> Int -> (b -> c -> a) -> Int -> [Char] -> Maybe (a, [Char])
-```
-
-An infix constructor whose left field is of another type, as Haskell
-reads it: both operands at one more than its precedence p.
 
 ```haskell
 readParens :: (Int -> [Char] -> Maybe (a, [Char])) -> Int -> [Char] -> Maybe (a, [Char])
@@ -823,35 +691,10 @@ readParens :: (Int -> [Char] -> Maybe (a, [Char])) -> Int -> [Char] -> Maybe (a,
 A reader that also takes its value in parentheses, at any precedence.
 
 ```haskell
-readNumber :: (String -> Maybe a) -> Int -> [Char] -> Maybe (a, [Char])
-```
-
-A number with an optional sign; a negative one only where show would
-leave it without parentheses.
-
-```haskell
-goAtoi :: String -> Either String Int
-goParseFloat :: String -> Int -> Either String Double
-goUnquote :: String -> Either String String
-```
-
-```haskell
 rightToMaybe :: Either e a -> Maybe a
 ```
 
 What is right, without the reason when it is not.
-
-```haskell
-readItems :: Read a => [a] -> [Char] -> Maybe ([a], [Char])
-```
-
-the rest of a list, after its first element
-
-```haskell
-readConstant :: String -> a -> [Char] -> Maybe (a, [Char])
-```
-
-a constructor's name: Just, or (:|) for an operator
 
 ```haskell
 readApply :: String -> a -> Int -> [Char] -> Maybe (a, [Char])
@@ -862,22 +705,6 @@ parentheses.
 
 ```haskell
 readArg :: Read a => Maybe (a -> b, [Char]) -> Maybe (b, [Char])
-```
-
-```haskell
-readRecord :: String -> a -> Int -> [Char] -> Maybe (a, [Char])
-```
-
-C {, as show prints a record.
-
-```haskell
-readField :: Read a => String -> Bool -> Maybe (a -> b, [Char]) -> Maybe (b, [Char])
-```
-
-field = value, after a comma unless it is the first.
-
-```haskell
-readClose :: Maybe (a, [Char]) -> Maybe (a, [Char])
 ```
 
 ## Enum and Bounded
@@ -909,21 +736,6 @@ class Bounded a where
 ```
 
 ```haskell
-justs :: [Maybe a] -> [a]
-```
-
-the values up to the first Nothing
-
-```haskell
-intsTo :: Int -> Int -> Int -> [Int]
-```
-
-n, n + step, ... while not past the limit, without overflowing
-
-```haskell
-intsFrom :: Int -> Int -> [Int]
-integersFrom :: Integer -> Integer -> [Integer]
-integersTo :: Integer -> Integer -> Integer -> [Integer]
 unwords :: [String] -> String
 unlines :: [String] -> String
 ```
@@ -940,10 +752,6 @@ getChar :: IO (Maybe Char)
 ```
 
 The next character of standard input, or Nothing at its end.
-
-```haskell
-goGetChar :: IO Int
-```
 
 ```haskell
 readLn :: Read a => IO (Maybe a)

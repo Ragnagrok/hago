@@ -739,7 +739,7 @@ inLibrary headline = case mapMaybe (`after` headline) ["not in scope: ", "unknow
       _ | Just rest <- stripPrefix word t -> Just rest
       _ : rest -> after word rest
     -- of a list's and a map's, the list's; and the shortest name
-    far m = (m `notElem` ["Data.List", "Data.Maybe", "Data.Char", "Control.Monad"], length m, m)
+    far m = (m `notElem` ["Data.List", "Data.Maybe", "Data.Char", "Control.Monad", "Text.Parser"], length m, m)
     modulesWith name = [m | (m, src) <- M.toList libraryModules, Right header <- [parseHeader m src], Just items <- [modExports header], any (gives name) items]
     gives name = \case
       IVar v -> v == name

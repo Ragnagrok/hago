@@ -270,6 +270,9 @@ each checks $(find examples lib packages -name '*.hgo' | sort) prelude/Prelude.h
 each check_rejects rejected/*.hgo || checked=0
 [ $checked == 1 ] && echo "ok   hago check passes every example and module, and fails every rejected program"
 
+# the program and the test of AGENTS.md, as they stand there
+HAGO="$hago" tools/agents.sh || failures=1
+
 # the library's reference in docs/library is what hago doc makes now
 "$hago" doc -o "$out/docs"
 if diff -r "$out/docs" docs/library >/dev/null; then

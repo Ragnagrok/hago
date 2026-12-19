@@ -11,7 +11,8 @@
 module Hago.Doc (documentLibrary, dataDeclaration, classHead, context, stype, operator) where
 
 import Data.Char (isAlphaNum, isSpace)
-import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, sortOn)
+import Data.Char (isUpper)
+import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, sortOn, stripPrefix)
 import qualified Data.Map as M
 import Data.Maybe (fromMaybe)
 import Hago.Cache (Iface (..))
@@ -98,11 +99,17 @@ moduleDoc allChecked origins (name, path, src, iface) =
     entriesOf g = case gKind g of
       KType -> [typeEntry g n i | n <- gNames g, Just i <- [M.lookup n ownTypes], not (isClass i)]
       KClass -> [classEntry g n i | n <- gNames g, Just i <- [M.lookup n ownTypes], isClass i]
-      KValue -> [valueEntry (gDoc g) n i | n <- gNames g, Just i <- [M.lookup n ownVals], not (isChild i)]
+      KValue -> [valueEntry (gDoc g) n i | n <- gNames g, Just i <- [M.lookup n ownVals], not (isChild i), not (helper n)]
       KOther -> []
     -- names exported but declared where the source scan does not see them
     unplaced =
-      [valueEntry [] n i | (n, i) <- M.toList ownVals, not (M.member n placed), not (isChild i), not (builtin n)]
+      [valueEntry [] n i | (n, i) <- M.toList ownVals, not (M.member n placed), not (isChild i), not (builtin n), not (helper n)]
+    -- what the Prelude is written with, which is of no use to who reads it
+    helper n = name == "Prelude" && (any (`startsWord` n) ["go", "integer", "integers", "ints", "lex"]
+      || n `elem` ["justs", "thenCmp", "showParenString", "readWithPrec", "readPlain", "readInfixes", "readOp", "readInfix", "readNumber", "readItems", "readConstant", "readRecord", "readField", "readClose"])
+    startsWord w n = case stripPrefix w n of
+      Just (c : _) -> isUpper c
+      _ -> False
     -- the compiler's own, which the Prelude exports
     builtin n = name == "Prelude" && M.member n (tVals builtins)
     builtinValues = case [n ++ " :: " ++ scheme sc | n <- M.keys (tVals builtins), builtin n, Just sc <- [M.lookup n primSchemes]] of

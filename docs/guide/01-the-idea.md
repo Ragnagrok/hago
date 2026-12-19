@@ -62,6 +62,11 @@ which is Nothing when there is no value. Match it with case, or give a default w
 fromMaybe.
 ```
 
+A check says all of it at once: an error in each definition, and in each clause and alternative of a
+`case`, in the order of the source, up to twelve. What only follows from another error is not said:
+a function whose signature is wrong makes no errors where it is used. So whoever mends them, a person
+or an agent, does it in one go.
+
 A hole, `_` or a name that starts with `_` and is not defined, written where an expression
 goes, is an error that says what type goes there, what is in scope, and what fits: a local
 variable or a definition of the module or the Prelude with that type, as general as it.

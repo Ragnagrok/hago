@@ -49,6 +49,28 @@ modify :: MonadState s m => (s -> s) -> m ()
 gets :: MonadState s m => (s -> a) -> m a
 ```
 
+```haskell
+state :: MonadState s m => (s -> (a, s)) -> m a
+```
+
+What a function of the state gives, and the state it leaves.
+
+```haskell
+modify' :: MonadState s m => (s -> s) -> m ()
+```
+
+modify, under the name mtl gives the one that computes as it goes.
+
+```haskell
+withState :: (s -> s) -> StateT s Identity a -> StateT s Identity a
+```
+
+The state changed before, and what comes out changed after.
+
+```haskell
+mapState :: ((a, s) -> (b, s)) -> StateT s Identity a -> StateT s Identity b
+```
+
 ## Re-exported
 
 - From [Control.Monad.Trans](Control.Monad.Trans.md): `MonadIO`, `MonadTrans`.

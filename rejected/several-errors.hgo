@@ -1,0 +1,22 @@
+-- expects: rejected/several-errors.hgo:16:12: in nights, in late: not in scope: hour
+module Main where
+
+import qualified Data.Map as Map
+
+data Room = Single | Double' Int
+
+price :: Room -> Int
+price = \case
+  Single -> "ten"
+  Double' n -> n * 2
+
+nights :: Int -> Int
+nights n = n + late
+  where
+    late = hour n
+
+names :: Map.Map Int Strin
+names = Map.empty
+
+main :: IO ()
+main = print (Map.sise names) >> print (price 3)

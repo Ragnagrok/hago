@@ -5,15 +5,24 @@
 -- it to itself is built in place, as a map is (see Data.Map). Many names
 -- are the Prelude's, so this module is meant to be imported qualified:
 -- import qualified Data.Set as Set.
+--
+-- The names and the types are those of containers, but for what may fail:
+-- findMin, findMax, deleteFindMin and deleteFindMax, for lookupMin, lookupMax,
+-- minView and maxView; elemAt, deleteAt and findIndex, for toAscList and
+-- lookupIndex.
 module Data.Set
   ( Set, empty, singleton, fromList, insert, delete, member, notMember, size, null
   , toList, toAscList, toDescList, elems, map, filter, partition, foldr, union, unions
   , intersection, difference, isSubsetOf, lookupMin, lookupMax, deleteMin, deleteMax
+  , (\\), alterF, foldl', foldr', disjoint, isProperSubsetOf, cartesianProduct, powerSet, mapMonotonic
+  , fromAscList, fromDistinctAscList, fromDescList, lookupLT, lookupGT, lookupLE, lookupGE, lookupIndex
+  , minView, maxView, split, splitMember, takeWhileAntitone, dropWhileAntitone, spanAntitone, valid
   ) where
 
+import Data.Map (Set (..))
 import qualified Data.Map as Map
 
-newtype Set a = Set (Map.Map a ())
+infixl 9 \\
 
 empty :: Set a
 empty = Set Map.empty
@@ -22,7 +31,7 @@ singleton :: a -> Set a
 singleton x = Set (Map.singleton x ())
 
 fromList :: Ord a => [a] -> Set a
-fromList xs = foldl (\s x -> insert x s) empty xs
+fromList xs = Prelude.foldl (\s x -> insert x s) empty xs
 
 insert :: Ord a => a -> Set a -> Set a
 insert x (Set m) = Set (Map.insert x () m)
@@ -71,7 +80,7 @@ union :: Ord a => Set a -> Set a -> Set a
 union (Set a) (Set b) = Set (Map.union a b)
 
 unions :: Ord a => [Set a] -> Set a
-unions ss = foldl union empty ss
+unions ss = Prelude.foldl union empty ss
 
 intersection :: Ord a => Set a -> Set a -> Set a
 intersection a b = filter (\x -> member x b) a
@@ -93,6 +102,86 @@ deleteMin (Set m) = Set (Map.deleteMin m)
 
 deleteMax :: Set a -> Set a
 deleteMax (Set m) = Set (Map.deleteMax m)
+
+-- What containers has too ---------------------------------------------------------
+
+(\\) :: Ord a => Set a -> Set a -> Set a
+a \\ b = difference a b
+
+-- An action is given whether x is there, and says whether it is afterwards.
+alterF :: (Ord a, Functor f) => (Bool -> f Bool) -> a -> Set a -> f (Set a)
+alterF f x s = (\there -> if there then insert x s else delete x s) <$> f (member x s)
+
+foldl' :: (b -> a -> b) -> b -> Set a -> b
+foldl' f z (Set m) = Map.foldlWithKey (\acc x _ -> f acc x) z m
+
+foldr' :: (a -> b -> b) -> b -> Set a -> b
+foldr' f z s = foldr f z s
+
+disjoint :: Ord a => Set a -> Set a -> Bool
+disjoint (Set a) (Set b) = Map.disjoint a b
+
+isProperSubsetOf :: Ord a => Set a -> Set a -> Bool
+isProperSubsetOf a b = size a < size b && isSubsetOf a b
+
+cartesianProduct :: Set a -> Set b -> Set (a, b)
+cartesianProduct a b = fromDistinctAscList [(x, y) | x <- toAscList a, y <- toAscList b]
+
+-- Every set of some of the elements.
+powerSet :: Set a -> Set (Set a)
+powerSet s = fromDistinctAscList (Prelude.map fromDistinctAscList (some' (toAscList s)))
+  where
+    some' xs = [] : more xs
+    more [] = []
+    more (x : rest) = Prelude.map (x :) (some' rest) ++ more rest
+
+-- With an f that keeps the order, which is not checked: in linear time.
+mapMonotonic :: (a -> b) -> Set a -> Set b
+mapMonotonic f (Set m) = Set (Map.mapKeysMonotonic f m)
+
+fromAscList, fromDescList :: Ord a => [a] -> Set a
+fromAscList xs = fromList xs
+fromDescList xs = fromList xs
+
+-- From elements in order, and each once, which is not checked: in linear time.
+fromDistinctAscList :: [a] -> Set a
+fromDistinctAscList xs = Set (Map.fromDistinctAscList [(x, ()) | x <- xs])
+
+-- The largest smaller than x, the smallest larger, and the same or x itself.
+lookupLT, lookupGT, lookupLE, lookupGE :: Ord a => a -> Set a -> Maybe a
+lookupLT x (Set m) = fst <$> Map.lookupLT x m
+lookupGT x (Set m) = fst <$> Map.lookupGT x m
+lookupLE x (Set m) = fst <$> Map.lookupLE x m
+lookupGE x (Set m) = fst <$> Map.lookupGE x m
+
+-- How many are smaller, if x is there.
+lookupIndex :: Ord a => a -> Set a -> Maybe Int
+lookupIndex x (Set m) = Map.lookupIndex x m
+
+-- The first, or the last, and the rest.
+minView, maxView :: Set a -> Maybe (a, Set a)
+minView s = (\x -> (x, deleteMin s)) <$> lookupMin s
+maxView s = (\x -> (x, deleteMax s)) <$> lookupMax s
+
+-- Those smaller than x, and those larger; and whether x is there.
+split :: Ord a => a -> Set a -> (Set a, Set a)
+split x (Set m) = case Map.split x m of
+  (a, b) -> (Set a, Set b)
+
+splitMember :: Ord a => a -> Set a -> (Set a, Bool, Set a)
+splitMember x s = case split x s of
+  (a, b) -> (a, member x s, b)
+
+takeWhileAntitone, dropWhileAntitone :: (a -> Bool) -> Set a -> Set a
+takeWhileAntitone p (Set m) = Set (Map.takeWhileAntitone p m)
+dropWhileAntitone p (Set m) = Set (Map.dropWhileAntitone p m)
+
+spanAntitone :: (a -> Bool) -> Set a -> (Set a, Set a)
+spanAntitone p (Set m) = case Map.spanAntitone p m of
+  (a, b) -> (Set a, Set b)
+
+valid :: Ord a => Set a -> Bool
+valid (Set m) = Map.valid m
 
 -- Instances ----------------------------------------------------------------------------
 

@@ -1,0 +1,53 @@
+-- The names of containers that a program written for Haskell expects of
+-- Data.Map and Data.Set: GHC prints the same for this program.
+module Main where
+
+import qualified Data.Map as Map
+import qualified Data.Set as Set
+
+m1, m2 :: Map.Map Int Char
+m1 = Map.fromList (zip [1, 3 ..] ['a' .. 'h'])
+m2 = Map.fromList (zip [3, 6 .. 20] ['p' ..])
+
+s1, s2 :: Set.Set Int
+s1 = Set.fromList [1, 4 .. 20]
+s2 = Set.fromList [4, 8 .. 20]
+
+main :: IO ()
+main = do
+  print (Map.insertWithKey (\k new old -> max new (max old (if k > 3 then 'z' else 'a'))) 5 'q' m1)
+  print (Map.insertLookupWithKey (\_ new _ -> new) 5 'q' m1)
+  print (Map.adjustWithKey (\k c -> if k == 3 then 'Z' else c) 3 m1, Map.update (\_ -> Nothing) 3 m1)
+  print (Map.updateWithKey (\k _ -> if k > 4 then Nothing else Just 'n') 3 m1)
+  print (Map.alterF (\v -> [v, Nothing, Just 'x']) 3 (Map.fromList [(3, 'c'), (4, 'd')]))
+  print [(Map.lookupLT k m1, Map.lookupLE k m1, Map.lookupGE k m1, Map.lookupGT k m1, Map.lookupIndex k m1) | k <- [0, 1, 4, 5, 15, 16]]
+  print (Map.fromListWithKey (\k a b -> show k ++ a ++ b) [(1 :: Int, "a"), (2, "b"), (1, "c"), (1, "d")])
+  print (Map.fromAscList [(1 :: Int, 'a'), (2, 'b'), (2, 'c')], Map.fromAscListWith (++) [(1 :: Int, "a"), (1, "b"), (2, "c")], Map.fromDescList [(3 :: Int, 'a'), (1, 'b')])
+  print (Map.fromSet (* 2) s2, Map.keysSet m1)
+  print (Map.foldl (flip (:)) [] m1 == reverse (Map.elems m1), Map.foldl' (\n _ -> n + 1) (0 :: Int) m1, Map.foldr' (:) [] m2 == Map.elems m2)
+  print (Map.foldlWithKey' (\n k _ -> n * 2 + k) 0 m1, Map.foldrWithKey' (\k _ n -> n * 2 + k) 0 m1, Map.foldMapWithKey (\k c -> [(c, k)]) m2)
+  print (Map.mapAccum (\n c -> (n + 1, (n, c))) (0 :: Int) m2)
+  print (Map.mapAccumWithKey (\n k c -> (n + k, (n, c))) 0 m2)
+  print (Map.mapKeys (`div` 4) m1, Map.mapKeysWith max (`div` 4) m1, Map.mapKeysMonotonic (+ 1) m1)
+  print (Map.mapMaybe (\c -> if c < 'e' then Just (c, c) else Nothing) m1)
+  print (Map.mapEither (\c -> if c < 'e' then Left c else Right c) m1, Map.partitionWithKey (\k _ -> even k) m2)
+  print (Map.mapEitherWithKey (\k c -> if k < 8 then Left c else Right k) m1)
+  print (Map.unionWithKey (\k a b -> if k > 9 then a else b) m1 m2)
+  print (Map.intersection m1 m2, Map.intersectionWithKey (,,) m1 m2, m1 Map.\\ m2)
+  print (Map.differenceWith (\a b -> if b > 'p' then Just a else Nothing) m1 m2)
+  print (Map.restrictKeys m1 s1, Map.withoutKeys m1 s1)
+  print (Map.disjoint m1 m2, Map.disjoint m1 (Map.fromList [(2, ())]), Map.isSubmapOf (Map.fromList [(1, 'a')]) m1, Map.isSubmapOf (Map.fromList [(1, 'b')]) m1, Map.isSubmapOfBy (<=) (Map.fromList [(3, 'a')]) m1)
+  print (Map.minView m1, Map.maxView m2, Map.minViewWithKey m2, Map.maxViewWithKey (Map.empty :: Map.Map Int Int))
+  print (Map.splitLookup 9 m1, Map.splitLookup 10 m1)
+  print (Map.takeWhileAntitone (< 8) m1, Map.dropWhileAntitone (< 8) m1, Map.spanAntitone (< 0) m2)
+  print (and [Map.valid (Map.fromDistinctAscList [(i, i) | i <- [1 .. n :: Int]]) && Map.size (Map.fromDistinctAscList [(i, i) | i <- [1 .. n :: Int]]) == n | n <- [0 .. 70]])
+  print (and [Map.valid a && Map.valid b | k <- [0 .. 20], let (a, b) = Map.spanAntitone (< k) m1])
+  print (s1 Set.\\ s2, Set.disjoint s1 s2, Set.isProperSubsetOf s1 s1, Set.isProperSubsetOf (Set.fromList [1]) s1)
+  print (Set.alterF (\there -> [there, not there]) 4 s2, Set.foldl' (-) 0 s1, Set.foldr' (-) 0 s1)
+  print (Set.cartesianProduct s2 (Set.fromList ['a', 'b']), Set.valid (Set.cartesianProduct s1 s2))
+  print (Set.powerSet (Set.fromList [1 .. 4 :: Int]), Set.valid (Set.powerSet (Set.fromList [1 .. 6 :: Int])))
+  print (Set.mapMonotonic (* 3) s1, Set.fromAscList [1, 1, 2 :: Int], Set.fromDescList [3, 2 :: Int], Set.fromDistinctAscList [1, 2, 5 :: Int])
+  print [(Set.lookupLT x s1, Set.lookupLE x s1, Set.lookupGE x s1, Set.lookupGT x s1, Set.lookupIndex x s1) | x <- [0, 4, 5, 19, 20]]
+  print (Set.minView s1, Set.maxView s1, Set.minView (Set.empty :: Set.Set Int))
+  print (Set.split 10 s1, Set.splitMember 10 s1, Set.splitMember 11 s1)
+  print (Set.takeWhileAntitone (< 10) s1, Set.dropWhileAntitone (< 10) s1, Set.spanAntitone (< 10) s1)

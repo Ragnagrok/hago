@@ -6,22 +6,40 @@
 -- as everything in Hago is. Many names are the Prelude's, so this module is
 -- meant to be imported qualified: import qualified Data.Map as Map.
 --
+-- The names and the types are those of containers. What it leaves out may
+-- fail, and there is another that gives a Maybe: (!), for (!?); findMin,
+-- findMax, deleteFindMin and deleteFindMax, for lookupMin, lookupMax,
+-- minViewWithKey and maxViewWithKey; elemAt, deleteAt and findIndex, for
+-- toAscList and lookupIndex.
+--
 -- A map built by a fold (foldl (\m x -> Map.insert ...) m0 xs, fromList,
 -- fromListWith) or by a loop that passes it to itself (go (Map.insert k v
 -- m) rest) is built in place: the nodes the fold or the loop made are
 -- changed instead of copied, since nothing else can see them. The map it
 -- starts from, and every map made before, stay as they were.
 module Data.Map
-  ( Map, empty, singleton, fromList, fromListWith, insert, insertWith, delete, adjust, alter
+  ( Map, Set (..), empty, singleton, fromList, fromListWith, insert, insertWith, delete, adjust, alter
   , lookup, (!?), findWithDefault, member, notMember, size, null, toList, toAscList, toDescList
   , keys, elems, assocs, map, mapWithKey, traverseWithKey, filter, filterWithKey, foldr, foldrWithKey
   , foldlWithKey, union, unionWith, unions, unionsWith, intersectionWith, difference
   , lookupMin, lookupMax, deleteMin, deleteMax, partition, split, valid
+  , insertWithKey, insertLookupWithKey, adjustWithKey, update, updateWithKey, alterF
+  , lookupLT, lookupGT, lookupLE, lookupGE, lookupIndex
+  , fromListWithKey, fromAscList, fromAscListWith, fromDistinctAscList, fromDescList, fromSet, keysSet
+  , foldl, foldl', foldr', foldlWithKey', foldrWithKey', foldMapWithKey, mapAccum, mapAccumWithKey
+  , mapKeys, mapKeysWith, mapKeysMonotonic, mapMaybe, mapMaybeWithKey, mapEither, mapEitherWithKey, partitionWithKey
+  , unionWithKey, intersection, intersectionWithKey, (\\), differenceWith, restrictKeys, withoutKeys
+  , disjoint, isSubmapOf, isSubmapOfBy
+  , minView, maxView, minViewWithKey, maxViewWithKey, splitLookup, takeWhileAntitone, dropWhileAntitone, spanAntitone
   ) where
 
 infixl 9 !?
+infixl 9 \\
 
 data Map k v = Tip | Bin Int k v (Map k v) (Map k v) Owner
+
+-- Data.Set's, which is here for keysSet and restrictKeys.
+newtype Set a = Set (Map a ())
 
 foreign import go type "*rt_owner" Owner
 foreign import go "rt_noOwner" noOwner :: Owner
@@ -38,11 +56,11 @@ singleton k v = Bin 1 k v Tip Tip noOwner
 
 -- From pairs; of two pairs with the same key, the last one wins.
 fromList :: Ord k => [(k, v)] -> Map k v
-fromList kvs = foldl (\m (k, v) -> insert k v m) Tip kvs
+fromList kvs = Prelude.foldl (\m (k, v) -> insert k v m) Tip kvs
 
 -- From pairs, combining the values of a key with f: f new old.
 fromListWith :: Ord k => (v -> v -> v) -> [(k, v)] -> Map k v
-fromListWith f kvs = foldl (\m (k, v) -> insertWith f k v m) Tip kvs
+fromListWith f kvs = Prelude.foldl (\m (k, v) -> insertWith f k v m) Tip kvs
 
 -- Inserting and deleting -------------------------------------------------------------
 
@@ -192,10 +210,10 @@ unionWith :: Ord k => (v -> v -> v) -> Map k v -> Map k v -> Map k v
 unionWith f a b = foldlWithKey (\m k v -> insertWith (\new old -> f old new) k v m) a b
 
 unions :: Ord k => [Map k v] -> Map k v
-unions ms = foldl union Tip ms
+unions ms = Prelude.foldl union Tip ms
 
 unionsWith :: Ord k => (v -> v -> v) -> [Map k v] -> Map k v
-unionsWith f ms = foldl (unionWith f) Tip ms
+unionsWith f ms = Prelude.foldl (unionWith f) Tip ms
 
 -- The keys in both, with their values combined.
 intersectionWith :: Ord k => (a -> b -> c) -> Map k a -> Map k b -> Map k c
@@ -206,8 +224,204 @@ intersectionWith f a b =
 difference :: Ord k => Map k a -> Map k b -> Map k a
 difference a b = filterWithKey (\k _ -> notMember k b) a
 
-fromDistinctAscList :: Ord k => [(k, v)] -> Map k v
-fromDistinctAscList kvs = fromList kvs
+-- From pairs whose keys are in order, and each once, which is not checked:
+-- in linear time.
+fromDistinctAscList :: [(k, v)] -> Map k v
+fromDistinctAscList kvs = fst (build (length kvs) kvs)
+  where
+    build n xs
+      | n <= 0 = (Tip, xs)
+      | otherwise =
+          let half = div n 2
+           in case build half xs of
+                (l, (k, v) : rest) -> case build (n - half - 1) rest of
+                   (r, rest') -> (bin k v l r, rest')
+                (l, []) -> (l, [])
+
+-- What containers has too ---------------------------------------------------------
+
+insertWithKey :: Ord k => (k -> v -> v -> v) -> k -> v -> Map k v -> Map k v
+insertWithKey f k v m = insertWith (f k) k v m
+
+-- The value that was there, and the map.
+insertLookupWithKey :: Ord k => (k -> v -> v -> v) -> k -> v -> Map k v -> (Maybe v, Map k v)
+insertLookupWithKey f k v m = (lookup k m, insertWithKey f k v m)
+
+adjustWithKey :: Ord k => (k -> v -> v) -> k -> Map k v -> Map k v
+adjustWithKey f k m = adjust (f k) k m
+
+-- The value at the key changed with f, which deletes it with Nothing.
+update :: Ord k => (v -> Maybe v) -> k -> Map k v -> Map k v
+update f k m = alter (\old -> old >>= f) k m
+
+updateWithKey :: Ord k => (k -> v -> Maybe v) -> k -> Map k v -> Map k v
+updateWithKey f k m = update (f k) k m
+
+-- alter, with an action that says what the key has afterwards.
+alterF :: (Ord k, Functor f) => (Maybe v -> f (Maybe v)) -> k -> Map k v -> f (Map k v)
+alterF f k m = (\new -> maybe (delete k m) (\v -> insert k v m) new) <$> f (lookup k m)
+
+-- The pair with the largest key smaller than k, the smallest larger, and the
+-- same or k itself.
+lookupLT, lookupGT, lookupLE, lookupGE :: Ord k => k -> Map k v -> Maybe (k, v)
+lookupLT k m = below (\k' -> k' < k) Nothing m
+lookupLE k m = below (\k' -> k' <= k) Nothing m
+lookupGT k m = above (\k' -> k' > k) Nothing m
+lookupGE k m = above (\k' -> k' >= k) Nothing m
+
+-- The last for which p holds, which holds for those before it; and the
+-- first, when it holds for those after it.
+below, above :: (k -> Bool) -> Maybe (k, v) -> Map k v -> Maybe (k, v)
+below _ best Tip = best
+below p best (Bin _ k v l r _) = if p k then below p (Just (k, v)) r else below p best l
+above _ best Tip = best
+above p best (Bin _ k v l r _) = if p k then above p (Just (k, v)) l else above p best r
+
+-- How many keys are smaller, if the key is there.
+lookupIndex :: Ord k => k -> Map k v -> Maybe Int
+lookupIndex k m = go 0 m
+  where
+    go _ Tip = Nothing
+    go n (Bin _ k' _ l r _) = case compare k k' of
+      LT -> go n l
+      GT -> go (n + size l + 1) r
+      EQ -> Just (n + size l)
+
+fromListWithKey :: Ord k => (k -> v -> v -> v) -> [(k, v)] -> Map k v
+fromListWithKey f kvs = Prelude.foldl (\m (k, v) -> insertWithKey f k v m) Tip kvs
+
+-- As fromList, fromListWith: a key out of its place is put in it.
+fromAscList, fromDescList :: Ord k => [(k, v)] -> Map k v
+fromAscList kvs = fromList kvs
+fromDescList kvs = fromList kvs
+
+fromAscListWith :: Ord k => (v -> v -> v) -> [(k, v)] -> Map k v
+fromAscListWith f kvs = fromListWith f kvs
+
+-- A map whose keys are a set's, and the keys of a map.
+fromSet :: (k -> v) -> Set k -> Map k v
+fromSet f (Set m) = mapWithKey (\k _ -> f k) m
+
+keysSet :: Map k v -> Set k
+keysSet m = Set (map (\_ -> ()) m)
+
+foldl, foldl' :: (b -> a -> b) -> b -> Map k a -> b
+foldl f z m = foldlWithKey (\acc _ v -> f acc v) z m
+foldl' f z m = foldl f z m
+
+foldr' :: (a -> b -> b) -> b -> Map k a -> b
+foldr' f z m = foldr f z m
+
+foldlWithKey' :: (b -> k -> v -> b) -> b -> Map k v -> b
+foldlWithKey' f z m = foldlWithKey f z m
+
+foldrWithKey' :: (k -> v -> b -> b) -> b -> Map k v -> b
+foldrWithKey' f z m = foldrWithKey f z m
+
+foldMapWithKey :: Monoid m => (k -> v -> m) -> Map k v -> m
+foldMapWithKey f m = foldlWithKey (\acc k v -> acc <> f k v) mempty m
+
+-- The values changed in the order of the keys, with something that goes
+-- from each to the next.
+mapAccum :: (a -> b -> (a, c)) -> a -> Map k b -> (a, Map k c)
+mapAccum f a m = mapAccumWithKey (\a' _ v -> f a' v) a m
+
+mapAccumWithKey :: (a -> k -> b -> (a, c)) -> a -> Map k b -> (a, Map k c)
+mapAccumWithKey _ a Tip = (a, Tip)
+mapAccumWithKey f a (Bin n k v l r _) = case mapAccumWithKey f a l of
+  (a1, l') -> case f a1 k v of
+     (a2, v') -> case mapAccumWithKey f a2 r of
+        (a3, r') -> (a3, Bin n k v' l' r' noOwner)
+
+-- The keys changed; of two that become the same, the value of the largest.
+mapKeys :: Ord j => (k -> j) -> Map k v -> Map j v
+mapKeys f m = fromList [(f k, v) | (k, v) <- toAscList m]
+
+mapKeysWith :: Ord j => (v -> v -> v) -> (k -> j) -> Map k v -> Map j v
+mapKeysWith c f m = fromListWith c [(f k, v) | (k, v) <- toAscList m]
+
+-- With an f that keeps their order, which is not checked: in linear time.
+mapKeysMonotonic :: (k -> j) -> Map k v -> Map j v
+mapKeysMonotonic _ Tip = Tip
+mapKeysMonotonic f (Bin n k v l r _) = Bin n (f k) v (mapKeysMonotonic f l) (mapKeysMonotonic f r) noOwner
+
+mapMaybe :: (a -> Maybe b) -> Map k a -> Map k b
+mapMaybe f m = mapMaybeWithKey (\_ v -> f v) m
+
+mapMaybeWithKey :: (k -> a -> Maybe b) -> Map k a -> Map k b
+mapMaybeWithKey _ Tip = Tip
+mapMaybeWithKey f (Bin _ k v l r _) = case f k v of
+  Just v' -> link k v' (mapMaybeWithKey f l) (mapMaybeWithKey f r)
+  Nothing -> merge (mapMaybeWithKey f l) (mapMaybeWithKey f r)
+
+mapEither :: (a -> Either b c) -> Map k a -> (Map k b, Map k c)
+mapEither f m = mapEitherWithKey (\_ v -> f v) m
+
+mapEitherWithKey :: (k -> a -> Either b c) -> Map k a -> (Map k b, Map k c)
+mapEitherWithKey f m = (mapMaybe (either Just (\_ -> Nothing)) es, mapMaybe (either (\_ -> Nothing) Just) es)
+  where es = mapWithKey f m
+
+partitionWithKey :: (k -> v -> Bool) -> Map k v -> (Map k v, Map k v)
+partitionWithKey p m = (filterWithKey p m, filterWithKey (\k v -> not (p k v)) m)
+
+unionWithKey :: Ord k => (k -> v -> v -> v) -> Map k v -> Map k v -> Map k v
+unionWithKey f a b = foldlWithKey (\m k v -> insertWith (\new old -> f k old new) k v m) a b
+
+-- The first map with only the keys of the second.
+intersection :: Ord k => Map k a -> Map k b -> Map k a
+intersection a b = filterWithKey (\k _ -> member k b) a
+
+intersectionWithKey :: Ord k => (k -> a -> b -> c) -> Map k a -> Map k b -> Map k c
+intersectionWithKey f a b = mapMaybeWithKey (\k x -> f k x <$> lookup k b) a
+
+(\\) :: Ord k => Map k a -> Map k b -> Map k a
+a \\ b = difference a b
+
+-- The first, where f says what is left of a key that is in both.
+differenceWith :: Ord k => (a -> b -> Maybe a) -> Map k a -> Map k b -> Map k a
+differenceWith f a b = mapMaybeWithKey (\k x -> maybe (Just x) (f x) (lookup k b)) a
+
+-- With only the keys of a set, and without them.
+restrictKeys, withoutKeys :: Ord k => Map k v -> Set k -> Map k v
+restrictKeys m (Set s) = intersection m s
+withoutKeys m (Set s) = difference m s
+
+disjoint :: Ord k => Map k a -> Map k b -> Bool
+disjoint a b = all (\k -> notMember k b) (keys a)
+
+-- Whether the second has all the keys of the first, with the same values.
+isSubmapOf :: (Ord k, Eq v) => Map k v -> Map k v -> Bool
+isSubmapOf a b = isSubmapOfBy (==) a b
+
+isSubmapOfBy :: Ord k => (a -> b -> Bool) -> Map k a -> Map k b -> Bool
+isSubmapOfBy f a b = size a <= size b && all (\(k, x) -> maybe False (f x) (lookup k b)) (toAscList a)
+
+-- The first value, or the last, and the rest of the map.
+minView, maxView :: Map k v -> Maybe (v, Map k v)
+minView m = (\((_, v), rest) -> (v, rest)) <$> minViewWithKey m
+maxView m = (\((_, v), rest) -> (v, rest)) <$> maxViewWithKey m
+
+minViewWithKey, maxViewWithKey :: Map k v -> Maybe ((k, v), Map k v)
+minViewWithKey m = (\kv -> (kv, deleteMin m)) <$> lookupMin m
+maxViewWithKey m = (\kv -> (kv, deleteMax m)) <$> lookupMax m
+
+splitLookup :: Ord k => k -> Map k v -> (Map k v, Maybe v, Map k v)
+splitLookup k m = case split k m of
+  (l, r) -> (l, lookup k m, r)
+
+-- The keys for which p holds, when it holds for all those before one for
+-- which it does, and the rest.
+takeWhileAntitone, dropWhileAntitone :: (k -> Bool) -> Map k v -> Map k v
+takeWhileAntitone p m = fst (spanAntitone p m)
+dropWhileAntitone p m = snd (spanAntitone p m)
+
+spanAntitone :: (k -> Bool) -> Map k v -> (Map k v, Map k v)
+spanAntitone _ Tip = (Tip, Tip)
+spanAntitone p (Bin _ k v l r _)
+  | p k = case spanAntitone p r of
+    (a, b) -> (link k v l a, b)
+  | otherwise = case spanAntitone p l of
+    (a, b) -> (a, link k v b r)
 
 -- Balancing --------------------------------------------------------------------------
 

@@ -8,6 +8,12 @@ size. Keys need an order, and values are computed when they are put in,
 as everything in Hago is. Many names are the Prelude's, so this module is
 meant to be imported qualified: import qualified Data.Map as Map.
 
+The names and the types are those of containers. What it leaves out may
+fail, and there is another that gives a Maybe: (!), for (!?); findMin,
+findMax, deleteFindMin and deleteFindMax, for lookupMin, lookupMax,
+minViewWithKey and maxViewWithKey; elemAt, deleteAt and findIndex, for
+toAscList and lookupIndex.
+
 A map built by a fold (foldl (\m x -> Map.insert ...) m0 xs, fromList,
 fromListWith) or by a loop that passes it to itself (go (Map.insert k v
 m) rest) is built in place: the nodes the fold or the loop made are
@@ -35,6 +41,22 @@ instance Ord k => Semigroup (Map k v)
 instance (Show k, Show v) => Show (Map k v)
 instance Traversable (Map k)
 ```
+
+```haskell
+newtype Set a = Set (Map a ())
+
+instance (Ord a, FromJson a) => FromJson (Set a)  -- in Data.Json
+instance ToJson a => ToJson (Set a)  -- in Data.Json
+instance Eq a => Eq (Set a)  -- in Data.Set
+instance Foldable Set  -- in Data.Set
+instance Ord a => Monoid (Set a)  -- in Data.Set
+instance Ord a => Ord (Set a)  -- in Data.Set
+instance (Ord a, Read a) => Read (Set a)  -- in Data.Set
+instance Ord a => Semigroup (Set a)  -- in Data.Set
+instance Show a => Show (Set a)  -- in Data.Set
+```
+
+Data.Set's, which is here for keysSet and restrictKeys.
 
 ## Building
 
@@ -181,6 +203,231 @@ difference :: Ord k => Map k a -> Map k b -> Map k a
 ```
 
 The first map without the keys of the second.
+
+```haskell
+fromDistinctAscList :: [(k, v)] -> Map k v
+```
+
+From pairs whose keys are in order, and each once, which is not checked:
+in linear time.
+
+## What containers has too
+
+```haskell
+insertWithKey :: Ord k => (k -> v -> v -> v) -> k -> v -> Map k v -> Map k v
+```
+
+```haskell
+insertLookupWithKey :: Ord k => (k -> v -> v -> v) -> k -> v -> Map k v -> (Maybe v, Map k v)
+```
+
+The value that was there, and the map.
+
+```haskell
+adjustWithKey :: Ord k => (k -> v -> v) -> k -> Map k v -> Map k v
+```
+
+```haskell
+update :: Ord k => (v -> Maybe v) -> k -> Map k v -> Map k v
+```
+
+The value at the key changed with f, which deletes it with Nothing.
+
+```haskell
+updateWithKey :: Ord k => (k -> v -> Maybe v) -> k -> Map k v -> Map k v
+```
+
+```haskell
+alterF :: (Ord k, Functor f) => (Maybe v -> f (Maybe v)) -> k -> Map k v -> f (Map k v)
+```
+
+alter, with an action that says what the key has afterwards.
+
+```haskell
+lookupLT :: Ord k => k -> Map k v -> Maybe (k, v)
+```
+
+The pair with the largest key smaller than k, the smallest larger, and the
+same or k itself.
+
+```haskell
+lookupGT :: Ord k => k -> Map k v -> Maybe (k, v)
+```
+
+The pair with the largest key smaller than k, the smallest larger, and the
+same or k itself.
+
+```haskell
+lookupLE :: Ord k => k -> Map k v -> Maybe (k, v)
+```
+
+The pair with the largest key smaller than k, the smallest larger, and the
+same or k itself.
+
+```haskell
+lookupGE :: Ord k => k -> Map k v -> Maybe (k, v)
+```
+
+The pair with the largest key smaller than k, the smallest larger, and the
+same or k itself.
+
+```haskell
+lookupIndex :: Ord k => k -> Map k v -> Maybe Int
+```
+
+How many keys are smaller, if the key is there.
+
+```haskell
+fromListWithKey :: Ord k => (k -> v -> v -> v) -> [(k, v)] -> Map k v
+```
+
+```haskell
+fromAscList :: Ord k => [(k, v)] -> Map k v
+```
+
+As fromList, fromListWith: a key out of its place is put in it.
+
+```haskell
+fromDescList :: Ord k => [(k, v)] -> Map k v
+```
+
+As fromList, fromListWith: a key out of its place is put in it.
+
+```haskell
+fromAscListWith :: Ord k => (v -> v -> v) -> [(k, v)] -> Map k v
+```
+
+```haskell
+fromSet :: (k -> v) -> Set k -> Map k v
+```
+
+A map whose keys are a set's, and the keys of a map.
+
+```haskell
+keysSet :: Map k v -> Set k
+foldl :: (b -> a -> b) -> b -> Map k a -> b
+foldl' :: (b -> a -> b) -> b -> Map k a -> b
+foldr' :: (a -> b -> b) -> b -> Map k a -> b
+foldlWithKey' :: (b -> k -> v -> b) -> b -> Map k v -> b
+foldrWithKey' :: (k -> v -> b -> b) -> b -> Map k v -> b
+foldMapWithKey :: Monoid m => (k -> v -> m) -> Map k v -> m
+```
+
+```haskell
+mapAccum :: (a -> b -> (a, c)) -> a -> Map k b -> (a, Map k c)
+```
+
+The values changed in the order of the keys, with something that goes
+from each to the next.
+
+```haskell
+mapAccumWithKey :: (a -> k -> b -> (a, c)) -> a -> Map k b -> (a, Map k c)
+```
+
+```haskell
+mapKeys :: Ord j => (k -> j) -> Map k v -> Map j v
+```
+
+The keys changed; of two that become the same, the value of the largest.
+
+```haskell
+mapKeysWith :: Ord j => (v -> v -> v) -> (k -> j) -> Map k v -> Map j v
+```
+
+```haskell
+mapKeysMonotonic :: (k -> j) -> Map k v -> Map j v
+```
+
+With an f that keeps their order, which is not checked: in linear time.
+
+```haskell
+mapMaybe :: (a -> Maybe b) -> Map k a -> Map k b
+mapMaybeWithKey :: (k -> a -> Maybe b) -> Map k a -> Map k b
+mapEither :: (a -> Either b c) -> Map k a -> (Map k b, Map k c)
+mapEitherWithKey :: (k -> a -> Either b c) -> Map k a -> (Map k b, Map k c)
+partitionWithKey :: (k -> v -> Bool) -> Map k v -> (Map k v, Map k v)
+unionWithKey :: Ord k => (k -> v -> v -> v) -> Map k v -> Map k v -> Map k v
+```
+
+```haskell
+intersection :: Ord k => Map k a -> Map k b -> Map k a
+```
+
+The first map with only the keys of the second.
+
+```haskell
+intersectionWithKey :: Ord k => (k -> a -> b -> c) -> Map k a -> Map k b -> Map k c
+infixl 9 \\
+(\\) :: Ord k => Map k a -> Map k b -> Map k a
+```
+
+```haskell
+differenceWith :: Ord k => (a -> b -> Maybe a) -> Map k a -> Map k b -> Map k a
+```
+
+The first, where f says what is left of a key that is in both.
+
+```haskell
+restrictKeys :: Ord k => Map k v -> Set k -> Map k v
+```
+
+With only the keys of a set, and without them.
+
+```haskell
+withoutKeys :: Ord k => Map k v -> Set k -> Map k v
+```
+
+With only the keys of a set, and without them.
+
+```haskell
+disjoint :: Ord k => Map k a -> Map k b -> Bool
+```
+
+```haskell
+isSubmapOf :: (Ord k, Eq v) => Map k v -> Map k v -> Bool
+```
+
+Whether the second has all the keys of the first, with the same values.
+
+```haskell
+isSubmapOfBy :: Ord k => (a -> b -> Bool) -> Map k a -> Map k b -> Bool
+```
+
+```haskell
+minView :: Map k v -> Maybe (v, Map k v)
+```
+
+The first value, or the last, and the rest of the map.
+
+```haskell
+maxView :: Map k v -> Maybe (v, Map k v)
+```
+
+The first value, or the last, and the rest of the map.
+
+```haskell
+minViewWithKey :: Map k v -> Maybe ((k, v), Map k v)
+maxViewWithKey :: Map k v -> Maybe ((k, v), Map k v)
+splitLookup :: Ord k => k -> Map k v -> (Map k v, Maybe v, Map k v)
+```
+
+```haskell
+takeWhileAntitone :: (k -> Bool) -> Map k v -> Map k v
+```
+
+The keys for which p holds, when it holds for all those before one for
+which it does, and the rest.
+
+```haskell
+dropWhileAntitone :: (k -> Bool) -> Map k v -> Map k v
+```
+
+The keys for which p holds, when it holds for all those before one for
+which it does, and the rest.
+
+```haskell
+spanAntitone :: (k -> Bool) -> Map k v -> (Map k v, Map k v)
+```
 
 ## Balancing
 

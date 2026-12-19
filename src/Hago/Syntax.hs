@@ -33,6 +33,10 @@ showLoc (f, l, c) = f ++ ":" ++ show l ++ ":" ++ show c
 
 -- | What separates the errors of one message that has several (the holes
 -- of a module), each quoted on its own: a character no source has.
+-- | In the place of a name that does not resolve, what to say of it.
+wrongName :: String -> Name
+wrongName msg = '\0' : msg
+
 errorSeparator :: String
 errorSeparator = "\n\x1e"
 
