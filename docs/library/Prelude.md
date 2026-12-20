@@ -184,7 +184,11 @@ The right operand is lazy, as for ++.
 ```haskell
 class Semigroup a => Monoid a where
   mempty :: a
+  -- All of them, one after the other.
+  mconcat :: [a] -> a
 ```
+
+Methods with a default definition: `mconcat`.
 
 ```haskell
 infixr 5 ++
@@ -193,10 +197,6 @@ infixr 5 ++
 
 One after the other: two lists, two Strings, or two values of any other
 Semigroup. The second is only computed when it is needed.
-
-```haskell
-mconcat :: Monoid a => [a] -> a
-```
 
 ```haskell
 data Sum a = Sum a

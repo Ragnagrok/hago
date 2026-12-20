@@ -209,7 +209,7 @@ contents allChecked origins (name, _, src, iface) = Page
       [valueEntry [] n i | (n, i) <- M.toList ownVals, not (M.member n placed), not (isChild i), not (builtin n), not (helper n)]
     -- what the Prelude is written with, which is of no use to who reads it
     helper n = name == "Prelude" && (any (`startsWord` n) ["go", "integer", "integers", "ints", "lex"]
-      || n `elem` ["justs", "thenCmp", "showParenString", "readWithPrec", "readPlain", "readInfixes", "readOp", "readInfix", "readNumber", "readItems", "readConstant", "readRecord", "readField", "readClose"])
+      || n `elem` ["justs", "concatStrings", "thenCmp", "showParenString", "readWithPrec", "readPlain", "readInfixes", "readOp", "readInfix", "readNumber", "readItems", "readConstant", "readRecord", "readField", "readClose"])
     startsWord w n = case stripPrefix w n of
       Just (c : _) -> isUpper c
       _ -> False

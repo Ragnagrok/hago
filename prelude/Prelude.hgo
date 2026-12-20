@@ -170,14 +170,14 @@ class Semigroup a where
 
 class Semigroup a => Monoid a where
   mempty :: a
+  -- All of them, one after the other.
+  mconcat :: [a] -> a
+  mconcat xs = foldr (<>) mempty xs
 
 -- One after the other: two lists, two Strings, or two values of any other
 -- Semigroup. The second is only computed when it is needed.
 (++) :: Semigroup a => a -> Lazy a -> a
 a ++ b = a <> b
-
-mconcat :: Monoid a => [a] -> a
-mconcat xs = foldr (<>) mempty xs
 
 data Sum a = Sum a deriving (Eq, Ord, Show)
 data Product a = Product a deriving (Eq, Ord, Show)
@@ -207,6 +207,10 @@ instance Semigroup String where
 
 instance Monoid String where
   mempty = ""
+  mconcat xs = concatStrings xs
+
+-- Strings joined in one pass: each <> copies both of its sides.
+foreign import go "rt_concatStrings" concatStrings :: [String] -> String
 
 instance Semigroup Ordering where
   LT <> _ = LT
@@ -1573,12 +1577,16 @@ instance Bounded () where
 
 unwords :: [String] -> String
 unwords [] = ""
-unwords [w] = w
-unwords (w : ws) = w ++ " " ++ unwords ws
+unwords (w : ws) = concatStrings (w : go ws)
+  where
+    go [] = []
+    go (v : vs) = " " : v : go vs
 
 unlines :: [String] -> String
-unlines [] = ""
-unlines (l : ls) = l ++ "\n" ++ unlines ls
+unlines ls = concatStrings (go ls)
+  where
+    go [] = []
+    go (l : rest) = l : "\n" : go rest
 
 -- IO -----------------------------------------------------------------------------
 

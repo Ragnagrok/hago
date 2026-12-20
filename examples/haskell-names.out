@@ -15,3 +15,4 @@ Left "cannot read \"4x\""
 ("ABC","abc")
 fromList [1,2,3]
 ("","abab")
+(60000,60000)

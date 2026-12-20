@@ -39,3 +39,5 @@ main = do
   print three
   -- a count below zero is none, as in Haskell
   print (S.replicate (-1) "ab", S.replicate 2 "ab")
+  -- joined in one pass: one by one, this took two seconds
+  print (length (lines (unlines (replicate 60000 "ab"))), length (words (unwords (replicate 60000 "ab"))))
