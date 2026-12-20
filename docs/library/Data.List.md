@@ -166,11 +166,6 @@ the last value and the list of results.
 
 ```haskell
 mapAccumR :: (acc -> x -> (acc, y)) -> acc -> [x] -> (acc, [y])
-```
-
-The same from the right.
-
-```haskell
 intersect :: Eq a => [a] -> [a] -> [a]
 ```
 
