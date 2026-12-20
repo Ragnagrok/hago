@@ -2242,9 +2242,9 @@ tcModule interactive modName' opened before ds = do
         | n >= toInteger (minBound :: Int), n <= hi -> pure ()
         | otherwise -> atLoc l . throw $ doesNotFit lo hi
             ++ (if t' == tInt then ": give it the type Integer, as in (" ++ show n ++ " :: Integer)" else "")
+      Nothing | TCon _ _ <- t' -> pure ()
       Nothing -> atLoc l . throw $
-        "the literal " ++ show n ++ " does not fit in an Int, which is what fromInteger takes to make " ++ (case t' of { TVar _ -> "any"; _ -> "a" })
-          ++ " " ++ pretty t' ++ " of it"
+        "the literal " ++ show n ++ " does not fit in an Int, which is one of the types that " ++ pretty t' ++ " may be: make it with fromInteger"
   -- Values are computed in order when the program starts, so values whose
   -- computations need each other cannot be. A function-typed value is
   -- exempt: it starts as a function that computes it on its first call.

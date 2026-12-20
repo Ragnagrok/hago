@@ -90,8 +90,8 @@ label t = traverse step t
   (StateT Int IO a) deriving newtype (Functor, Applicative, Monad, MonadState Int)`, or that of
   a third type, with `deriving ... via` ([Taking another type's
   instances](10-newtypes-synonyms-and-deriving.md#taking-another-types-instances)).
-- **Integer literals** are overloaded through `fromInteger`, and decimal literals through
-  `Fractional`. Ambiguous types default to `Int`, or to `Double` with `Fractional` or `Floating`,
+- **Integer literals** are overloaded through `fromInt`, which is `fromInteger` for an `Int`,
+  and decimal literals through `Fractional`. Ambiguous types default to `Int`, or to `Double` with `Fractional` or `Floating`,
   as in Haskell. Unsigned bindings without parameters follow the monomorphism restriction. A
   literal in a pattern is compared with `==`, so `0.5` matches at any type with `Eq` and
   `Fractional`, as `3` does at any with `Eq` and `Num`.

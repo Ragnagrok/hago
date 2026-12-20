@@ -16,3 +16,18 @@ main = do
   print ([(truncate r, floor r, ceiling r, round r) | r <- [7 % 2, -7 % 2, 5 % 2, -5 % 2, 1 - 1 % 10 ^ (20 :: Int), big % 2]] :: [(Integer, Integer, Integer, Integer)])
   print (floor (123456789012345678901234567890 % 7 :: Rational) :: Integer, properFraction (-7 % 2 :: Rational) :: (Int, Rational))
   print (round (2.5 :: Float) :: Int, floor (-0.5 :: Float) :: Int)
+  -- fromInteger takes an Integer, in the instances too
+  print (fromInteger (big `div` 2 ^ (60 :: Int)) :: Int, fromInteger big :: Double, Mod 3 + 9223372036854775808)
+  print (isBig 9223372036854775808, isBig 1, 9223372036854775808 - 1 % 2 :: Rational)
+
+isBig :: Rational -> Bool
+isBig 9223372036854775808 = True
+isBig _ = False
+
+newtype Mod = Mod Integer deriving (Eq, Show)
+
+instance Num Mod where
+  Mod a + Mod b = fromInteger (a + b)
+  Mod a * Mod b = fromInteger (a * b)
+  Mod a - Mod b = fromInteger (a - b)
+  fromInteger n = Mod (n `mod` 10)

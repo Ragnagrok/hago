@@ -2308,6 +2308,7 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       - From the long project (2026-12-20): `unlines`, `unwords` and `mconcat` of `String`s join in one pass; `foldl'` is in the
         Prelude; and a field is read where its type is known, if its module exports the constructors, though they are not
         imported (`stOpened`; `examples/fields-of-others.hgo`).
+        `fromInteger` takes an `Integer`, as in Haskell, and literals are made with `fromInt` (`examples/whole-numbers.hgo`).
       - Haskell's modules `Text.Read`, `Data.Function`, `Data.Functor`, `Data.Tuple`, `Data.Bifunctor`, `Data.Traversable`
         and `Control.Concurrent.MVar`.
 - [x] **Files through a `Handle`** (2026-12-05): `openFile` and `withFile` in `ReadMode`,

@@ -310,8 +310,12 @@ specializeWith seed prog = do
           t'@(TCon "Integer" [])
             | n > toInteger (maxBound :: Int) || n < toInteger (minBound :: Int) ->
                 pure (CApp (CVar "integerFromString" (Inst [] []) (TFun tString t')) [CLit (LStr (show n))])
+          -- and so is one for a type made from Integers, a Rational or one's own
+          TCon c _
+            | n > toInteger (maxBound :: Int) || n < toInteger (minBound :: Int), not (any (`isPrefixOf` c) ["Data.Word.", "Data.Int."]) ->
+                rw rc (CApp (CVar "fromInteger" (Inst [t] [d]) (TFun (TCon "Integer" []) t)) [CApp (CVar "integerFromString" (Inst [] []) (TFun tString (TCon "Integer" []))) [CLit (LStr (show n))]])
           -- the greater half of a Word64 is given as the Int with its bits
-          _ -> rw rc (CApp (CVar "fromInteger" (Inst [t] [d]) (TFun tInt t)) [CLit (LInt (if n > toInteger (maxBound :: Int) then n - 2 ^ (64 :: Int) else n))])
+          _ -> rw rc (CApp (CVar "fromInt" (Inst [t] [d]) (TFun tInt t)) [CLit (LInt (if n > toInteger (maxBound :: Int) then n - 2 ^ (64 :: Int) else n))])
         CFrac x t d -> case ty rc t of
           t'@(TCon c []) | c `elem` ["Double", "Float"] -> pure (CFrac x t' (dict rc d))
           _ -> rw rc (CApp (CVar "fromDouble" (Inst [t] [d]) (TFun tDouble t)) [CLit (LDouble x)])

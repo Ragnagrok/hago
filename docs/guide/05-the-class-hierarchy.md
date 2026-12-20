@@ -14,9 +14,10 @@ still lives with:
   sense with an order, so they are functions on `(Ord a, Num a)`, as in PureScript: a vector
   needs no `signum`, and a number with an order gets both for free. A type without an order,
   such as an expression tree, defines functions of its own, and an instance that defines `abs`
-  is told so. `Num` does not require `Eq` or `Show`. `fromInteger` takes an `Int`, not an
-  `Integer`, so that an instance of one's own does not get a big number for every literal; a
-  literal too big for an `Int` is made from its digits where it is an `Integer`. `Integral`
+  is told so. `Num` does not require `Eq` or `Show`. A literal is made with another
+  method, `fromInt`, from an `Int`: an instance with only `fromInteger`, as Haskell's, gets it
+  from there, and one that defines it does not make a big number for every literal. A literal
+  too big for an `Int` is made with `fromInteger`, from its digits. `Integral`
   requires `Ord` (not `Real` and `Enum`), and `quotRem` and `divMod` are functions over its
   `quot`, `rem`, `div` and `mod`. `Floating` has `sqrt`, `pi` and the rest, and an instance
   of one's own gets `tan`, the hyperbolic functions and the inverses from `asin` or `atan`.

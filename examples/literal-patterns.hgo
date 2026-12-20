@@ -8,7 +8,7 @@ instance Num Mod7 where
   Mod7 a + Mod7 b = Mod7 ((a + b) `mod` 7)
   Mod7 a * Mod7 b = Mod7 ((a * b) `mod` 7)
   negate (Mod7 a) = Mod7 ((7 - a) `mod` 7)
-  fromInteger n = Mod7 (n `mod` 7)
+  fromInteger n = Mod7 (fromInteger (n `mod` 7))
 
 isThree :: Mod7 -> Bool
 isThree 3 = True

@@ -46,7 +46,7 @@ instance RealFloat a => Num (Complex a) where
   (x :+ y) - (x' :+ y') = (x - x') :+ (y - y')
   (x :+ y) * (x' :+ y') = (x * x' - y * y') :+ (x * y' + y * x')
   negate (x :+ y) = negate x :+ negate y
-  fromInteger n = fromInteger n :+ 0
+  fromInt n = fromInt n :+ 0
 
 instance RealFloat a => Fractional (Complex a) where
   (x :+ y) / (x' :+ y') =
