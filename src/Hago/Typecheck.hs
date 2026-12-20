@@ -328,8 +328,19 @@ throughClass t cands = case t of
   TApp _ _ -> length cands > 1
   _ -> False
 
+-- | The record types that may be meant by fields, when the type they are read
+-- of is not known: those whose constructors are visible here, or, if none of
+-- them has the fields, those whose modules export them.
+orOpened :: Env -> [Name] -> [Name] -> TC [Name]
+orOpened env labels visible
+  | not (null visible) = pure visible
+  | otherwise = do
+      opened <- gets stOpened
+      pure [c | (c, r) <- M.toList (envRecords env), S.member c opened, all (`M.member` recFields r) labels]
+
 inferField :: Env -> Expr -> Name -> [Name] -> TC (CExpr, Type)
-inferField env x l cands = do
+inferField env x l visible = do
+  cands <- orOpened env [l] visible
   (cx, tx) <- inferStrict env x
   tx' <- zonkT tx
   if throughClass tx' cands
@@ -376,8 +387,9 @@ inferRecordCon env k fs = do
 -- the fields being replaced, in every constructor, can change: updating the
 -- item of a Box Int with a string gives a Box String.
 inferRecordUpd :: Env -> Expr -> [(Name, Expr)] -> [Name] -> TC (CExpr, Type)
-inferRecordUpd env x fs cands = do
+inferRecordUpd env x fs visible = do
   noRepeats "changed" (map fst fs)
+  cands <- orOpened env (map fst fs) visible
   (cx, tx) <- inferStrict env x
   tx' <- zonkT tx
   if throughClass tx' cands

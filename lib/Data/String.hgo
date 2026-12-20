@@ -3,9 +3,11 @@
 -- list would, without making one. Most names are also the Prelude's names
 -- for lists, so this module is meant to be imported qualified.
 module Data.String
-  ( uncons, null, length, elem, isPrefixOf, isSuffixOf, isInfixOf, stripPrefix, stripSuffix, strip
-  , concat, intercalate, replicate, replace, splitOn, span, break, takeWhile, dropWhile
-  , take, drop, map, filter, any, all, toLower, toUpper
+  ( uncons, null, length, elem, isPrefixOf, isSuffixOf, isInfixOf, stripPrefix, stripSuffix
+  , strip, stripStart, stripEnd, reverse
+  , concat, intercalate, replicate, replace, splitOn, breakOn, span, break, takeWhile, dropWhile
+  , takeWhileEnd, dropWhileEnd, take, drop, takeEnd, dropEnd, justifyLeft, justifyRight, count
+  , map, filter, any, all, toLower, toUpper
   ) where
 
 foreign import go "rt_firstRune" firstRune :: String -> Char
@@ -65,6 +67,11 @@ stripSuffix suffix s = if hasSuffix s suffix then Just (trimSuffix s suffix) els
 -- Without the white space at both ends.
 foreign import go "strings.TrimSpace" strip :: String -> String
 
+-- Without the white space at the start, and at the end.
+stripStart, stripEnd :: String -> String
+stripStart s = dropWhile isSpace s
+stripEnd s = dropWhileEnd isSpace s
+
 -- In small letters, and in capitals: of any alphabet, as Unicode says.
 foreign import go "strings.ToLower" toLower :: String -> String
 foreign import go "strings.ToUpper" toUpper :: String -> String
@@ -116,3 +123,37 @@ takeWhile f s = takeBytes (spanBytes f s) s
 
 dropWhile :: (Char -> Bool) -> String -> String
 dropWhile f s = dropBytes (spanBytes f s) s
+
+-- The longest run of characters at the end that satisfy f, and what is
+-- before it: dropWhileEnd (== '0') "1.500" is "1.5".
+takeWhileEnd, dropWhileEnd :: (Char -> Bool) -> String -> String
+takeWhileEnd f s = dropBytes (byteLength (dropWhileEnd f s)) s
+dropWhileEnd f s = trimRight s f
+
+foreign import go "strings.TrimRightFunc" trimRight :: String -> (Char -> Bool) -> String
+foreign import go "rt_byteLength" byteLength :: String -> Int
+
+-- The last n characters, and all but them.
+takeEnd, dropEnd :: Int -> String -> String
+takeEnd n s = drop (length s - n) s
+dropEnd n s = take (length s - n) s
+
+-- With this character after it, or before it, until it has n: a column of a
+-- table. One that has more stays as it is.
+justifyLeft, justifyRight :: Int -> Char -> String -> String
+justifyLeft n c s = s ++ replicate (n - length s) (pack [c])
+justifyRight n c s = replicate (n - length s) (pack [c]) ++ s
+
+-- What is before the first time part is in s, and the rest, from it on:
+-- breakOn ": " "a: b" is ("a", ": b").
+breakOn :: String -> String -> (String, String)
+breakOn part s = case splitOn part s of
+  before : _ : _ -> (before, dropBytes (byteLength before) s)
+  _ -> (s, "")
+
+-- How many times part is in s, without overlapping.
+count :: String -> String -> Int
+count part s = Prelude.length (splitOn part s) - 1
+
+reverse :: String -> String
+reverse s = pack (Prelude.reverse (unpack s))

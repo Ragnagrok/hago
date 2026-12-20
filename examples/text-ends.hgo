@@ -1,0 +1,13 @@
+-- The functions of Data.String on the end of a text, with the names that
+-- Haskell's Data.Text gives them.
+module Main where
+
+import qualified Data.String as S
+
+main :: IO ()
+main = do
+  print (S.dropWhileEnd (== '0') "1.500", S.takeWhileEnd (== '0') "1.500", S.dropWhileEnd (== 'x') "")
+  print (S.stripStart "  añ o ", S.stripEnd "  añ o ", S.strip "  añ o ")
+  print (S.takeEnd 2 "señal", S.dropEnd 2 "señal", S.takeEnd 9 "ab", S.dropEnd 9 "ab", S.takeEnd (-1) "ab")
+  print (S.justifyLeft 5 '.' "ñu", S.justifyRight 5 ' ' "ñu", S.justifyRight 1 ' ' "ñu")
+  print (S.breakOn ": " "a: b: c", S.breakOn "x" "abc", S.count "ab" "abcab", S.reverse "señal")

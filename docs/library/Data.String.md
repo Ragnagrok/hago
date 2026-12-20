@@ -57,6 +57,18 @@ strip :: String -> String
 Without the white space at both ends.
 
 ```haskell
+stripStart :: String -> String
+```
+
+Without the white space at the start, and at the end.
+
+```haskell
+stripEnd :: String -> String
+```
+
+Without the white space at the start, and at the end.
+
+```haskell
 toLower :: String -> String
 ```
 
@@ -112,4 +124,61 @@ in one pass and without copying: both share the text.
 break :: (Char -> Bool) -> String -> (String, String)
 takeWhile :: (Char -> Bool) -> String -> String
 dropWhile :: (Char -> Bool) -> String -> String
+```
+
+```haskell
+takeWhileEnd :: (Char -> Bool) -> String -> String
+```
+
+The longest run of characters at the end that satisfy f, and what is
+before it: dropWhileEnd (== '0') "1.500" is "1.5".
+
+```haskell
+dropWhileEnd :: (Char -> Bool) -> String -> String
+```
+
+The longest run of characters at the end that satisfy f, and what is
+before it: dropWhileEnd (== '0') "1.500" is "1.5".
+
+```haskell
+takeEnd :: Int -> String -> String
+```
+
+The last n characters, and all but them.
+
+```haskell
+dropEnd :: Int -> String -> String
+```
+
+The last n characters, and all but them.
+
+```haskell
+justifyLeft :: Int -> Char -> String -> String
+```
+
+With this character after it, or before it, until it has n: a column of a
+table. One that has more stays as it is.
+
+```haskell
+justifyRight :: Int -> Char -> String -> String
+```
+
+With this character after it, or before it, until it has n: a column of a
+table. One that has more stays as it is.
+
+```haskell
+breakOn :: String -> String -> (String, String)
+```
+
+What is before the first time part is in s, and the rest, from it on:
+breakOn ": " "a: b" is ("a", ": b").
+
+```haskell
+count :: String -> String -> Int
+```
+
+How many times part is in s, without overlapping.
+
+```haskell
+reverse :: String -> String
 ```

@@ -5,7 +5,12 @@ module Main where
 import Fields.Item (Item, make)
 
 main :: IO ()
-main = print (map (.size) [double (make 2)], (make 3).label, (double (make 5)).size)
+main = do
+  print (map (.size) [double (make 2)], (make 3).label, (double (make 5)).size)
+  -- and where it is not, if it is the only type that has the field
+  let big i = i.size > 3
+      twice i = i {size = i.size + i.size}
+  print (big (make 4), (twice (make 4)).size)
 
 double :: Item -> Item
 double i = i {size = i.size * 2}

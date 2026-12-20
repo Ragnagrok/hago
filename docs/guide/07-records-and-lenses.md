@@ -28,7 +28,8 @@ Haskell's records have well-known problems. Hago avoids each of them:
 - **Fields respect abstraction.** A type exported without `(..)` keeps its fields hidden too. One
   whose module exports the constructors has its fields everywhere: a module that gets such a value
   reads `item.size` with nothing to import, as Go does. Where the type is not known, as in
-  `\x -> x.size` alone, it is looked for among those whose constructors are imported.
+  `\x -> x.size` alone, it is looked for among those whose constructors are imported, and if
+  none has the field, among the rest.
 - **Nested updates are short.** `p { home.x = 3.5 }` instead of
   `p { home = (home p) { x = 3.5 } }`.
 

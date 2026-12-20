@@ -760,7 +760,7 @@ solveGen env gen0 = do
         visible <- gets stFields
         case (defaultFor cs, [f | c <- cs, Just f <- [fieldOf c]]) of
           (Just t, _) -> bindMeta m t
-          (Nothing, f : _) -> atLoc l (throw ("the field " ++ f ++ " belongs to " ++ joinAnd (map unqual (M.findWithDefault [] f visible))
+          (Nothing, f : _) -> atLoc l (throw ("the field " ++ f ++ " belongs to " ++ (case M.findWithDefault [] f visible of { [] -> "several record types"; rs -> joinAnd (map unqual rs) })
             ++ ", and nothing here says which; say it with a type annotation"))
           (Nothing, []) -> do
             say <- gets (\s -> first >>= \h -> IM.lookup h (stSayType s))
