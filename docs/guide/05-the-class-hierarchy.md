@@ -49,7 +49,8 @@ still lives with:
   `showParen` are there for code that builds text from the right, though `showsPrec` gives a
   `String`.
 - **`foldl` is strict,** because the language is, so there is no `foldl'`.
-- **`String` is not `[Char]`.**
+- **`String` is not `[Char]`,** though a text between quotes is either
+  ([The idea](01-the-idea.md#where-the-syntax-parts-from-the-haskell-2010-report)).
 - **`|>` is in the Prelude:** `x |> f` is `f x`, Haskell's `&` from `Data.Function` under the
   name Elm, F# and OCaml give it, so a pipeline reads from top to bottom
   (`[1 .. n] |> filter even |> sum`). It compiles as the nested calls, fused the same.

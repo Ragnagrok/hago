@@ -2301,6 +2301,10 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
         (`compileUnits` and `compileWhatCan`, in `Driver.hs`; `ckBroken`), and one that cannot be read does not hide the others.
       - `hago verify` lays out, checks, tests and builds a directory, and says little; `hago api` says what a module exports, a
         line for each name, or where a name is (`signatures` and `lookUp`, in `Doc.hs`; `verify/`).
+      - A text between quotes is a `[Char]` where a list is expected, in an expression and in a pattern, and a `String`
+        otherwise (2026-12-20): 11 of the 12 errors that Sonnet and Haiku had for a `String` not being a list were a literal.
+        No class: an argument that is a literal waits for the others and for the result to say which it is, as a lambda does
+        (`textAsList`, in `Typecheck.hs`; `examples/text-lists.hgo`). One of up to 100 characters is made once (`Lift.hs`).
       - Haskell's modules `Text.Read`, `Data.Function`, `Data.Functor`, `Data.Tuple`, `Data.Bifunctor`, `Data.Traversable`
         and `Control.Concurrent.MVar`.
 - [x] **Files through a `Handle`** (2026-12-05): `openFile` and `withFile` in `ReadMode`,

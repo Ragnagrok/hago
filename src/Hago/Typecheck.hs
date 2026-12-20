@@ -626,8 +626,8 @@ sizedRanges = ("Int", signed 64) : ("Data.Word.Word", unsigned 64)
     signed, unsigned :: Int -> (Integer, Integer)
 
 -- | An application, and the type expected of it when it is known: the
--- result is unified with it before the lambda arguments are checked, so
--- they see what it fixes.
+-- result is unified with it before the arguments that wait for it are
+-- checked, lambdas and some texts, so they see what it fixes.
 inferApp :: Env -> Maybe Type -> Expr -> TC (CExpr, Type)
 inferApp env expected e = do
   let (f, args) = spine e
@@ -668,7 +668,11 @@ inferApp env expected e = do
           ex' <- zonkT ex
           unless (lazyMismatch tr' ex' || isLazy tr' || isLazy ex') (unify tr' ex')
         improve env
-      cargs <- forM (zip [0 ..] slots) $ \(i, slot) -> either (\(a, p) -> argument i (check env a p)) pure slot
+      -- a text first, since it may say what a lambda is given
+      known <- forM (zip [0 ..] slots) $ \(i, slot) -> case slot of
+        Left (a, p) | isJust (textLiteral a) -> Right <$> argument i (check env a p)
+        _ -> pure slot
+      cargs <- forM (zip [0 ..] known) $ \(i, slot) -> either (\(a, p) -> argument i (check env a p)) pure slot
       pure (CApp cf cargs, tr)
     -- a mismatch in an argument of a function of the program's or a
     -- library's says which argument, and the function's type
@@ -696,11 +700,14 @@ inferApp env expected e = do
     -- A lambda argument is checked after the other arguments, so in
     -- map (.name) people the type of people says which name is meant, and
     -- after the result type, so in get >>= \n -> ... the state's type is
-    -- known.
+    -- known. So is a text between quotes when its type is not known by
+    -- then, since it can be a String or a [Char]: in "." ++ digits, digits
+    -- says which.
     walk _ t [] = pure ([], t)
     walk i t (a : as) = do
       (p, r) <- splitArrow t
-      slot <- if isLam a then pure (Left (a, p)) else Right <$> argument i (check env a p)
+      waits <- if isJust (textLiteral a) then undecided <$> zonkT p else pure (isLam a)
+      slot <- if waits then pure (Left (a, p)) else Right <$> argument i (check env a p)
       (rest, tr) <- walk (i + 1) r as
       pure (slot : rest, tr)
     isLeftSlot = either (const True) (const False)
@@ -708,6 +715,29 @@ inferApp env expected e = do
       ELoc _ x -> isLam x
       ELam _ _ -> True
       _ -> False
+
+-- | A text between quotes.
+textLiteral :: Expr -> Maybe String
+textLiteral e = case unLoc e of
+  ELit (LStr s) -> Just s
+  _ -> Nothing
+
+-- | Whether a type may still be a String or a [Char].
+undecided :: Type -> Bool
+undecided = \case
+  TMeta _ -> True
+  TApp (TMeta _) _ -> True
+  TCon "Lazy" [t] -> undecided t
+  _ -> False
+
+-- | Whether a type that is expected of a text between quotes makes it a list
+-- of characters: a list, or something that is of characters and is not known
+-- yet, as the t of elem :: a -> t a -> Bool, which a String is not.
+textAsList :: Type -> Bool
+textAsList = \case
+  TCon "[]" [_] -> True
+  TApp (TMeta _) _ -> True
+  _ -> False
 
 -- | A use of Debug.Trace, outside it, kept for the warning that it is left
 -- in the program.
@@ -914,6 +944,11 @@ check env e expected = do
           t'@(TCon "Lazy" _) -> unify t' ex >> pure c
           t' -> unify t' inner >> pure (CDelay inner c)
       _ -> CDelay inner <$> check env e inner
+    -- a text between quotes is a String, or a [Char] where a list is
+    -- expected; and nothing else is, so there is no class to choose by
+    (ELit (LStr s), _) | textAsList ex -> do
+      unify (tList tChar) ex
+      pure (if null s then CCon "[]" [tChar] (tList tChar) else CApp (CVar "unpack" (Inst [] []) (tString ~> tList tChar)) [CLit (LStr s)])
     (ELam ps body, _) -> checkLam env ps body ex
     (EApp {}, _) -> do
       (c, t) <- inferApp env (Just ex) e
@@ -924,6 +959,12 @@ check env e expected = do
       (r, cs) <- doStmts env m ss
       unify (tApp m r) ex
       pure (CDo m d r cs)
+    -- the other branch says what a text is, if what is expected does not
+    (EIf c a b, _) | isJust (textLiteral a), undecided ex -> do
+      c' <- check env c tBool
+      b' <- check env b ex
+      a' <- check env a ex
+      pure (CIf c' a' b' ex)
     (EIf c a b, _) -> CIf <$> check env c tBool <*> check env a ex <*> check env b ex <*> pure ex
     (ECase s alts, _) -> do
       -- the alternatives of a case the program writes; those the parser
@@ -1110,6 +1151,8 @@ checkPat env p t = do
       dEq <- newHole (IsIn "Eq" [t'])
       dFrac <- literalHole (IsIn "Fractional" [t'])
       pure (CPFrac x t' dEq dFrac, [])
+    -- a text is the list of its characters where one is matched
+    (PLit (LStr s), _) | textAsList t' -> checkPat env (foldr (\c rest -> PCon ":" [PLit (LChar c), rest]) (PCon "[]" []) s) t'
     (PLit l, _) -> unify t' (litType l) >> pure (CPLit l, [])
     (PCon k ps, _) -> do
       ci <- lookupCon env k

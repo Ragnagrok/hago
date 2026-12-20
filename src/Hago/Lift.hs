@@ -35,7 +35,7 @@ import qualified Data.Map as M
 import qualified Data.Set as S
 import Hago.Core
 import Hago.Inline (freeVars, renameBinders)
-import Hago.Syntax (Name)
+import Hago.Syntax (Lit (..), Name)
 import Hago.Typecheck (primSchemes)
 
 data S = S
@@ -220,8 +220,9 @@ etaExpand prog tb = case tbBody tb of
 -- time the code around it runs: it is data, so making it once cannot fail
 -- or keep more than the code says. A call is not moved, even when
 -- everything it is given is constant, since keeping its result for the
--- whole run could keep a long list alive. The same value written twice is
--- one.
+-- whole run could keep a long list alive; but the characters of a text
+-- between quotes are, if it is short, since c `elem` "aeiou" made them each
+-- time. The same value written twice is one.
 floatStatics :: Program -> Program
 floatStatics prog = prog {progBinds = reverse new ++ binds'}
   where
@@ -263,6 +264,7 @@ floatStatics prog = prog {progBinds = reverse new ++ binds'}
       e@(CApp (CCon _ _ t) as)
         | length as == arrows t, all constant as
         , let r = zonk (progSubst prog) (snd (splitFun (length as) t)), concrete r, sized e -> Just r
+      CApp (CVar "unpack" _ t) [CLit (LStr s)] | length (take 101 s) <= 100 -> Just (zonk (progSubst prog) (snd (splitFun 1 t)))
       _ -> Nothing
     constant = \case
       CLit _ -> True

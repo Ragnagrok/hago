@@ -1,3 +1,4 @@
 -- expects: a String is not a list: unpack turns it into a [Char]
+-- Only a text between quotes can be one, where a list is expected.
 main :: IO ()
-main = print (reverse "abc")
+main = print (reverse (show 12))

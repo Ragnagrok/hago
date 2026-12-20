@@ -1,0 +1,54 @@
+-- A text between quotes is a String, or the list of its characters where a
+-- list is expected, in an expression and in a pattern.
+module Main where
+
+import Data.Char (isDigit, toUpper)
+import Data.List (isPrefixOf, sort)
+import qualified Data.Map as Map
+
+main :: IO ()
+main = do
+  -- a String if nothing says otherwise
+  print "text"
+  putStrLn ("a" ++ "b")
+  let plain = "plain"
+  putStrLn plain
+  -- of something foldable, which a String is not
+  print (length "abc", elem 'e' "aeiou", null "")
+  mapM_ print "xy"
+  print (foldr (\c n -> if c == 'a' then n + 1 else n) 0 "banana")
+  -- a list
+  print (zip "ab" [1 ..], reverse "abc", sort "hello", map toUpper "shout")
+  print (decimal "12" "5", decimal "12" "")
+  print (map keyword [unpack "clear", unpack "clean", unpack "", unpack "un"])
+  print (unpack "true" == "true", "true" == unpack "true")
+  print (isPrefixOf "ab" (unpack "abc"), words' "two words")
+  print (Map.findWithDefault "none" 'x' (Map.fromList [('y', unpack "yes")]))
+  print (ext 'c', ext 'd', [c | c <- "a1b2", isDigit c])
+  print (parse "x", parse "7")
+
+-- The digits on both sides of a literal say what it is.
+decimal :: [Char] -> [Char] -> String
+decimal ds fs = pack (ds ++ (if null fs then "" else "." ++ fs))
+
+keyword :: [Char] -> Int
+keyword = \case
+  "clear" -> 1
+  "" -> 0
+  'u' : "n" -> 2
+  c : _ | c `elem` "cde" -> 3
+  _ -> 4
+
+words' :: [Char] -> [String]
+words' cs = case break (== ' ') cs of
+  (w, " ") -> [pack w]
+  (w, ' ' : rest) -> pack w : words' rest
+  (w, _) -> [pack w]
+
+ext c = if c == 'c' then "" else ['.', c]
+
+parse :: [Char] -> Either [Char] Int
+parse cs
+  | cs == "" = Left "nothing"
+  | all isDigit cs = Right (length cs)
+  | otherwise = Left ("no digits in " ++ cs)

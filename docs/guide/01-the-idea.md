@@ -106,7 +106,11 @@ L); `examples/syntax-*.hgo` hold the tricky cases. Where it differs:
   that some other token could only close by a parse error needs explicit braces or a new line.
 - **`f.g` is not composition:** `.` with no spaces is a record field (`p.name`), so composition
   is written `f . g`.
-- **A string literal is a `String`, never a `[Char]`,** so it is not a list pattern.
+- **A string literal is a `String`, or a `[Char]` where a list is expected,** in an expression
+  (``c `elem` "aeiou"``, `"0." ++ digits`) and in a pattern. It is those two and nothing else: there
+  is no `IsString`, whose literals are ambiguous in `length "abc"`. What is expected is what is
+  known by then, from a signature, the other arguments or the result; when nothing says, it is a
+  `String`. A variable of type `String` is never a list: `unpack` is written.
 - **No `n+k` patterns, no `(x <+> y) = e` pattern binding of an operator,** as in Haskell 2010.
 - **A `!` after a space and touching what follows is a bang pattern,** as in GHC 9 (proposal
   229), not the definition of an operator `!` the Report reads in `f !x = e`; `a ! b` and `a!b`
