@@ -2305,6 +2305,9 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
         otherwise (2026-12-20): 11 of the 12 errors that Sonnet and Haiku had for a `String` not being a list were a literal.
         No class: an argument that is a literal waits for the others and for the result to say which it is, as a lambda does
         (`textAsList`, in `Typecheck.hs`; `examples/text-lists.hgo`). One of up to 100 characters is made once (`Lift.hs`).
+      - From the long project (2026-12-20): `unlines`, `unwords` and `mconcat` of `String`s join in one pass; `foldl'` is in the
+        Prelude; and a field is read where its type is known, if its module exports the constructors, though they are not
+        imported (`stOpened`; `examples/fields-of-others.hgo`).
       - Haskell's modules `Text.Read`, `Data.Function`, `Data.Functor`, `Data.Tuple`, `Data.Bifunctor`, `Data.Traversable`
         and `Control.Concurrent.MVar`.
 - [x] **Files through a `Handle`** (2026-12-05): `openFile` and `withFile` in `ReadMode`,

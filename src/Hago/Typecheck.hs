@@ -273,8 +273,9 @@ recordOf env labels cands t =
     t'@(TCon c args) | Just r <- M.lookup c (envRecords env), length args == length (recParams r) ->
       case filter (`M.notMember` recFields r) labels of
         (l : _) -> throw ("the type " ++ pretty t' ++ " has no field " ++ l)
-        []
-          | c `elem` cands -> pure (c, args, r)
+        [] -> gets (S.member c . stOpened) >>= \opened -> case () of
+         _
+          | c `elem` cands || opened -> pure (c, args, r)
           | otherwise -> throw ("the fields of " ++ unqual c ++ " are not visible here: its module does not export its constructors")
     t'@(TMeta _) -> guess t'
     t'@(TApp _ _) -> guess t'
@@ -1715,7 +1716,7 @@ instance Monoid Checked where
 -- those deriving via can look into.
 typecheckModule :: Bool -> FilePath -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> S.Set Name -> Checked -> [Decl] -> (Maybe String, Maybe Checked)
 typecheckModule marks file m spelt visible opened before ds =
-  case runStateT (tcModule (file == "<interactive>") m opened before' (ds ++ fieldInstances ds)) (initialSt marks m spelt visible) of
+  case runStateT (tcModule (file == "<interactive>") m opened before' (ds ++ fieldInstances ds)) (initialSt marks m spelt visible opened) of
     Left e@(TcErr _ _ _ kept) -> (Just (said (e : kept)), Nothing)
     Right (ck, st) -> case stReports st of
       [] -> (Nothing, Just (whole ck) {ckDebug = reverse (stDebug st)})

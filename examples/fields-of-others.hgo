@@ -1,0 +1,11 @@
+-- The fields of a type whose module exports its constructors are read and
+-- changed where the type is known, though the constructors are not imported.
+module Main where
+
+import Fields.Item (Item, make)
+
+main :: IO ()
+main = print (map (.size) [double (make 2)], (make 3).label, (double (make 5)).size)
+
+double :: Item -> Item
+double i = i {size = i.size * 2}

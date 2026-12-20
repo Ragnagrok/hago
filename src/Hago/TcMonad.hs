@@ -82,6 +82,8 @@ data St = St
   , stDebug :: [(Loc, Name)]               -- ^ the uses of Debug.Trace, last first, for a warning
   , stMarks :: Bool                        -- ^ whether bodies get the marks of their lines (see 'markedAt')
   , stFields :: M.Map Name [Name]          -- ^ the record types whose fields are visible here, by field
+  , stOpened :: S.Set Name                 -- ^ the types whose constructors their modules export: their fields can be used
+                                           --   where the type is known, though this module does not import the constructors
   }
 
 -- | What a pattern of an existential constructor opens: the rigid type
@@ -98,11 +100,11 @@ isHiddenVar :: Name -> Bool
 isHiddenVar = isPrefixOf "ex'"
 
 -- | The state checking starts from.
-initialSt :: Bool -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> St
-initialSt marks m spelt fields = St
+initialSt :: Bool -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> S.Set Name -> St
+initialSt marks m spelt fields opened = St
   { stNext = 0, stSub = IM.empty, stWanted = [], stSolved = IM.empty, stLoc = Nothing, stLifted = [], stTaken = S.empty
   , stModule = m, stSpellings = spelt, stHoles = [], stArg = Nothing, stArgOf = IM.empty, stLiterals = IS.empty, stTypeArgs = IS.empty, stSayType = IM.empty, stHidden = Nothing, stBigLiterals = [], stQualifiers = M.empty, stIn = []
-  , stReports = [], stDebug = [], stFields = fields, stMarks = marks }
+  , stReports = [], stDebug = [], stFields = fields, stOpened = opened, stMarks = marks }
 
 -- | A hole, _ or _name where an expression goes: where, its name, its type,
 -- and the local variables in scope there.
@@ -256,6 +258,8 @@ unifyIn whole x y = do
               \which is Nothing when there is no value. Match it with case, or give a default with fromMaybe."
           | TCon "Maybe" [t] <- want, t == got = "Just turns a value into " ++ article want ++ "."
           | got == tInt, want == tDouble = "fromIntegral turns an Int into a Double."
+          | TCon "Integer" [] <- got, want == tInt = "fromIntegral turns an Integer into an Int, which has 64 bits."
+          | got == tInt, TCon "Integer" [] <- want = "fromIntegral turns an Int into an Integer."
           | got == tDouble, want == tInt = "round, truncate, floor and ceiling turn a Double into an Int."
           | want == TCon "String" [], got `elem` [tInt, tDouble, tBool, tChar] = "show turns " ++ article got ++ " into a String."
           | TCon "IO" [t] <- got, t == want =
@@ -692,6 +696,7 @@ solveGen env gen0 = do
     step' (h, IsIn c ts, l) = atLoc l $ do
       p <- IsIn c <$> mapM zonkT ts
       visible <- gets stFields
+      opened <- gets stOpened
       let k = keyOf env p
       case [(g, d) | (g@(IsIn gc _), d) <- envGivens env, gc == c, keyOf env g == k] of
         -- the dependency fixes the other types to the given's
@@ -701,7 +706,7 @@ solveGen env gen0 = do
         [] -> case (k, candidates env p) of
           (TMeta _, _) -> pure [(h, p, l)]
           -- a field is read only where its type's constructors are visible
-          (TCon kc _, [_]) | Just f <- fieldOf c, kc `notElem` M.findWithDefault [] f visible ->
+          (TCon kc _, [_]) | Just f <- fieldOf c, kc `notElem` M.findWithDefault [] f visible, not (S.member kc opened) ->
             throw ("the fields of " ++ unqual kc ++ " are not visible here: its module does not export its constructors")
           (_, [ih]) -> do
             s <- instanceFor env ih p
