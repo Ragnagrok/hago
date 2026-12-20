@@ -587,9 +587,10 @@ else
 fi
 
 # hago api: a module of the library, one of the program, a name with its
-# module and one without, and one that is nowhere
+# module and one without, one that its module takes from the Prelude, and one
+# that is nowhere
 status=0
-actual=$(cd verify/good && "$hago" api Data.Tuple Count Data.Function.on swapMVar Nowhere 2>&1) || status=$?
+actual=$(cd verify/good && "$hago" api Data.Tuple Count Data.Function.on swapMVar Data.Char.isDigit Nowhere 2>&1) || status=$?
 if [ $status == 1 ] && [ "$actual" == "$(cat verify/api.out)" ]; then
   echo "ok   hago api says what modules export and where names are"
 else

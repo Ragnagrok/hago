@@ -360,17 +360,17 @@ api path names = do
   let here = path {spDirs = "." : spDirs path}
       libraryHas m = any (\(n, _, _, _) -> n == m) library
       unitsOf m = if libraryHas m then pure (Right library) else interfacesOf here [m]
-      named x units = case lookUp x units of
+      named x wanted units = case lookUp x wanted units of
         [] -> Left ("nothing is named " ++ x)
         ls -> Right ls
       -- what is wrong with a module, or that there is none
       wrong n e = if "<modules>" `isPrefixOf` e then pure (Left ("there is no module " ++ n ++ ", here, in the library or in a package of go.mod")) else Left <$> quoteSource e
-  shown <- forM names $ \n -> if not (any isUpper (take 1 n)) then pure (named n library) else unitsOf n >>= \case
+  shown <- forM names $ \n -> if not (any isUpper (take 1 n)) then pure (named n (const True) library) else unitsOf n >>= \case
     Right units -> pure (Right (signatures [n] units))
     -- a constructor or a type, or a name in its module
     Left e -> case splitQual n of
-      (Just m, x) -> unitsOf m >>= either (const (wrong m e)) (pure . named x . filter (\(u, _, _, _) -> u == m))
-      _ -> either (const (wrong n e)) (pure . Right) (named n library)
+      (Just m, x) -> unitsOf m >>= either (const (wrong m e)) (pure . named x (== m))
+      _ -> either (const (wrong n e)) (pure . Right) (named n (const True) library)
   putStr (unlines (intercalate [""] [ls | Right ls <- shown]))
   hFlush stdout
   mapM_ reportError [e | Left e <- shown]

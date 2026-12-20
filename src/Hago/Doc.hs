@@ -117,15 +117,17 @@ comment doc = case firstSentence doc of
       (some, []) -> unwords (map snd some)
       (some, _) -> unwords (map snd some) ++ " ..."
 
--- | Where a name is, in the modules given, and all that is said of it; if
--- none has it, the names that contain it.
-lookUp :: Name -> [Unit] -> [String]
-lookUp name units = case [(m, e) | (m, e) <- entries, name `elem` enNames e] of
+-- | Where a name is, in the modules given, or, if there is none, in the others
+-- that they come with, as one that a module takes from the Prelude; and all
+-- that is said of it. If none has it, the names that contain it.
+lookUp :: Name -> (Name -> Bool) -> [Unit] -> [String]
+lookUp name wanted units = case sortOn (not . wanted . fst) [(m, e) | (m, e) <- entries, name `elem` enNames e] of
   [] -> take 30 [m ++ ": " ++ l | (m, e) <- entries, any ((map toLower name `isInfixOf`) . map toLower) (enNames e), l <- take 1 ([c | c <- enCode e, map toLower name `isInfixOf` map toLower c] ++ brief e)]
-  found -> intercalate [""] [("-- " ++ m) : enCode e ++ map ("-- " ++) (enDoc e ++ enAfter e) | (m, e) <- found]
+  found@((first, _) : _) -> intercalate [""] [("-- " ++ m) : enCode e ++ map ("-- " ++) (enDoc e ++ enAfter e) | (m, e) <- found, wanted m || not (wanted first)]
   where
     allChecked = mconcat [ifChecked i | (_, _, _, i) <- units]
-    entries = [(m, e) | u@(m, _, _, _) <- units, Right es <- pgEntries (contents allChecked M.empty u), e <- es]
+    entries = concat [[(m, e) | Right es <- pgEntries page, e <- es] ++ [(m, Entry True [] [operator n ++ " :: " ++ t] [] [n] t) | (n, t) <- pgBuiltins page]
+                     | u@(m, _, _, _) <- units, let page = contents allChecked M.empty u]
 
 -- A module ----------------------------------------------------------------------
 

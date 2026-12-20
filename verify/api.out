@@ -13,4 +13,7 @@ on :: (b -> b -> c) -> (a -> b) -> a -> a -> c
 -- Control.Concurrent.MVar
 swapMVar :: MVar a -> a -> IO a
 -- Puts a value in the place of the one there is, and gives that one.
+
+-- Prelude
+isDigit :: Char -> Bool
 there is no module Nowhere, here, in the library or in a package of go.mod
