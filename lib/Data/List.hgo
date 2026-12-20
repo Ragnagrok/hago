@@ -18,8 +18,6 @@ module Data.List
   , zip4, zipWith4, genericLength, foldl'
   ) where
 
-import Data.Foldable (foldl')
-
 infix 5 \\
 
 -- Sorting ------------------------------------------------------------------------

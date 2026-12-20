@@ -48,7 +48,7 @@ still lives with:
   `isNegativeZero` and `floatDigits`. `ShowS`, `shows`, `showString`, `showChar` and
   `showParen` are there for code that builds text from the right, though `showsPrec` gives a
   `String`.
-- **`foldl` is strict,** because the language is, so there is no `foldl'`.
+- **`foldl` is strict,** because the language is, and `foldl'` is the same.
 - **`String` is not `[Char]`,** though a text between quotes is either
   ([The idea](01-the-idea.md#where-the-syntax-parts-from-the-haskell-2010-report)).
 - **`|>` is in the Prelude:** `x |> f` is `f x`, Haskell's `&` from `Data.Function` under the

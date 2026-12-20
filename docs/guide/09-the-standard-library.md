@@ -24,7 +24,7 @@ the terminal, a line for each name (see [Using it](02-using-it.md)):
 | `Data.Set` | the same for sets: `member`, `union`, `intersection`, `difference`, `isSubsetOf`; import it qualified |
 | `Data.IntMap` | `Data.Map` with `Int` keys, under containers' name (`IntMap v` is `Map Int v`); `Data.Map.Strict` and `Data.IntMap.Strict` are the same maps, since Hago's values are computed when they are put in |
 | `Data.Sequence` | sequences with `<\|`, `\|>`, `><`, `lookup` and `!?` (with `Maybe`), `update`, `insertAt`, `deleteAt`, `splitAt`, `take`, `drop`, `viewl`, `viewr`, all in logarithmic time: a balanced tree by position, not containers' finger tree, which Hago's specialisation cannot copy; import it qualified |
-| `Data.Foldable` | `Foldable` and its functions, the Prelude's, under that name, with `foldl'` and `asum` |
+| `Data.Foldable` | `Foldable` and its functions, the Prelude's, under that name, with `asum` |
 | `Data.Function`, `Data.Functor`, `Data.Tuple` | `on`, `fix`, `&`, `applyWhen`; `<&>`, `$>`, `void`; `swap`, and the Prelude's that Haskell has there |
 | `Data.Bifunctor`, `Data.Traversable` | `bimap`, `first`, `second` for pairs and `Either`; `for`, `mapAccumL` and the Prelude's `traverse` |
 | `Data.Maybe` | `isJust`, `isNothing`, `catMaybes`, `mapMaybe`, `listToMaybe`, `maybeToList`, `fromMaybe` (no `fromJust`) |
@@ -74,8 +74,8 @@ the terminal, a line for each name (see [Using it](02-using-it.md)):
 | `Data.Symbol` | `Symbol`, a string compared and hashed by pointer (Go's `unique`): `intern`, `unintern`; its order is the string's; a key of `Data.HashTable` |
 | `Data.Memo` | `memoWeak`, a function that remembers its results only while something holds them, on Go's weak pointers: see [Mutable state](15-mutable-state.md) |
 
-**One function has one definition.** Where two modules give the same one, as `Data.List` and
-`Data.Foldable` do with `foldl'`, it is the same, so importing both is not ambiguous. A name that is
+**One function has one definition.** Where two modules give the same one, as `Data.Map`
+and `Data.Map.Strict` do with `insert`, it is the same, so importing both is not ambiguous. A name that is
 in several, as `filter` is in `Data.Map` and `Data.Set`, is for another type in each. What the
 language or the Prelude already says has no second name, but for those that Haskell's programs
 import: `&`, in `Data.Function`, is `|>`, and `readMaybe`, in `Text.Read`, is `read`.

@@ -977,6 +977,11 @@ minimum xs = foldl (\acc x -> Just (maybe x (\m -> min m x) acc)) Nothing xs
 find :: Foldable t => (a -> Bool) -> t a -> Maybe a
 find p xs = foldr (\x rest -> if p x then Just x else rest) Nothing xs
 
+-- foldl, under the name that Haskell gives the one that computes as it goes,
+-- as this one does.
+foldl' :: Foldable t => (b -> a -> b) -> b -> t a -> b
+foldl' f z xs = foldl f z xs
+
 concat :: Foldable t => t [a] -> [a]
 concat xss = concatMap (\xs -> xs) xss
 

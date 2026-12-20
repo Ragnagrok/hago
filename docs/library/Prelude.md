@@ -579,6 +579,16 @@ all :: Foldable t => (a -> Bool) -> t a -> Bool
 maximum :: (Foldable t, Ord a) => t a -> Maybe a
 minimum :: (Foldable t, Ord a) => t a -> Maybe a
 find :: Foldable t => (a -> Bool) -> t a -> Maybe a
+```
+
+```haskell
+foldl' :: Foldable t => (b -> a -> b) -> b -> t a -> b
+```
+
+foldl, under the name that Haskell gives the one that computes as it goes,
+as this one does.
+
+```haskell
 concat :: Foldable t => t [a] -> [a]
 concatMap :: Foldable t => (a -> [b]) -> t a -> [b]
 traverse_ :: (Foldable t, Applicative f) => (a -> f b) -> t a -> f ()

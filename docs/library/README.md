@@ -36,7 +36,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Data.Csv](Data.Csv.md) | CSV (RFC 4180), the tables that spreadsheets and databases export, over Go's encoding/csv. |
 | [Data.Either](Data.Either.md) | Functions on lists of Eithers, as Haskell's Data.Either. |
 | [Data.Encoding](Data.Encoding.md) | Writing any bytes with a few safe characters, and back: base64 (RFC 4648, with padding) and hexadecimal; any text in the address of a page, and in a page of HTML. |
-| [Data.Foldable](Data.Foldable.md) | Foldable and its functions, as Haskell's Data.Foldable: all of them are the Prelude's, so this module only gives them under that name, with foldl' (which is foldl: Hago computes as it goes). |
+| [Data.Foldable](Data.Foldable.md) | Foldable and its functions, as Haskell's Data.Foldable: all of them are the Prelude's, so this module only gives them under that name, with asum. |
 | [Data.Function](Data.Function.md) | Functions on functions, as Haskell's Data.Function. |
 | [Data.Functor](Data.Functor.md) | Functor and its functions, as Haskell's Data.Functor. |
 | [Data.Functor.Const](Data.Functor.Const.md) | The functor that holds a value of another type and none of its own: fmap leaves it as it is. |
