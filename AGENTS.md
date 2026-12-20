@@ -20,7 +20,8 @@ write instead: believe its hint. Write the whole program and its tests, and then
 ## What is not as in Haskell
 
 - **A `String` is not a list.** Use `Data.String` (`import qualified Data.String as S`): `S.uncons`, `S.length`,
-  `S.strip`, `S.toUpper`, `S.splitOn`, `S.isInfixOf`, `S.span`, `S.take`, `S.filter`. `++`, `<>`, `words`, `lines`,
+  `S.strip`, `S.toUpper`, `S.splitOn`, `S.isInfixOf`, `S.span`, `S.take`, `S.filter`, and `Data.Text`'s
+  `S.dropWhileEnd`, `S.breakOn`, `S.justifyRight`. `++`, `<>`, `words`, `lines`,
   `unwords` and `unlines` work on it. `unpack` and `pack` go to `[Char]` and back. Only a text between quotes is a list
   where one is expected: ``c `elem` "aeiou"``, and `"abc"` as a pattern of a `[Char]`.
 - **What may not be there is a `Maybe`:** `head`, `last`, `(!!)`, `lookup`, `maximum`, `minimum`, `foldr1` and
@@ -29,16 +30,16 @@ write instead: believe its hint. Write the whole program and its tests, and then
   `case`, `&&`, `||`, guards and the tail of a list wait, and so does what has the type `Lazy a`.
 - **A field is read with a dot,** `point.x`, and is not a function: `map (.x) points`. Several records may have
   a field of the same name. `point {x = 1}` changes it, and `Point {x, y}` is `Point {x = x, y = y}`, also in
-  a pattern.
+  a pattern. To read a field or change it there is nothing to import.
 - **A `case` covers every constructor,** or it does not compile.
 - **A name is the nearest thing that has it:** what the module defines, then what an import lists, then what the program's
   own modules give, then the library, then the Prelude. A type of yours may have a constructor `Sum`, with nothing to hide.
 - **The library's names and types are those of `base`, `containers`, `mtl` and `parsec`,** with no package to
-  install, so there is no need to read its pages for them. As there, `sortOn`, `nub`, `partition`, `intercalate` and
-  `foldl'` are in `Data.List`, `isJust`, `mapMaybe` and `catMaybes` in `Data.Maybe`, `isDigit`, `ord` and `toUpper` in
+  install, so there is no need to read its pages for them. As there, `sortOn`, `nub`, `partition` and `intercalate`
+  are in `Data.List`, `isJust`, `mapMaybe` and `catMaybes` in `Data.Maybe`, `isDigit`, `ord` and `toUpper` in
   `Data.Char`. An error for a name that is missing says the import. What is different:
-  - `Prelude`: `fromMaybe`, `find`, `forM_`, `for_`, `when`, `unless`, `forever` and `(|>)` (`x |> f` is `f x`)
-    are there too.
+  - `Prelude`: `fromMaybe`, `find`, `forM_`, `for_`, `when`, `unless`, `forever`, `foldl'` and `(|>)` (`x |> f` is
+    `f x`) are there too.
   - `Data.Map`, `Data.Set`, `Data.IntMap`: all but what may fail: no `(!)`, `findMin`, `deleteFindMin` or `elemAt`, but `(!?)`,
     `lookupMin`, `minView` and `lookupIndex`.
   - `Text.Parser` is Parsec's, for a `Parser a` with no state of one's own: `parse p input` is an `Either ParseError a`, which
