@@ -1,0 +1,44 @@
+# A program that grows, written by agents
+
+The program of a shop, in five sessions. Each is another agent, which gets the directory that the one before left, with what the
+program does in `SPEC.md` and what the shop asks for now in `CHANGES.md`, and has not seen the rest. [SPEC-1.md](SPEC-1.md) is
+products, stock and orders. Each of the others changes something that those before took for granted:
+
+| | |
+| --- | --- |
+| [2](SPEC-2.md) | taxes, discounts by code and by quantity: what an order costs is no longer the sum of its lines |
+| [3](SPEC-3.md) | several warehouses, and orders that leave in parts: the stock of a product is not a number |
+| [4](SPEC-4.md) | returns, accounts and limits; the tax is rounded in another place |
+| [5](SPEC-5.md) | products by the kilo, and orders that wait for stock: a quantity is not a whole number, and a command answers for others |
+
+`python3 judge.py DIR STAGE` runs scripts that no agent has seen, some by hand and forty at random, and compares the answers with
+those of [ref.py](ref.py). Those of the stages before run too, so it also says what a session broke.
+
+On 2026-12-20, with Claude Opus 5.5 at high effort, two chains of five sessions in each language, thirty runs. **Every one was right
+in everything,** from 47 scripts in the first session to 64 in the fifth. The cost is that of [cost.py](../cost.py), in thousands, the
+average of the two:
+
+| Session | 1 | 2 | 3 | 4 | 5 | All | Turns | The program at the end |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Go | 163 | 151 | 198 | 204 | 292 | 1008 | 25.5 | 1463 lines, 40k characters, and 952 of tests |
+| TypeScript | 159 | 171 | 195 | 197 | 250 | 972 | 26 | 912 lines, 38k, and 737 |
+| Hago | 251 | 244 | 272 | 259 | 391 | 1418 | 42 | 1033 lines, 41k, and 922 |
+
+- **Hago costs some 45 % more, and it does not get cheaper as the program grows.** We thought that it would, since what is read of the language
+  is the same each time.
+- **What it adds is not only reading.** Of 410k that a chain in Hago costs over one in Go, 160k is writing, 154k reading what was read before, in
+  each turn, and 98k reading for the first time.
+- **Nothing broke, in any language.** The types caught no mistake that the tests of the agents did not.
+- **An agent trusts less what it does not know.** In three of the ten sessions in Hago it wrote a model of the program in Python, to compare them with
+  random scripts. In the twenty of Go and TypeScript, none did.
+- **In Go and TypeScript nearly everything compiled at once,** and in Hago nine of the ten sessions lost a turn, or two, to what did not. Nearly all of it was four
+  things: the fields of a type that was not imported, `foldl'`, `fromInteger`, and a name that `Data.String` did not have. None of them
+  is an error any more.
+- **They found what was slow.** `unlines` took a time that was quadratic, and two agents spent turns on it. `mapAccumL`, which both
+  programs are built on, kept every state of the shop: in one of them, a script that took a gigabyte takes 54 MB.
+
+The programs are as fast as those of the others in a script of 140,000 commands (Hago 0.9 s, Go 0.3, TypeScript 0.9), and ten times slower
+than Go's in one where thousands of orders wait, since to look at each one makes lists.
+
+Hago changed between the sessions, with the first things that they found: `unlines` from the third, and `foldl'` from the fourth.
+Two chains of each say how big a difference is, not more.

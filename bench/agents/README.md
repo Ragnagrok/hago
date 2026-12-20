@@ -1,5 +1,7 @@
 # The same program, written by agents
 
+This is one program, at once. [long](long/README.md) is one that grows in five sessions, each by another agent.
+
 [SPEC.md](SPEC.md) is a spreadsheet for the terminal: formulas, ranges, errors, cycles, rows that are inserted, undo.
 An agent gets it with the page of a stack (`stack-*.md`) and a directory with a program that does nothing and one
 test. Then `python3 cases.py DIR`, which it has not seen, runs 61 scripts: 31 by hand and 30 at random, whose
