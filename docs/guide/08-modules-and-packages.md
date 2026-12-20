@@ -29,8 +29,7 @@ module Geometry (module Geometry.Shapes, scale) where   -- re-exports Geometry.S
   give; then the library's and the packages'; and then the Prelude. So a program's type can have
   a constructor `Sum`, and `import Data.Sequence` brings its `|>`, with nothing to hide. Two of
   the same distance that mean different things are ambiguous, and only where the name is used.
-  In Haskell all these are ambiguous but the first: a program of its that compiles means the
-  same here.
+  In Haskell all of these are ambiguous, so a program of its that compiles means the same here.
 - **Instances are global,** as in Haskell, so a program with the same one in two modules does
   not compile. That is why an *orphan* instance, in a module that defines neither its class nor
   any of its types, gets a warning from `hago build`, `run` and `check`: another package may

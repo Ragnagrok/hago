@@ -40,13 +40,14 @@ hago makes, which has Go copy more calls than it does by itself, or with the `de
 to the program, if there is one (see [Performance](16-performance.md#profiles)).
 
 `hago check FILE` type checks a file and the modules it imports, and stops there: no Go is
-generated or built. It prints every error at once, up to twelve, of all the modules, and exits
-with 1, or exits with 0 and prints nothing. What only follows from another error is not said: a
-module that imports one with errors is checked with what is known of that one. With the cache full it takes about 0.05 s, so an editor can run it on
-every save. The file can be a program, one of its modules (`hago check examples/Text/Json.hgo`
-looks for `Text.Json`'s imports from
-[`examples/`](https://github.com/Ragnagrok/hago/tree/main/examples), since the module lives in
-`Text/Json.hgo`), a module of the standard library (its imports are read from
+generated or built. It prints every error at once, up to twelve, of all the modules, and
+exits with 1, or exits with 0 and prints nothing. What only follows from another error is
+not said: a module that imports one with errors is checked with what is known of that one.
+With the cache full it takes about 0.05 s, so an editor can run it on every save. The file
+can be a program, one of its modules (`hago check examples/Text/Json.hgo` looks for
+`Text.Json`'s imports from
+[`examples/`](https://github.com/Ragnagrok/hago/tree/main/examples), since the module lives
+in `Text/Json.hgo`), a module of the standard library (its imports are read from
 [`lib/`](https://github.com/Ragnagrok/hago/tree/main/lib) next to it, so a library being edited
 is checked as it is on disk) or the Prelude.
 

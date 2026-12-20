@@ -1686,7 +1686,7 @@ typecheckModule marks file m spelt visible opened before ds =
     said errors = L.intercalate errorSeparator (take most texts ++ ["and " ++ show (length texts - most) ++ " errors more" | length texts > most])
       where texts = nub (map (formatErr file) (L.sortOn (\(TcErr l _ _ _) -> fmap (\(_, line, col) -> (line, col)) l) errors))
     most = 12
-    isHoleErr (TcErr _ _ m _) = "hole: " `L.isPrefixOf` m
+    isHoleErr (TcErr _ _ why _) = "hole: " `L.isPrefixOf` why
     made = fieldClasses (fieldsIn ds) `M.difference` ckClasses before
     methods = M.fromList [(n, sc) | ci <- M.elems made, (n, sc) <- clsMethods ci]
     before' = before {ckClasses = M.union (ckClasses before) made, ckVars = M.union (ckVars before) methods}
@@ -2154,7 +2154,8 @@ tcModule interactive modName' opened before ds = do
         (l : _) -> Just l
         [] -> Nothing
   when (modName' == "Main") $ case M.lookup "main" (envVars env2) of
-    Nothing -> throw "no main defined"
+    -- not said of what has other errors: it may be a module without its header
+    Nothing -> gets stReports >>= \kept -> when (null kept) (throw "no main defined")
     Just (sc, _) -> atLoc mainLoc $ withCtx "main" $ do
       (t, _, _) <- instantiate sc
       r <- fresh
