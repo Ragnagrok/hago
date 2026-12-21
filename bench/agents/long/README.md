@@ -99,3 +99,19 @@ found.
 | 5 | 292 | 374, 364 | 381, 310 |
 
 That is 3 % less in the third and 7 % less in the fifth, inside what two runs can tell apart.
+
+Two new chains then wrote the first three sessions with procedures there from the start, and the skill's project threading
+its state with a `for` (on 2026-12-22). All six were right in everything, in 5 to 7 turns:
+
+| Session | 1 | 2 | 3 | All three |
+| --- | --- | --- | --- | --- |
+| Go | 163 | 151 | 198 | 512 |
+| TypeScript | 159 | 171 | 195 | 525 |
+| Hago | 251 | 244 | 272 | 767 |
+| Hago with the skill | 231 | 237 | 290 | 758 |
+| Hago with the skill and procedures | 167, 166 | 234, 222 | 266, 236 | 646 |
+
+Hago goes from 1.48 times Go to 1.26 over three sessions, and the first, a program from nothing, costs what Go's does. The first
+session also had `S.pack` and `.||.`, whose absence cost a turn before, so not all of it is the procedures. But the agents took
+them up: by the third session each program had five or six procedures, nine and six `for` loops, and no `foldl` or `mapAccumL`
+left.
