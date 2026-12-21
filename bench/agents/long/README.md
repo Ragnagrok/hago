@@ -42,3 +42,13 @@ than Go's in one where thousands of orders wait, since to look at each one makes
 
 Hago changed between the sessions, with the first things that they found: `unlines` from the third, and `foldl'` from the fourth.
 Two chains of each say how big a difference is, not more.
+
+## Again, with what they found
+
+On 2026-12-21 two new chains in Hago did the first two sessions again, with what the thirty runs had found fixed, and with
+`AGENTS.md` saying how fast Hago is (4f5cb14, 94058b8). All four were right in everything. No agent measured the speed any more,
+but the cost did not come down: 241 and 286 for the first two sessions, against 251 and 244 before, and Go's 163 and 151.
+
+The turns are what is left. An agent in Go or TypeScript writes every file in one turn and runs the tests; one in Hago writes a
+module a turn, 11 to 15 turns where Go has 4, and each turn reads again all that came before. Telling it, in `AGENTS.md`, to write
+every module in one command changed nothing (277 and 259 for the second session, from the same code), and that line was left out.
