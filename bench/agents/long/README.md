@@ -84,3 +84,18 @@ the change is large, the third and fifth sessions, what the agents write grows (
 is what costs. Hago with the skill costs 1.36 times Go over the chain, which is what Yusuke Endoh measured for Haskell against Go
 with Claude Code (1.48, [ai-coding-lang-bench](https://github.com/mame/ai-coding-lang-bench)), and Wu, Anderson and Guha for OCaml
 against Python (1.28 to 1.69, [arXiv 2607.22807](https://arxiv.org/abs/2607.22807)).
+
+## Procedures
+
+Then Hago got procedures (e9d3968): `var`, `:=`, `for`, `while`, `break`, `continue` and `return` in a block that is a pure
+function. The third and fifth sessions, the costliest, were done again from the same code as the chains with the skill, which
+now says when to use one. All four were right in everything. Each agent wrote one procedure, where the state changes most:
+the parcels that leave the warehouses, the waiting orders placed after a receive. The rest stayed in the style of the code it
+found.
+
+| Session | Go | Hago with the skill | And procedures |
+| --- | --- | --- | --- |
+| 3 | 198 | 281, 300 | 293, 267 |
+| 5 | 292 | 374, 364 | 381, 310 |
+
+That is 3 % less in the third and 7 % less in the fifth, inside what two runs can tell apart.
