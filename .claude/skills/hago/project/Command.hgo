@@ -1,0 +1,27 @@
+-- A line of the input, read into a command, or why it cannot be.
+module Command (Command (..), readCommand) where
+
+import qualified Data.String as S
+import Text.Read (readMaybe)
+
+data Command
+  = AddBook Int String
+  | Lend Int String
+  | Return Int
+  | List
+  deriving (Eq, Show)
+
+-- Nothing for a line that is not a command; blank lines are left out before.
+readCommand :: String -> Maybe Command
+readCommand line = case words line of
+  ["book", n, title] -> AddBook <$> number n <*> Just title
+  ["lend", n, person] -> Lend <$> number n <*> Just person
+  ["return", n] -> Return <$> number n
+  ["list"] -> Just List
+  _ -> Nothing
+
+-- A positive number of at most six digits.
+number :: String -> Maybe Int
+number s
+  | S.length s <= 6, S.all (`elem` "0123456789") s = readMaybe s >>= \n -> if n > 0 then Just n else Nothing
+  | otherwise = Nothing

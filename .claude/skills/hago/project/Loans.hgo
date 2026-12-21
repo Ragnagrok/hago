@@ -1,0 +1,59 @@
+-- The books, who has each, and what each command answers.
+module Loans (Library, Book (..), Problem (..), empty, perform, run, say) where
+
+import Command
+import Data.List (mapAccumL)
+import qualified Data.Map as Map
+import Data.Map (Map)
+import qualified Data.String as S
+
+data Book = Book {title :: String, lentTo :: Maybe String}
+  deriving (Eq, Show)
+
+data Library = Library {books :: Map Int Book}
+  deriving (Eq, Show)
+
+-- What can go wrong is a value, which say writes.
+data Problem = BadCommand | NoBook Int | Exists Int | Lent Int | NotLent Int
+  deriving (Eq, Show)
+
+empty :: Library
+empty = Library {books = Map.empty}
+
+-- All the input at once: each line answers with the library that those before it left.
+run :: String -> String
+run input = unlines (concat (snd (mapAccumL step empty (filter (not . S.null . S.strip) (lines input)))))
+
+-- A line that fails leaves the library as it was.
+step :: Library -> String -> (Library, [String])
+step library line = case maybe (Left BadCommand) (perform library) (readCommand line) of
+  Left problem -> (library, ["error: " ++ say problem])
+  Right done -> done
+
+perform :: Library -> Command -> Either Problem (Library, [String])
+perform library = \case
+  AddBook n title
+    | Map.member n library.books -> Left (Exists n)
+    | otherwise -> Right (library {books = Map.insert n (Book {title, lentTo = Nothing}) library.books}, [])
+  Lend n person -> do
+    book <- find n
+    case book.lentTo of
+      Just _ -> Left (Lent n)
+      Nothing -> Right (put n book {lentTo = Just person}, [])
+  Return n -> do
+    book <- find n
+    case book.lentTo of
+      Nothing -> Left (NotLent n)
+      Just _ -> Right (put n book {lentTo = Nothing}, [])
+  List -> Right (library, [show n ++ " " ++ b.title ++ maybe "" (" lent to " ++) b.lentTo | (n, b) <- Map.toList library.books])
+  where
+    find n = maybe (Left (NoBook n)) Right (Map.lookup n library.books)
+    put n book = library {books = Map.insert n book library.books}
+
+say :: Problem -> String
+say = \case
+  BadCommand -> "bad command"
+  NoBook n -> "no book " ++ show n
+  Exists n -> "book " ++ show n ++ " exists"
+  Lent n -> "book " ++ show n ++ " is lent"
+  NotLent n -> "book " ++ show n ++ " is not lent"

@@ -246,6 +246,13 @@ Both hold. The second is not tested when the first fails, and what is
 shown is the one that failed: a === b .&&. c === d.
 
 ```haskell
+infixr 1 .||.
+(.||.) :: (Testable p, Testable q) => Lazy p -> Lazy q -> Property
+```
+
+One of them holds: the second is tried only if the first does not.
+
+```haskell
 conjoin :: Testable p => [p] -> Property
 ```
 

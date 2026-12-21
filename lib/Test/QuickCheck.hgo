@@ -28,7 +28,7 @@ module Test.QuickCheck
   , listOf, listOf1, vectorOf, suchThat
   , Arbitrary (..), shrinkIntegral, shrinkList
   , Positive (..), NonNegative (..), NonZero (..), NonEmptyList (..)
-  , Property, Testable (..), forAll, forAllShrink, (==>), (===), (=/=), (.&&.), conjoin, counterexample, ioProperty
+  , Property, Testable (..), forAll, forAllShrink, (==>), (===), (=/=), (.&&.), (.||.), conjoin, counterexample, ioProperty
   , Args (..), stdArgs, Result (..), isSuccess
   , quickCheck, quickCheckWith, quickCheckResult, quickCheckWithResult, runTests
   ) where
@@ -39,6 +39,7 @@ import Data.Char (isDigit, isLower, isUpper, toLower)
 
 infixr 0 ==>
 infixr 1 .&&.
+infixr 1 .||.
 infix 4 ===, =/=
 
 -- Generators ----------------------------------------------------------------------------
@@ -387,6 +388,20 @@ x =/= y = counterexample (show x ++ (if x == y then " == " else " /= ") ++ show 
 -- shown is the one that failed: a === b .&&. c === d.
 (.&&.) :: (Testable p, Testable q) => Lazy p -> Lazy q -> Property
 p .&&. q = Property (Gen (\n g -> let (g1, g2) = split g in both (protect (runProperty (property p) n g1)) (protect (runProperty (property q) n g2))))
+
+-- One of them holds: the second is tried only if the first does not.
+(.||.) :: (Testable p, Testable q) => Lazy p -> Lazy q -> Property
+p .||. q = Property (Gen (\n g -> let (g1, g2) = split g in either' (protect (runProperty (property p) n g1)) (protect (runProperty (property q) n g2))))
+
+-- When both fail, the smaller arguments to try are those of either.
+either' :: Rose -> Lazy Rose -> Rose
+either' a b = case verdictOf (rootOf a) of
+  Pass -> Rose (rootOf a) []
+  _ -> case verdictOf (rootOf b) of
+    Pass -> Rose (rootOf b) []
+    _ -> Rose (joined (rootOf a) (rootOf b)) (map (\a' -> either' a' b) (childrenOf a) ++ map (\b' -> either' a b') (childrenOf b))
+  where
+    joined (Outcome v va as ns) (Outcome _ vb bs ms) = Outcome v (va || vb) (as ++ bs) (ns ++ ms)
 
 -- All of them hold.
 conjoin :: Testable p => [p] -> Property

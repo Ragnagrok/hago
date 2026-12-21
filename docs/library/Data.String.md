@@ -182,3 +182,7 @@ How many times part is in s, without overlapping.
 ```haskell
 reverse :: String -> String
 ```
+
+## Re-exported
+
+- From [Prelude](Prelude.md): `pack`, `unpack`.

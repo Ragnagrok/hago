@@ -1,0 +1,29 @@
+-- Only what the module exports is run, and each is a Property or a function to one.
+module LoansTest (answersTheExample, saysWhatIsWrong, failingChangesNothing, listsWhatIsAdded) where
+
+import Command
+import Data.List (nub)
+import qualified Data.String as S
+import Loans
+import Test.QuickCheck
+
+answersTheExample :: Property
+answersTheExample =
+  run "book 1 Dune\nbook 2 Emma\n\nlend 1 Ana\nlist\n" === "1 Dune lent to Ana\n2 Emma\n"
+
+saysWhatIsWrong :: Property
+saysWhatIsWrong =
+  lines (run "lend 1 Ana\nbook 1 Dune\nbook 1 Emma\nreturn 1\nlend 0 Ana\nshelve 1\n")
+    === ["error: no book 1", "error: book 1 exists", "error: book 1 is not lent", "error: bad command", "error: bad command"]
+
+-- Any command that fails leaves the library as it was.
+failingChangesNothing :: Positive Int -> Property
+failingChangesNothing (Positive n) = case perform empty (Return n) of
+  Left problem -> problem === NoBook n
+  Right _ -> counterexample "returned a book that is not there" False
+
+listsWhatIsAdded :: [Positive Int] -> Property
+listsWhatIsAdded ns = length (filter isBook (lines (run (unlines (["book " ++ show n.getPositive ++ " T" | n <- ns] ++ ["list"])))))
+  === length (nub ns)
+  where
+    isBook l = not (S.isPrefixOf "error" l)

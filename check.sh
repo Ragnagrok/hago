@@ -569,8 +569,21 @@ if output=$("$hago" test examples/TasksTest.hgo 2>&1); then
 else
   echo "FAIL hago test examples/TasksTest.hgo gave:"; echo "$output"; failures=1
 fi
-if output=$("$hago" test examples/ModifiersTest.hgo 2>&1) && [[ $output == *"5 passed"* ]]; then
-  echo "ok   hago test examples/ModifiersTest.hgo, Positive, NonNegative, NonZero and NonEmptyList"
+# the skill for agents: its project passes, and SKILL.md has each of its files as they are
+if output=$(cd .claude/skills/hago/project && "$hago" verify 2>&1) && python3 - <<'PY'
+import re, sys
+s = open(".claude/skills/hago/SKILL.md").read()
+blocks = dict(re.findall(r"### (\S+\.hgo)\n\n```haskell\n(.*?)```", s, re.S))
+names = ["Main.hgo", "Command.hgo", "Loans.hgo", "LoansTest.hgo"]
+sys.exit(0 if all(blocks.get(n) == open(".claude/skills/hago/project/" + n).read() for n in names) else 1)
+PY
+then
+  echo "ok   .claude/skills/hago: its project passes hago verify, and SKILL.md has its files"
+else
+  echo "FAIL .claude/skills/hago: hago verify in its project, or SKILL.md differs from its files:"; echo "$output"; failures=1
+fi
+if output=$("$hago" test examples/ModifiersTest.hgo 2>&1) && [[ $output == *"6 passed"* ]]; then
+  echo "ok   hago test examples/ModifiersTest.hgo, Positive, NonNegative, NonZero, NonEmptyList and .||."
 else
   echo "FAIL hago test examples/ModifiersTest.hgo gave:"; echo "$output"; failures=1
 fi

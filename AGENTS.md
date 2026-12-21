@@ -23,8 +23,8 @@ write instead: believe its hint. Write the whole program and its tests, and then
   `Data.List` and `Data.Text` for it: `uncons`, `null`, `length`, `elem`, `isPrefixOf`, `isSuffixOf`, `isInfixOf`,
   `stripPrefix`, `stripSuffix`, `strip`, `stripStart`, `stripEnd`, `reverse`, `concat`, `intercalate`, `replicate`,
   `replace`, `splitOn`, `breakOn`, `span`, `break`, `takeWhile`, `dropWhile`, `takeWhileEnd`, `dropWhileEnd`, `take`,
-  `drop`, `takeEnd`, `dropEnd`, `justifyLeft`, `justifyRight`, `count`, `map`, `filter`, `any`, `all`, `toLower` and
-  `toUpper`. `++`, `<>`, `words`, `lines`, `unwords` and `unlines` work on it. `unpack` and `pack` go to `[Char]` and back. Only a text between quotes is a list
+  `drop`, `takeEnd`, `dropEnd`, `justifyLeft`, `justifyRight`, `count`, `map`, `filter`, `any`, `all`, `toLower`,
+  `toUpper`, and `pack` and `unpack`, which go to `[Char]` and back. `++`, `<>`, `words`, `lines`, `unwords` and `unlines` work on it. Only a text between quotes is a list
   where one is expected: ``c `elem` "aeiou"``, and `"abc"` as a pattern of a `[Char]`.
 - **What may not be there is a `Maybe`:** `head`, `last`, `(!!)`, `lookup`, `maximum`, `minimum`, `foldr1` and
   `read`. `readMaybe` is in `Text.Read`.

@@ -7,7 +7,7 @@ module Data.String
   , strip, stripStart, stripEnd, reverse
   , concat, intercalate, replicate, replace, splitOn, breakOn, span, break, takeWhile, dropWhile
   , takeWhileEnd, dropWhileEnd, take, drop, takeEnd, dropEnd, justifyLeft, justifyRight, count
-  , map, filter, any, all, toLower, toUpper
+  , map, filter, any, all, toLower, toUpper, pack, unpack
   ) where
 
 foreign import go "rt_firstRune" firstRune :: String -> Char

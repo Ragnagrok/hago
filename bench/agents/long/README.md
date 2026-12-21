@@ -60,3 +60,12 @@ project of [base-hs](base-hs), the same as Go's. Both were right in everything, 
 251, the two times), and much more than Go (163). They took 15 and 13 turns, and wrote a module a turn too, and programs of 540 lines
 where Hago's had 310. What costs is the functional style, or what the model does with it, and not what Hago does otherwise than
 Haskell: an agent that writes Hago spends less than one that writes Haskell.
+
+## A skill
+
+What did bring the cost down is a skill, [.claude/skills/hago](../../../.claude/skills/hago/SKILL.md): four steps in few turns
+(read everything in one command, write every file in one command with `hago verify` at its end, mend in one, try once by hand), a
+project of four modules and its tests to copy from, and what cost a turn. Read from the README, it gave 221 and 221 for the first
+session, in 7 and 9 turns. As a skill that the README does not name, both agents loaded it by themselves, wrote every file in one
+command and took 6 and 7 turns, for 231 and 231. Hago's first session went from about 246 to about 226, against Go's 163 and
+Haskell's 274. All six were right in everything.
