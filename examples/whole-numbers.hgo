@@ -1,5 +1,5 @@
 -- Numbers that no Int holds, made whole and turned into others: GHC prints
--- the same for this program.
+-- the same for this program, without fromInt, which Haskell's Num does not have.
 module Main where
 
 import Data.Ratio
@@ -30,4 +30,5 @@ instance Num Mod where
   Mod a + Mod b = fromInteger (a + b)
   Mod a * Mod b = fromInteger (a * b)
   Mod a - Mod b = fromInteger (a - b)
+  fromInt n = Mod (toInteger (n `mod` 10))
   fromInteger n = Mod (n `mod` 10)

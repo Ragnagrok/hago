@@ -1,0 +1,11 @@
+-- expects: this instance does not define fromInt, which has no default
+newtype Cents = Cents Integer
+
+instance Num Cents where
+  Cents a + Cents b = Cents (a + b)
+  Cents a * Cents b = Cents (a * b)
+  fromInteger n = Cents (n * 100)
+
+main :: IO ()
+main = case 3 :: Cents of
+  Cents n -> print n

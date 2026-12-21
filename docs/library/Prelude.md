@@ -253,15 +253,16 @@ class Num a where
   (-) :: a -> a -> a
   (*) :: a -> a -> a
   negate :: a -> a
-  fromInteger :: Integer -> a
-  -- The same for an Int, which is what a literal is made with: an instance
-  -- that has only fromInteger, as Haskell's do, gets it from there.
+  -- What a literal is made with, from an Int, so that it does not make a
+  -- big number: this is the one an instance defines.
   fromInt :: Int -> a
+  -- One that may not fit in an Int, as Haskell's fromInteger
+  fromInteger :: Integer -> a
 ```
 
 A ring: no abs or signum, which only make sense with an order.
 
-Methods with a default definition: `fromInteger`, `fromInt`, `(-)`, `negate`.
+Methods with a default definition: `fromInteger`, `(-)`, `negate`.
 
 ```haskell
 class (Num a, Ord a) => Integral a where

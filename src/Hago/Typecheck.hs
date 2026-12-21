@@ -2168,7 +2168,11 @@ tcModule interactive modName' opened before ds = do
           [] -> ""
     unless (null noDefault) $
       throw ("this instance does not define " ++ joinAnd (shown noDefault) ++ ", which "
-        ++ (if length noDefault == 1 then "has" else "have") ++ " no default" ++ atTop noDefault)
+        ++ (if length noDefault == 1 then "has" else "have") ++ " no default" ++ atTop noDefault
+        ++ (if "fromInt" `elem` map unqual noDefault && any ((== "fromInteger") . unqual) (M.keys defined)
+              then "\n\nHint: in Hago a literal is made with fromInt, from an Int, so that it does not make a big number: \
+                   \define fromInt, and fromInteger comes from it."
+              else ""))
     forM_ (take 1 loops) $ \ms ->
       throw ("this instance defines none of " ++ joinAnd (shown ms) ++ ", whose defaults use each other: \
              \it has to define at least one of them" ++ atTop ms)

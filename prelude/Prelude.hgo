@@ -271,12 +271,12 @@ instance Monoid Any where
 class Num a where
   (+), (-), (*) :: a -> a -> a
   negate :: a -> a
-  fromInteger :: Integer -> a
-  -- The same for an Int, which is what a literal is made with: an instance
-  -- that has only fromInteger, as Haskell's do, gets it from there.
+  -- What a literal is made with, from an Int, so that it does not make a
+  -- big number: this is the one an instance defines.
   fromInt :: Int -> a
+  -- One that may not fit in an Int, as Haskell's fromInteger
+  fromInteger :: Integer -> a
   fromInteger n = fromInt (integerToInt n)
-  fromInt n = fromInteger (integerFromInt n)
   x - y = x + negate y
   negate x = fromInt 0 - x
 
