@@ -52,3 +52,11 @@ but the cost did not come down: 241 and 286 for the first two sessions, against 
 The turns are what is left. An agent in Go or TypeScript writes every file in one turn and runs the tests; one in Hago writes a
 module a turn, 11 to 15 turns where Go has 4, and each turn reads again all that came before. Telling it, in `AGENTS.md`, to write
 every module in one command changed nothing (277 and 259 for the second session, from the same code), and that line was left out.
+
+## Against Haskell
+
+Then two agents wrote the first session in Haskell, with GHC 9.12, cabal, `containers`, `mtl` and QuickCheck installed, and the
+project of [base-hs](base-hs), the same as Go's. Both were right in everything, and they cost 295 and 253: more than Hago (241 and
+251, the two times), and much more than Go (163). They took 15 and 13 turns, and wrote a module a turn too, and programs of 540 lines
+where Hago's had 310. What costs is the functional style, or what the model does with it, and not what Hago does otherwise than
+Haskell: an agent that writes Hago spends less than one that writes Haskell.

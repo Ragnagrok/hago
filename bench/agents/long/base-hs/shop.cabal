@@ -1,0 +1,21 @@
+cabal-version: 3.0
+name:          shop
+version:       0.1.0.0
+build-type:    Simple
+
+common shared
+  default-language: GHC2021
+  ghc-options:      -Wall
+  build-depends:    base, containers, mtl
+
+executable shop
+  import:        shared
+  main-is:       Main.hs
+  other-modules: Shop
+
+test-suite tests
+  import:        shared
+  type:          exitcode-stdio-1.0
+  main-is:       ShopTest.hs
+  other-modules: Shop
+  build-depends: QuickCheck
