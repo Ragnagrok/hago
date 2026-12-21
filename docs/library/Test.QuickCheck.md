@@ -23,6 +23,7 @@ name and ends the program with status 1 if one does not hold, for a test
 suite that is a program.
 
 What is not here: CoArbitrary (random functions), labels and coverage,
+modifiers but Positive, NonNegative, NonZero and NonEmptyList,
 and Template Haskell's quickCheckAll, which hago test stands for.
 
 Its source is [`lib/Test/QuickCheck.hgo`](../../lib/Test/QuickCheck.hgo).
@@ -128,6 +129,45 @@ A type's random values, and the smaller values to try in place of one
 that makes a property fail, smallest first.
 
 Methods with a default definition: `shrink`.
+
+```haskell
+newtype Positive a = Positive { getPositive :: a }
+
+instance Eq a => Eq (Positive a)
+instance Ord a => Ord (Positive a)
+instance Show a => Show (Positive a)
+instance (Num a, Ord a, Arbitrary a) => Arbitrary (Positive a)
+```
+
+Arguments that only have some of a type's values, as in Haskell's
+QuickCheck: a property of a (Positive n) is tested with an n above 0.
+
+```haskell
+newtype NonNegative a = NonNegative { getNonNegative :: a }
+
+instance Eq a => Eq (NonNegative a)
+instance Ord a => Ord (NonNegative a)
+instance Show a => Show (NonNegative a)
+instance (Num a, Ord a, Arbitrary a) => Arbitrary (NonNegative a)
+```
+
+```haskell
+newtype NonZero a = NonZero { getNonZero :: a }
+
+instance Eq a => Eq (NonZero a)
+instance Ord a => Ord (NonZero a)
+instance Show a => Show (NonZero a)
+instance (Num a, Eq a, Arbitrary a) => Arbitrary (NonZero a)
+```
+
+```haskell
+newtype NonEmptyList a = NonEmpty { getNonEmpty :: [a] }
+
+instance Eq a => Eq (NonEmptyList a)
+instance Ord a => Ord (NonEmptyList a)
+instance Show a => Show (NonEmptyList a)
+instance Arbitrary a => Arbitrary (NonEmptyList a)
+```
 
 ```haskell
 shrinkIntegral :: Integral a => a -> [a]

@@ -1,0 +1,19 @@
+-- The arguments of Test.QuickCheck that only have some values of a type.
+module ModifiersTest (positive, nonNegative, nonZero, nonEmpty, shrinksPositive) where
+
+import Test.QuickCheck
+
+positive :: Positive Int -> Property
+positive (Positive n) = property (n > 0)
+
+nonNegative :: NonNegative Int -> Property
+nonNegative n = property (n.getNonNegative >= 0)
+
+nonZero :: NonZero Integer -> Property
+nonZero (NonZero n) = property (n /= 0)
+
+nonEmpty :: NonEmptyList Char -> Property
+nonEmpty (NonEmpty xs) = property (not (null xs))
+
+shrinksPositive :: Property
+shrinksPositive = all (\(Positive n) -> n > 0) (shrink (Positive (10 :: Int))) === True

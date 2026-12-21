@@ -21,11 +21,13 @@
 -- suite that is a program.
 --
 -- What is not here: CoArbitrary (random functions), labels and coverage,
+-- modifiers but Positive, NonNegative, NonZero and NonEmptyList,
 -- and Template Haskell's quickCheckAll, which hago test stands for.
 module Test.QuickCheck
   ( Gen, generate, sample, choose, elements, oneof, frequency, sized, getSize, resize
   , listOf, listOf1, vectorOf, suchThat
   , Arbitrary (..), shrinkIntegral, shrinkList
+  , Positive (..), NonNegative (..), NonZero (..), NonEmptyList (..)
   , Property, Testable (..), forAll, forAllShrink, (==>), (===), (=/=), (.&&.), conjoin, counterexample, ioProperty
   , Args (..), stdArgs, Result (..), isSuccess
   , quickCheck, quickCheckWith, quickCheckResult, quickCheckWithResult, runTests
@@ -222,6 +224,36 @@ instance (Arbitrary a, Arbitrary b, Arbitrary c) => Arbitrary (a, b, c) where
   arbitrary = (,,) <$> arbitrary <*> arbitrary <*> arbitrary
   shrink (a, b, c) =
     [(a', b, c) | a' <- shrink a] ++ [(a, b', c) | b' <- shrink b] ++ [(a, b, c') | c' <- shrink c]
+
+-- Arguments that only have some of a type's values, as in Haskell's
+-- QuickCheck: a property of a (Positive n) is tested with an n above 0.
+newtype Positive a = Positive {getPositive :: a}
+  deriving (Eq, Ord, Show)
+
+newtype NonNegative a = NonNegative {getNonNegative :: a}
+  deriving (Eq, Ord, Show)
+
+newtype NonZero a = NonZero {getNonZero :: a}
+  deriving (Eq, Ord, Show)
+
+newtype NonEmptyList a = NonEmpty {getNonEmpty :: [a]}
+  deriving (Eq, Ord, Show)
+
+instance (Num a, Ord a, Arbitrary a) => Arbitrary (Positive a) where
+  arbitrary = fmap (\x -> Positive (abs x + fromInt 1)) arbitrary
+  shrink (Positive x) = [Positive y | y <- shrink x, y > fromInt 0]
+
+instance (Num a, Ord a, Arbitrary a) => Arbitrary (NonNegative a) where
+  arbitrary = fmap (\x -> NonNegative (abs x)) arbitrary
+  shrink (NonNegative x) = [NonNegative y | y <- shrink x, y >= fromInt 0]
+
+instance (Num a, Eq a, Arbitrary a) => Arbitrary (NonZero a) where
+  arbitrary = fmap NonZero (suchThat arbitrary (/= fromInt 0))
+  shrink (NonZero x) = [NonZero y | y <- shrink x, y /= fromInt 0]
+
+instance Arbitrary a => Arbitrary (NonEmptyList a) where
+  arbitrary = fmap NonEmpty (listOf1 arbitrary)
+  shrink (NonEmpty xs) = [NonEmpty ys | ys <- shrink xs, not (null ys)]
 
 -- 0, then numbers between it and x, closer to x each time; and -x for a
 -- negative x.

@@ -19,10 +19,12 @@ write instead: believe its hint. Write the whole program and its tests, and then
 
 ## What is not as in Haskell
 
-- **A `String` is not a list.** Use `Data.String` (`import qualified Data.String as S`): `S.uncons`, `S.length`,
-  `S.strip`, `S.toUpper`, `S.splitOn`, `S.isInfixOf`, `S.span`, `S.take`, `S.filter`, and `Data.Text`'s
-  `S.dropWhileEnd`, `S.breakOn`, `S.justifyRight`. `++`, `<>`, `words`, `lines`,
-  `unwords` and `unlines` work on it. `unpack` and `pack` go to `[Char]` and back. Only a text between quotes is a list
+- **A `String` is not a list.** Use `Data.String` (`import qualified Data.String as S`), which has the names of
+  `Data.List` and `Data.Text` for it: `uncons`, `null`, `length`, `elem`, `isPrefixOf`, `isSuffixOf`, `isInfixOf`,
+  `stripPrefix`, `stripSuffix`, `strip`, `stripStart`, `stripEnd`, `reverse`, `concat`, `intercalate`, `replicate`,
+  `replace`, `splitOn`, `breakOn`, `span`, `break`, `takeWhile`, `dropWhile`, `takeWhileEnd`, `dropWhileEnd`, `take`,
+  `drop`, `takeEnd`, `dropEnd`, `justifyLeft`, `justifyRight`, `count`, `map`, `filter`, `any`, `all`, `toLower` and
+  `toUpper`. `++`, `<>`, `words`, `lines`, `unwords` and `unlines` work on it. `unpack` and `pack` go to `[Char]` and back. Only a text between quotes is a list
   where one is expected: ``c `elem` "aeiou"``, and `"abc"` as a pattern of a `[Char]`.
 - **What may not be there is a `Maybe`:** `head`, `last`, `(!!)`, `lookup`, `maximum`, `minimum`, `foldr1` and
   `read`. `readMaybe` is in `Text.Read`.
@@ -153,6 +155,7 @@ say = \case
 
 A test is a `Property`, or a function to one, which is tried with a hundred random values. Each one that the
 module exports is run, so the module has a list of what it exports, without its helpers. A test cannot import `Main`, so what is tested is in a module of its own.
+`Test.QuickCheck` is Haskell's, with `Positive`, `NonNegative`, `NonZero` and `NonEmptyList`, and without labels or coverage.
 
 ```haskell
 module CalcTest (calculates, saysWhatIsWrong, addsAsInt) where
