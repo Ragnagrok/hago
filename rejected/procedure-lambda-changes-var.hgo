@@ -1,0 +1,11 @@
+-- expects: x := ... changes a var, and x is not one here: a var is made with var in this block, and a function inside the block cannot change one
+f :: Int -> Int
+f n = procedure
+  var x = 0
+  let g k = procedure
+        x := k
+        k
+  g n
+
+main :: IO ()
+main = print (f 3)

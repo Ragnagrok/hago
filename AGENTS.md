@@ -34,6 +34,9 @@ write instead: believe its hint. Write the whole program and its tests, and then
   a field of the same name. `point {x = 1}` changes it, and `Point {x, y}` is `Point {x = x, y = y}`, also in
   a pattern. To read a field or change it there is nothing to import.
 - **A `case` covers every constructor,** or it does not compile.
+- **Steps that change variables are a `procedure`,** a pure function: `f xs = procedure`, then lines of `var total = 0`,
+  `total := total + x`, `for x in xs do`, `while c do`, `break`, `continue`, `if c then ...` with no `else`, and
+  `return e`, which ends it. The same lines go in a `do`, where `return` is Haskell's.
 - **A name is the nearest thing that has it:** what the module defines, then what an import lists, then what the program's
   own modules give, then the library, then the Prelude. A type of yours may have a constructor `Sum`, with nothing to hide.
 - **The library's names and types are those of `base`, `containers`, `mtl` and `parsec`,** with no package to

@@ -1,0 +1,8 @@
+-- expects: break is only inside a for or a while
+f :: Int -> Int
+f n = procedure
+  break
+  n
+
+main :: IO ()
+main = print (f 3)

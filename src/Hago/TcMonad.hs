@@ -179,7 +179,7 @@ atLoc = maybe id withLoc
 -- | file:line:col: in f, in g: message. Without a location, the file alone.
 formatErr :: FilePath -> TcErr -> String
 formatErr file (TcErr l cs m _) =
-  maybe file showLoc l ++ ": " ++ (if null cs then "" else "in " ++ intercalate ", in " (map unqual cs) ++ ": ") ++ m
+  maybe file showLoc l ++ ": " ++ (case filter (not . imperativeName) (map unqual cs) of { [] -> ""; ns -> "in " ++ intercalate ", in " ns ++ ": " }) ++ m
 
 next :: TC Int
 next = do
@@ -967,3 +967,10 @@ instanceHint literal (IsIn c ts) = case (unqual c, ts) of
       TCon k _ -> k `elem` ["[]", "String", "Bool", "Char", "Maybe", "Either", "()", "IO"] || tupleArity k /= Nothing
       TFun _ _ -> True
       _ -> False
+
+-- | A name that "Hago.Imperative" makes for a loop or for what follows a
+-- branch, which is no definition of the program's.
+imperativeName :: Name -> Bool
+imperativeName n = case break (== '\'') n of
+  (base, '\'' : digits) -> base `elem` ["for", "while", "then"] && not (null digits) && all (`elem` ['0' .. '9']) digits
+  _ -> False

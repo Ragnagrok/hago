@@ -2305,6 +2305,11 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
         otherwise (2026-12-20): 11 of the 12 errors that Sonnet and Haiku had for a `String` not being a list were a literal.
         No class: an argument that is a literal waits for the others and for the result to say which it is, as a lambda does
         (`textAsList`, in `Typecheck.hs`; `examples/text-lists.hgo`). One of up to 100 characters is made once (`Lift.hs`).
+      - Procedures (2026-12-21): `procedure`, and in a do, `var`, `:=`, `for p in xs do`, `while c do`, `break`, `continue`,
+        `return` and `if` with no `else`, written as pure code by `Hago.Imperative` before renaming (each `:=` a binding,
+        each loop a local tail-recursive function, what follows a branch a local function of the vars). Agents in Hago
+        and Haskell spent turns where the state changes; Rust, with the same guarantees and an imperative style, costs
+        an agent 1.08 times Go in Endoh's benchmark (`examples/procedures.hgo`, `rejected/procedure-*.hgo`).
       - From the long project (2026-12-20): `unlines`, `unwords` and `mconcat` of `String`s join in one pass; `foldl'` is in the
         Prelude; and a field is read where its type is known, if its module exports the constructors, though they are not
         imported (`stOpened`; `examples/fields-of-others.hgo`).

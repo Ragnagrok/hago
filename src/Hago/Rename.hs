@@ -448,6 +448,8 @@ rnStmts sc = \case
     (sc', ds') <- rnLocals sc ds
     (SLet ds' :) <$> rnStmts sc' rest
   SExpr e : rest -> (:) <$> (SExpr <$> rnExpr sc e) <*> rnStmts sc rest
+  -- what the parser's Hago.Imperative has written out already
+  s : _ -> error ("rnStmts: " ++ show s)
 
 -- | How to keep the other module's name, when one of those it could be is
 -- the Prelude's.

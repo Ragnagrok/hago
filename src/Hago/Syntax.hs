@@ -147,6 +147,9 @@ data Stmt
   | SBindPat Pat Expr   -- ^ removed by the parser: @p <- e@ becomes a bind and a case
   | SLet [Decl]
   | SExpr Expr
+  | SVar Name Expr            -- ^ @var x = e@, in a procedure or a do (see "Hago.Imperative", which removes these three)
+  | SFor Pat Expr [Stmt]      -- ^ @for p in e do ...@
+  | SWhile Expr [Stmt]        -- ^ @while c do ...@
   deriving (Eq, Show, Data)
 
 data Clause = Clause [Pat] Rhs

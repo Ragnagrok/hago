@@ -1266,6 +1266,9 @@ doStmts env m = \case
     pure (r, marked e [CSExpr r c])
   [_] -> throw "the last statement of a do block must be an expression"
   SBindPat _ _ : _ -> throw "internal: pattern bind not desugared"
+  SVar {} : _ -> throw "internal: a var not written out"
+  SFor {} : _ -> throw "internal: a for not written out"
+  SWhile {} : _ -> throw "internal: a while not written out"
   SExpr e : rest -> do
     a <- fresh
     c <- check env e (tApp m a)
@@ -2523,3 +2526,4 @@ exprRefs = \case
     stmtRefs (SBindPat _ e) = exprRefs e
     stmtRefs (SLet ds) = declsRefs ds
     stmtRefs (SExpr e) = exprRefs e
+    stmtRefs _ = []

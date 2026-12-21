@@ -22,7 +22,7 @@ in another language, nor to measure its speed when the task does not ask for it.
 ## A project to copy from
 
 Four modules that read commands and answer them, with what such a program needs: commands read into a type, a state that each
-line changes, problems as values, records, `Data.Map`, `mapAccumL`, and tests by example and with random values. They are also
+line changes, problems as values, records, `Data.Map`, a `procedure`, and tests by example and with random values. They are also
 in `project/`, where `hago verify -o loans` passes: there is no need to read them again.
 
 ### Main.hgo
@@ -75,7 +75,6 @@ number s
 module Loans (Library, Book (..), Problem (..), empty, perform, run, say) where
 
 import Command
-import Data.List (mapAccumL)
 import qualified Data.Map as Map
 import Data.Map (Map)
 import qualified Data.String as S
@@ -94,8 +93,17 @@ empty :: Library
 empty = Library {books = Map.empty}
 
 -- All the input at once: each line answers with the library that those before it left.
+-- A procedure changes its vars step by step, and is a pure function all the same.
 run :: String -> String
-run input = unlines (concat (snd (mapAccumL step empty (filter (not . S.null . S.strip) (lines input)))))
+run input = procedure
+  var library = empty
+  var answers = []
+  for line in lines input do
+    if S.null (S.strip line) then continue
+    let (after, said) = step library line
+    library := after
+    answers := reverse said ++ answers
+  unlines (reverse answers)
 
 -- A line that fails leaves the library as it was.
 step :: Library -> String -> (Library, [String])
@@ -176,3 +184,6 @@ listsWhatIsAdded ns = length (filter isBook (lines (run (unlines (["book " ++ sh
 - **A `String` is not a list:** `S.length`, `S.all`, `S.take` with `import qualified Data.String as S`; `words`, `lines`, `++`
   and `show` as always.
 - **`head`, `lookup`, `read`, `maximum` give a `Maybe`.**
+- **What changes step by step is a `procedure`,** as `run` above: `var x = e`, `x := e`, `for p in xs do`, `while c do`,
+  `break`, `continue`, `if c then ...` with no `else`, and `return e` from anywhere. It is a pure function, and its vars are
+  its own. The same steps go in a `do` of `IO`, where `return` is Haskell's and ends nothing. Thread a state through a list with a `for`, not with `mapAccumL` or `foldl`.
