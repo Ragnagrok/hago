@@ -57,9 +57,9 @@ total.hgo:2:20: in total: type mismatch: expected Int, got Maybe Int
 2 | total xs = head xs + 1
   |                    ^
 
-Hint: a Maybe Int is not an Int: in Hago head, last, (!!), lookup and read give a Maybe,
-which is Nothing when there is no value. Match it with case, or give a default with
-fromMaybe.
+Hint: a Maybe Int is not an Int: in Hago head, last, (!!), lookup, read, maximum and
+digitToInt give a Maybe, which is Nothing when there is no value. Match it with case, or
+give a default with fromMaybe.
 ```
 
 A check says all of it at once: an error in each definition, and in each clause and alternative of a

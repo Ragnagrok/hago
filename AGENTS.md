@@ -26,8 +26,8 @@ write instead: believe its hint. Write the whole program and its tests, and then
   `drop`, `takeEnd`, `dropEnd`, `justifyLeft`, `justifyRight`, `count`, `map`, `filter`, `any`, `all`, `toLower`,
   `toUpper`, and `pack` and `unpack`, which go to `[Char]` and back. `++`, `<>`, `words`, `lines`, `unwords` and `unlines` work on it. Only a text between quotes is a list
   where one is expected: ``c `elem` "aeiou"``, and `"abc"` as a pattern of a `[Char]`.
-- **What may not be there is a `Maybe`:** `head`, `last`, `(!!)`, `lookup`, `maximum`, `minimum`, `foldr1` and
-  `read`. `readMaybe` is in `Text.Read`.
+- **What may not be there is a `Maybe`:** `head`, `last`, `(!!)`, `lookup`, `maximum`, `minimum`, `foldr1`,
+  `read` and `digitToInt`. `readMaybe` is in `Text.Read`.
 - **An argument is computed before the call.** `fromMaybe (error "none") x` fails always: write the `case`. `if`,
   `case`, `&&`, `||`, guards and the tail of a list wait, and so does what has the type `Lazy a`.
 - **A field is read with a dot,** `point.x`, and is not a function: `map (.x) points`. Several records may have

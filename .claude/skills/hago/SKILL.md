@@ -183,7 +183,7 @@ listsWhatIsAdded ns = length (filter isBook (lines (run (unlines (["book " ++ sh
   `Data.Maybe`, `readMaybe` from `Text.Read`, `isDigit` from `Data.Char`. An error for a missing name says the import.
 - **A `String` is not a list:** `S.length`, `S.all`, `S.take` with `import qualified Data.String as S`; `words`, `lines`, `++`
   and `show` as always.
-- **`head`, `lookup`, `read`, `maximum` give a `Maybe`.**
+- **`head`, `lookup`, `read`, `maximum` and `digitToInt` give a `Maybe`.**
 - **What changes step by step is a `procedure`,** as `run` above: `var x = e`, `x := e`, `for p in xs do`, `while c do`,
   `break`, `continue`, `if c then ...` with no `else`, and `return e` from anywhere. It is a pure function, and its vars are
   its own. The same steps go in a `do` of `IO`, where `return` is Haskell's and ends nothing. Thread a state through a list with a `for`, not with `mapAccumL` or `foldl`.

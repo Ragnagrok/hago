@@ -254,7 +254,7 @@ unifyIn whole x y = do
           | isString got && listLike want || isString want && listLike got =
               "a String is not a list: unpack turns it into a [Char], and pack turns one back."
           | TCon "Maybe" [t] <- got, t == want =
-              article got ++ " is not " ++ article want ++ ": in Hago head, last, (!!), lookup and read give a Maybe, \
+              article got ++ " is not " ++ article want ++ ": in Hago head, last, (!!), lookup, read, maximum and digitToInt give a Maybe, \
               \which is Nothing when there is no value. Match it with case, or give a default with fromMaybe."
           | TCon "Maybe" [t] <- want, t == got = "Just turns a value into " ++ article want ++ "."
           | got == tInt, want == tDouble = "fromIntegral turns an Int into a Double."

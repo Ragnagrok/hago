@@ -115,3 +115,18 @@ Hago goes from 1.48 times Go to 1.26 over three sessions, and the first, a progr
 session also had `S.pack` and `.||.`, whose absence cost a turn before, so not all of it is the procedures. But the agents took
 them up: by the third session each program had five or six procedures, nine and six `for` loops, and no `foldl` or `mapAccumL`
 left.
+
+The two chains with procedures went on to the fifth session, and were right in everything again:
+
+| Session | 1 | 2 | 3 | 4 | 5 | All |
+| --- | --- | --- | --- | --- | --- | --- |
+| Go | 163 | 151 | 198 | 204 | 292 | 1008 |
+| TypeScript | 159 | 171 | 195 | 197 | 250 | 972 |
+| Hago | 251 | 244 | 272 | 259 | 391 | 1418 |
+| Hago with the skill | 231 | 237 | 290 | 245 | 369 | 1372 |
+| Hago with the skill and procedures | 167 | 228 | 251 | 255 | 382 | 1283 |
+
+Over five sessions Hago costs 1.27 times Go with procedures, against 1.41 at first. One run of the fifth session cost 435: it
+spent five turns on `digitToInt`, which gives a `Maybe` in Hago and an `Int` in Haskell, and which the hint for a `Maybe` did not
+name; now it does, and so do AGENTS.md and the skill. The other run cost 330. By the fifth session the programs had five and
+seven procedures, six and ten `for` loops, and no `foldl` or `mapAccumL`.

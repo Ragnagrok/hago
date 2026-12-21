@@ -1,4 +1,4 @@
--- expects: in Hago head, last, (!!), lookup and read give a Maybe
+-- expects: in Hago head, last, (!!), lookup, read, maximum and
 -- What Haskell gives as a value and fails without, Hago gives as a Maybe.
 total :: [Int] -> Int
 total xs = head xs + 1
