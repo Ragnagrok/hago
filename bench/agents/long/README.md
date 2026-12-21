@@ -69,3 +69,18 @@ project of four modules and its tests to copy from, and what cost a turn. Read f
 session, in 7 and 9 turns. As a skill that the README does not name, both agents loaded it by themselves, wrote every file in one
 command and took 6 and 7 turns, for 231 and 231. Hago's first session went from about 246 to about 226, against Go's 163 and
 Haskell's 274. All six were right in everything.
+
+The two chains with the skill went on to the fifth session, on 2026-12-21, and were right in everything again:
+
+| Session | 1 | 2 | 3 | 4 | 5 | All |
+| --- | --- | --- | --- | --- | --- | --- |
+| Go | 163 | 151 | 198 | 204 | 292 | 1008 |
+| TypeScript | 159 | 171 | 195 | 197 | 250 | 972 |
+| Hago | 251 | 244 | 272 | 259 | 391 | 1418 |
+| Hago with the skill | 231 | 237 | 290 | 245 | 369 | 1372 |
+
+The skill took the turns down in every session (6 to 9, where they were 6 to 14), but the whole chain cost only 3 % less: where
+the change is large, the third and fifth sessions, what the agents write grows (25 to 35 thousand tokens in a session), and that
+is what costs. Hago with the skill costs 1.36 times Go over the chain, which is what Yusuke Endoh measured for Haskell against Go
+with Claude Code (1.48, [ai-coding-lang-bench](https://github.com/mame/ai-coding-lang-bench)), and Wu, Anderson and Guha for OCaml
+against Python (1.28 to 1.69, [arXiv 2607.22807](https://arxiv.org/abs/2607.22807)).
