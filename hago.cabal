@@ -27,4 +27,7 @@ executable hago
   import:          comun
   hs-source-dirs:  app
   main-is:         Main.hs
+  -- verify builds the program while the tests run, and a wait for a process
+  -- would stop every thread without it
+  ghc-options:     -threaded -with-rtsopts=-N2
   build-depends:   hago, bytestring, directory, filepath, process

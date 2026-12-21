@@ -12,13 +12,15 @@ import Hago.Repl (repl)
 import Hago.Syntax (Module (..), splitQual, unqual)
 import qualified Hago.Test as Test
 import Hago.Wire (Calls (..), Line (..), Severity (..), callsIn, compareCalls, pairRecords, sideOf)
-import Control.Exception (finally, try)
+import Control.Concurrent (forkIO)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
+import Control.Exception (SomeException, finally, fromException, throwIO, try)
 import Control.Monad (filterM, forM, when)
 import qualified Data.ByteString.Char8 as B
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace, isUpper, toLower)
 import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, sort)
 import Data.Maybe (fromMaybe, listToMaybe)
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile, renameFile)
 import System.Environment (getArgs)
 import System.Exit
 import System.FilePath (takeBaseName, takeDirectory, takeExtension, (<.>), (</>))
@@ -392,23 +394,34 @@ verify dirs paths out = do
   when (not (null errors)) (reportError (intercalate "\n\n" errors) >> exitFailure)
   putStrLn ("checked " ++ show (length files) ++ (if length files == 1 then " file" else " files"))
   hFlush stdout
-  let tests = filter Test.isTestFile files
-  if null tests then putStrLn "no tests" else
-    Test.runTests (Test.Options dirs Nothing Nothing Nothing tests True) >>= \case
-      ExitSuccess -> pure ()
-      failure -> exitWith failure
   programs <- filterM (fmap isProgram . readFile) files
-  case (out, programs) of
-    (Nothing, _) -> pure ()
+  -- the program is built while the tests run, beside where it goes, and put
+  -- there only if they pass
+  building <- case (out, programs) of
+    (Nothing, _) -> pure Nothing
     (Just o, [file]) -> do
       exe <- makeAbsolute o
       path <- searchPath dirs (takeDirectory file)
-      built <- withTemporary "hago-build-" $ \dir -> executable path file dir exe
-      when (built == ExitSuccess) (putStrLn ("built " ++ o))
-      exitWith built
+      let partial = exe ++ ".building"
+      done <- newEmptyMVar
+      _ <- forkIO (try (withTemporary "hago-build-" (\dir -> executable path file dir partial)) >>= putMVar done)
+      pure (Just (o, exe, partial, takeMVar done >>= either exitCodeOf pure))
     (Just _, []) -> failVerify "-o builds a program, and there is none here: one is a file whose module is Main"
     (Just _, several) -> failVerify ("-o builds one program, and here are several: " ++ intercalate ", " several ++ "; name its file, and build it with hago build")
+  let tests = filter Test.isTestFile files
+  tested <- if null tests then putStrLn "no tests" >> pure ExitSuccess else
+    Test.runTests (Test.Options dirs Nothing Nothing Nothing tests True)
+  case building of
+    Nothing -> exitWith tested
+    Just (o, exe, partial, wait) -> do
+      built <- wait
+      case (tested, built) of
+        (ExitSuccess, ExitSuccess) -> renameFile partial exe >> putStrLn ("built " ++ o)
+        _ -> removeIfThere partial >> exitWith (if tested /= ExitSuccess then tested else built)
   where
+    exitCodeOf :: SomeException -> IO ExitCode
+    exitCodeOf e = maybe (throwIO e) pure (fromException e)
+    removeIfThere f = doesFileExist f >>= \there -> when there (removeFile f)
     given = if null paths then ["."] else paths
     failVerify msg = reportError ("hago verify: " ++ msg) >> exitFailure
     isProgram src = either (const False) ((== "Main") . modName) (parseModule "" src)
