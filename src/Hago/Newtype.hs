@@ -102,7 +102,8 @@ outermost f = go
     go :: forall b. Data b => b -> b
     go x = case eqT @b @t of
       Just Refl -> f x
-      Nothing -> gmapT go x
+      Nothing | Just Refl <- eqT @b @String -> x
+              | otherwise -> gmapT go x
 
 -- | Applies f to every t, from the outside in.
 topDown :: forall t a. (Data a, Typeable t) => (t -> t) -> a -> a
@@ -111,7 +112,8 @@ topDown f = go
     go :: forall b. Data b => b -> b
     go x = case eqT @b @t of
       Just Refl -> gmapT go (f x)
-      Nothing -> gmapT go x
+      Nothing | Just Refl <- eqT @b @String -> x
+              | otherwise -> gmapT go x
 
 -- | Every outermost type that Go will see: those inside dictionaries, which
 -- specialisation has already resolved, do not count.
@@ -122,4 +124,5 @@ goTypes = go
     go x = case (eqT @b @Type, eqT @b @Dict) of
       (Just Refl, _) -> [x]
       (_, Just Refl) -> []
-      _ -> concat (gmapQ go x)
+      _ | Just Refl <- eqT @b @String -> []
+        | otherwise -> concat (gmapQ go x)

@@ -3717,4 +3717,5 @@ typesIn = go
     go :: forall b. Data b => b -> [Type]
     go x = case eqT @b @Type of
       Just Refl -> [x]
-      Nothing -> concat (gmapQ go x)
+      Nothing | Just Refl <- eqT @b @String -> []
+              | otherwise -> concat (gmapQ go x)

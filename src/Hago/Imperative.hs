@@ -53,7 +53,9 @@ walk x = case cast x of
   Just (e :: Expr) -> walkExpr ("", 0, 0) e >>= \case
     Just e' | Just y <- cast e' -> pure y
     _ -> gmapM walk x
-  Nothing -> gmapM walk x
+  Nothing -> case cast x of
+    Just (_ :: String) -> pure x
+    Nothing -> gmapM walk x
 
 walkExpr :: Loc -> Expr -> M (Maybe Expr)
 walkExpr loc = \case

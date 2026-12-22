@@ -13,7 +13,7 @@ module Hago.Core where
 
 import Data.Char (isAlphaNum, isDigit)
 import Data.List (stripPrefix)
-import Data.Data (Data, gmapQ, gmapT)
+import Data.Data (Data, gmapQr, gmapT)
 import Data.Type.Equality ((:~:) (..))
 import Data.Typeable (Typeable, eqT)
 import qualified Data.IntMap as IM
@@ -461,31 +461,51 @@ arrows _ = 0
 -- Generic traversals ---------------------------------------------------------------
 
 -- | Every t inside a value, outermost first, looking inside each one too.
+-- A name or another string is not looked inside: half the nodes of a
+-- program are their characters.
 everything :: forall t a. (Data a, Typeable t) => a -> [t]
-everything = go
+everything x0 = go x0 []
   where
-    go :: forall b. Data b => b -> [t]
-    go x = case eqT @b @t of
-      Just Refl -> x : concat (gmapQ go x)
-      Nothing -> concat (gmapQ go x)
+    go :: forall b. Data b => b -> [t] -> [t]
+    go x acc = case eqT @b @t of
+      Just Refl -> x : inside x acc
+      Nothing -> inside x acc
+    inside :: forall b. Data b => b -> [t] -> [t]
+    inside x acc
+      | Just Refl <- eqT @b @String = acc
+      | otherwise = gmapQr (\f rest -> f rest) acc go x
 
--- | Applies f to every t, innermost first.
+-- | Applies f to every t, innermost first, and not inside a string.
 everywhere :: forall t a. (Data a, Typeable t) => (t -> t) -> a -> a
 everywhere f = go
   where
     go :: forall b. Data b => b -> b
     go x = case eqT @b @t of
-      Just Refl -> f (gmapT go x)
-      Nothing -> gmapT go x
+      Just Refl -> f (inside x)
+      Nothing -> inside x
+    inside :: forall b. Data b => b -> b
+    inside x
+      | Just Refl <- eqT @b @String = x
+      | otherwise = gmapT go x
 
 -- | Every name bound inside: parameters, pattern variables, local bindings.
-coreBinders :: Data a => a -> [Name]
-coreBinders x =
-  [n | CLam ps _ _ <- everything x, (n, _) <- ps]
-    ++ [n | CBind n _ _ _ <- everything x]
-    ++ [n | CPVar n _ <- everything x]
-    ++ [n | CPAs n _ _ <- everything x]
-    ++ [n | CSBind n _ _ <- everything x]
+coreBinders :: forall a. Data a => a -> [Name]
+coreBinders x0 = go x0 []
+  where
+    -- one pass, where five took a pass each
+    go :: forall b. Data b => b -> [Name] -> [Name]
+    go x acc
+      | Just Refl <- eqT @b @String = acc
+      | Just Refl <- eqT @b @Type = acc
+      | otherwise = here x (gmapQr (\f rest -> f rest) acc go x)
+    here :: forall b. Data b => b -> [Name] -> [Name]
+    here x rest
+      | Just Refl <- eqT @b @CExpr, CLam ps _ _ <- x = map fst ps ++ rest
+      | Just Refl <- eqT @b @CBind, CBind n _ _ _ <- x = n : rest
+      | Just Refl <- eqT @b @CPat, CPVar n _ <- x = n : rest
+      | Just Refl <- eqT @b @CPat, CPAs n _ _ <- x = n : rest
+      | Just Refl <- eqT @b @CStmt, CSBind n _ _ <- x = n : rest
+      | otherwise = rest
 
 -- | Only the definitions main reaches. Specialisation emits only those, but
 -- inlining leaves behind what it copied into every caller (IO's pure in

@@ -1,3 +1,4 @@
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE LambdaCase #-}
 
 -- | Parser from tokens (after layout) to the surface syntax, plus fixity
@@ -5,7 +6,7 @@
 module Hago.Parser (parseModule, resolveFixity, fixityConflict, fixitiesOf) where
 
 import Control.Monad
-import Data.Data (Data, gmapQ)
+import Data.Data (Data, gmapQ, gmapQr)
 import Data.Typeable (cast)
 import Data.List (dropWhileEnd, groupBy, nub)
 import qualified Data.Map as M
@@ -1230,17 +1231,23 @@ fixityConflict before ds = case concatMap seqConflicts (scopedSeqs fx0 ds) ++ [m
 -- | Every expression, with the fixities where it is: a let or a where may
 -- declare its own.
 scopedExprs :: Data a => Fixities -> a -> [(Fixities, Expr)]
-scopedExprs fx x = case (cast x, cast x) of
-  (Just e@(ELet ds b), _) -> let fx' = withLocal ds fx in (fx, e) : scopedExprs fx' ds ++ scopedExprs fx' b
-  (Just e@(EDo ss), _) -> (fx, e) : stmts fx ss
-  (Just e, _) -> (fx, e) : concat (gmapQ (scopedExprs fx) (e :: Expr))
-  (_, Just (Rhs alts w)) -> let fx' = withLocal w fx in scopedExprs fx' alts ++ scopedExprs fx' w
-  _ -> concat (gmapQ (scopedExprs fx) x)
+scopedExprs fx0 x0 = go fx0 x0 []
   where
-    stmts f = \case
-      [] -> []
-      SLet ds : rest -> let f' = withLocal ds f in scopedExprs f' ds ++ stmts f' rest
-      st : rest -> scopedExprs f st ++ stmts f rest
+    -- with what follows, so that no list is appended to again
+    go :: Data b => Fixities -> b -> [(Fixities, Expr)] -> [(Fixities, Expr)]
+    go fx x acc = case (cast x, cast x) of
+      (Just e@(ELet ds b), _) -> let fx' = withLocal ds fx in (fx, e) : go fx' ds (go fx' b acc)
+      (Just e@(EDo ss), _) -> (fx, e) : stmts fx ss acc
+      (Just e, _) -> (fx, e) : children fx (e :: Expr) acc
+      (_, Just (Rhs alts w)) -> let fx' = withLocal w fx in go fx' alts (go fx' w acc)
+      _ | Just s <- cast x, const True (s :: String) -> acc
+        | otherwise -> children fx x acc
+    children :: Data b => Fixities -> b -> [(Fixities, Expr)] -> [(Fixities, Expr)]
+    children fx x acc = gmapQr (\f rest -> f rest) acc (go fx) x
+    stmts f ss acc = case ss of
+      [] -> acc
+      SLet ds : rest -> let f' = withLocal ds f in go f' ds (stmts f' rest acc)
+      st : rest -> go f st (stmts f rest acc)
 
 -- | The operators of every unresolved operator expression, in order, each
 -- with the fixities where it is.

@@ -688,4 +688,5 @@ outermostT f = go
     go :: forall b. Data b => b -> b
     go x = case eqT @b @Type of
       Just Refl -> f x
-      Nothing -> gmapT go x
+      Nothing | Just Refl <- eqT @b @String -> x
+              | otherwise -> gmapT go x

@@ -90,7 +90,8 @@ onTypes f = go Nothing
         (Just Refl, _) | ELoc l' _ <- x -> gmapM (go (Just l')) x
                        | ETypeApp e l' t <- x -> (\e' -> ETypeApp e' l') <$> go l e <*> go (Just l') t
         (_, Just Refl) | DSig l' _ _ _ <- x -> gmapM (go (Just l')) x
-        _ -> gmapM (go l) x
+        _ | Just Refl <- eqT @b @String -> pure x
+          | otherwise -> gmapM (go l) x
 
 expand :: Synonyms -> SType -> Either String SType
 expand syns = expandAt syns False
@@ -112,7 +113,8 @@ signatures syns = go
                 _ -> body
           pure (DSig l ns (ctx' ++ more) explicit)
         _ -> gmapM go x
-      Nothing -> gmapM go x
+      Nothing | Just Refl <- eqT @b @String -> pure x
+              | otherwise -> gmapM go x
 
 -- | The foralls at the top of a type and at the end of its arrows, taken out:
 -- their variables (renamed apart from those already used), their contexts,
