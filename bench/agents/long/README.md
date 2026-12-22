@@ -177,3 +177,18 @@ missing key` (a map read is an `Option`).
 So a new language thinks twice what Go does whether it is functional or not, and Haskell, which the agents know, thinks as much
 in the first session: what thinks least is what the agents wrote most. What Hago saves against Lisette is turns: one command
 that says every error, a skill of the steps, and a page for agents that is read once.
+
+## Again, with `then do`
+
+The fifth session of one chain spent three turns looking in `examples/` for how to write several steps after a `then`, and
+met `unknown constructor: :=`. Now that error says they go in a `do`, and the skill and AGENTS.md show `if c then do`. Two new
+chains wrote the five sessions with it (hago 77005f1, on 2026-12-22), and were right in everything:
+
+| Session | 1 | 2 | 3 | 4 | 5 | All | Times Go |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Hago with the skill and procedures | 167 | 228 | 251 | 255 | 382 | 1283 | 1.27 |
+| The same with `then do` | 190, 219 | 205, 217 | 252, 274 | 243, 255 | 296, 317 | 1234 | 1.22 |
+
+No run met the error, and none went to `examples/`. The fifth session cost less because no run lost turns as the one did with
+`digitToInt`; the first cost more with nothing changed for it. So the difference is inside what two runs tell apart: over four
+chains Hago costs 1.25 times Go. The new ones took 34.5 turns, wrote 49k and thought 57k.
