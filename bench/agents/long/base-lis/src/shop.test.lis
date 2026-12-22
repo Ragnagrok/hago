@@ -1,0 +1,4 @@
+#[test]
+fn says_nothing() {
+  assert run("") == ""
+}

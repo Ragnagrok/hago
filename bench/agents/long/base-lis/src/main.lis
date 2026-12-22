@@ -1,0 +1,12 @@
+import "go:fmt"
+import "go:io"
+import "go:os"
+
+fn main() {
+  let input = match io.ReadAll(os.Stdin) {
+    Partial.Ok(data) => data as string,
+    Partial.Both(data, _) => data as string,
+    Partial.Err(_) => "",
+  }
+  fmt.Print(run(input))
+}

@@ -130,3 +130,50 @@ Over five sessions Hago costs 1.27 times Go with procedures, against 1.41 at fir
 spent five turns on `digitToInt`, which gives a `Maybe` in Hago and an `Int` in Haskell, and which the hint for a `Maybe` did not
 name; now it does, and so do AGENTS.md and the skill. The other run cost 330. By the fifth session the programs had five and
 seven procedures, six and ten `for` loops, and no `foldl` or `mapAccumL`.
+
+## Where the cost is
+
+The programs at the end of the fifth session, read by an agent a part at a time to count their tokens, are the shortest in
+Hago:
+
+| Language | Tokens of the program |
+| --- | --- |
+| Go | 18,364 and 16,858 |
+| TypeScript | 15,788 and 14,771 |
+| Hago | 14,025 and 13,569 |
+
+So what Hago costs more is not what the agent writes. What it generates beyond what it writes is thinking, which the transcript
+does not keep but whose tokens it counts. Over the five sessions, on the mean of the two chains, in tokens:
+
+| Language | Written | Thinking | Turns |
+| --- | --- | --- | --- |
+| Go | 56k | 21k | 25.5 |
+| TypeScript | 50k | 23k | 26 |
+| Hago with the skill and procedures | 54k | 48k | 40 |
+
+About half of what Hago costs more is thinking, and half the turns, which are few errors of the compiler: they are `hago api`,
+reading more and trying the program by hand. The control in Haskell thought 5.2k in the first session, Hago 5.5k and Go 2.1k.
+
+## Against Lisette
+
+[Lisette](https://lisette.run) 0.13.2 is a language like Rust that compiles to Go, released in 2026, so as new to the agents as
+Hago, but not functional: `let mut`, `for`, `match`, `Option` and `Result`. Its `lis new` writes an AGENTS.md for agents, with
+chapters in `target/.lisette/docs/`, and its README here (in `base-lis`) points at them as Hago's does at its AGENTS.md. Two
+chains wrote the five sessions on 2026-12-22, with Opus 5.5 high as the others:
+
+| Session | 1 | 2 | 3 | 4 | 5 | All | Times Go |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Go | 163 | 151 | 198 | 204 | 292 | 1008 | 1.00 |
+| TypeScript | 159 | 171 | 195 | 197 | 250 | 972 | 0.96 |
+| Hago with the skill and procedures | 167 | 228 | 251 | 255 | 382 | 1283 | 1.27 |
+| Lisette | 428, 338 | 361, 337 | 358, 369 | 327, 428 | 677, 481 | 2052 | 2.04 |
+
+All was right but one script of the first session in one chain (46 of 47). Each chain took 22.6 minutes, against 9.5 in Go
+and 14.7 in Hago. Its programs took 16,806 and 17,494 tokens, and over the five sessions it wrote 64k, thought 57k and took 103.5
+turns: 24 reading its chapters and `lis doc` again in each session, and the rest writing and checking a part at a time. The
+errors it met most were `Missing write permission` (a method that changes `self` takes a `mut Ref<Self>`) and `No zero value for
+missing key` (a map read is an `Option`).
+
+So a new language thinks twice what Go does whether it is functional or not, and Haskell, which the agents know, thinks as much
+in the first session: what thinks least is what the agents wrote most. What Hago saves against Lisette is turns: one command
+that says every error, a skill of the steps, and a page for agents that is read once.
