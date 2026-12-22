@@ -30,7 +30,8 @@ collatz start = procedure
   so the type of `placeWaiting` says all that it does.
 - **`for p in xs do`** goes over a list or any `Foldable` (`Map.toList m`, `[1 .. n]`); an element that does not match `p`
   is skipped. **`while c do`** goes on while `c` holds. Inside either, `break` ends the loop and `continue` goes on to the
-  next turn. **`if c then ...`** needs no `else` among the steps.
+  next turn. **`if c then ...`** needs no `else` among the steps, and several steps after a `then`, an `else` or a `->`
+  go in a `do`, as in Haskell: `if c then do`, and the steps below it.
 - **`return e` ends the procedure with `e`,** from wherever it is; its last line, if no `return` comes first, is its
   value. A line whose value nothing uses, as `x + 1` alone, is refused.
 - **The same steps go in a `do`,** where `<-` also gives a variable the result of an action: `var count = 0`, `for line in

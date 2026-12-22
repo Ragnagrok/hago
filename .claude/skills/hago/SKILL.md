@@ -186,4 +186,20 @@ listsWhatIsAdded ns = length (filter isBook (lines (run (unlines (["book " ++ sh
 - **`head`, `lookup`, `read`, `maximum` and `digitToInt` give a `Maybe`.**
 - **What changes step by step is a `procedure`,** as `run` above: `var x = e`, `x := e`, `for p in xs do`, `while c do`,
   `break`, `continue`, `if c then ...` with no `else`, and `return e` from anywhere. It is a pure function, and its vars are
-  its own. The same steps go in a `do` of `IO`, where `return` is Haskell's and ends nothing. Thread a state through a list with a `for`, not with `mapAccumL` or `foldl`.
+  its own. Several steps after a `then`, an `else` or a `->` go in a `do`, as in Haskell:
+
+  ```haskell
+  settle :: Int -> [Int] -> (Int, Int)
+  settle owed payments = procedure
+    var left = owed
+    var over = 0
+    for p in payments do
+      if p > left then do
+        over := over + 1
+        left := 0
+      else left := left - p
+    (owed - left, over)
+  ```
+
+  The same steps go in a `do` of `IO`, where `return` is Haskell's and ends nothing. Thread a state through a list with a
+  `for`, not with `mapAccumL` or `foldl`.

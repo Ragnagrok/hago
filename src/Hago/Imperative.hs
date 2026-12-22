@@ -97,6 +97,19 @@ imperativeStmt = \case
 
 data Kind = Assign Name Expr | Break | Continue | Return Expr | Compound [[Stmt]] | Plain
 
+-- | Where a statement has a := that is not its own: the lines after a
+-- then with no do go on with the expression of the first.
+strayAssign :: Expr -> Maybe Loc
+strayAssign e = case unLoc e of
+  EOpSeq lhs ops -> case [l | ((":=", l), _) <- own lhs ops] of
+    l : _ -> Just l
+    [] -> Nothing
+  _ -> Nothing
+  where
+    own lhs ops = case (unLoc lhs, ops) of
+      (EVar _, ((":=", _), _) : more) -> more
+      _ -> ops
+
 -- | What an expression written as a statement is.
 classify :: Expr -> Kind
 classify e = case unLoc e of
@@ -140,6 +153,8 @@ statements ctx stmts after = case stmts of
     SWhile c body -> do
       c' <- walk c
       loopWhile ctx' c' body rest after
+    SExpr e | Just l <- strayAssign e ->
+      failAt l ":= inside an expression: the lines after a then, an else or an -> are a block of steps only after a do, as in if c then do"
     SExpr e -> case classify e of
       Assign x v
         | x `notElem` cVars ctx -> failAt (cWhere ctx') (x ++ " := ... changes a var, and " ++ x ++ " is not one here: a var is made with var in this block, and a function inside the block cannot change one")
