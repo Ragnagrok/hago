@@ -192,3 +192,18 @@ chains wrote the five sessions with it (hago 77005f1, on 2026-12-22), and were r
 No run met the error, and none went to `examples/`. The fifth session cost less because no run lost turns as the one did with
 `digitToInt`; the first cost more with nothing changed for it. So the difference is inside what two runs tell apart: over four
 chains Hago costs 1.25 times Go. The new ones took 34.5 turns, wrote 49k and thought 57k.
+
+## Telling the agent to think less
+
+Is the thinking the agent's care with what Hago does otherwise? Six runs wrote the third session from the same place, the end
+of the second of one chain: three with the pages as they are, and three with AGENTS.md and the skill saying to write as in
+Haskell and let `verify` say the differences, because a turn that mends them costs less than thinking them through (on
+2026-12-22). All six were right in everything:
+
+| | Cost | Thinking | Turns |
+| --- | --- | --- | --- |
+| As they are | 293, 287, 325 | 14.3k, 14.3k, 12.9k | 7, 6, 12 |
+| Write as in Haskell | 305, 374, 281 | 11.9k, 13.1k, 16.3k | 13, 15, 6 |
+
+The thinking stayed where it was, and the turns grew: the sentence was taken out. Go thought 4.8k in its third sessions, and wrote
+as much as Hago does here.
