@@ -218,3 +218,24 @@ nor in the skill, which kept its steps and its project:
 They thought a sixth less (11.7k against 13.9k), took a turn more, one of them for a `String` used as a list, and cost the same.
 In a third session the program already shows how Hago is written; in a first one the list is what there is. So the lists cost
 at most 2k of thinking, and the rest of the 9k more than Go's 4.8k is not in what the pages say. The pages stay as they were.
+
+## With Sonnet and Haiku
+
+The same five sessions, two chains each in Go and in Hago, with Sonnet 5.5 and Haiku 5.5 (on 2026-12-22, hago 77005f1). The cost
+counts tokens as before, so it compares languages within a model and not models by their price:
+
+| Model | Language | 1 | 2 | 3 | 4 | 5 | All | Times Go | Right in the fifth |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Opus | Go | 163 | 151 | 198 | 204 | 292 | 1008 | 1.00 | all |
+| Opus | Hago (four chains) | | | | | | 1259 | 1.25 | all |
+| Sonnet | Go | 151 | 168 | 179 | 180 | 272 | 950 | 1.00 | all |
+| Sonnet | Hago | 230 | 211 | 275 | 232 | 332 | 1279 | 1.35 | all |
+| Haiku | Go | 312 | 388 | 507 | 534 | 668 | 2408 | 1.00 | 33 and 16 of 64 |
+| Haiku | Hago | 357 | 516 | 578 | 540 | 743 | 2733 | 1.13 | 33 and 33 of 64 |
+
+Sonnet was right in everything in both languages; it took 42 turns in Go and 58.5 in Hago, and thought 24k and 40k. Haiku read
+"no 0 at the start but for 0.05" as refusing `0.50` in all four chains, in the first session, and none mended it later: so 14
+scripts of 47 failed from the start, and more in later sessions as prices of that form spread. One Go chain broke more (16 of 64);
+the Hago ones did not. Haiku spent the most of all, in both: 79.5 and 76.5 turns, and 140k and 189k of thinking.
+
+So the gap between Hago and Go is smallest with the smallest model, which is wrong as often in either, and largest with Sonnet.
