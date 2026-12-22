@@ -239,3 +239,17 @@ scripts of 47 failed from the start, and more in later sessions as prices of tha
 the Hago ones did not. Haiku spent the most of all, in both: 79.5 and 76.5 turns, and 140k and 189k of thinking.
 
 So the gap between Hago and Go is smallest with the smallest model, which is wrong as often in either, and largest with Sonnet.
+
+## A page and a game
+
+The same kind of chain, three sessions each, with Opus 5.5 (on 2026-12-22): a page in Vef against React, in Vef's
+`bench/agents` (its section "Three sessions, a page that grows"), and a game in Hög against Go with Ebitengine, in Hög's
+`bench/agents`. All were right in every check.
+
+| Task | Rival | Hago's | Times the rival | Thinking, rival and Hago's |
+| --- | --- | --- | --- | --- |
+| The shop, five sessions | Go 1,008 | 1,259 | 1.25 | 21k, 48k to 57k |
+| The tool library, three sessions | React 1,208 | Vef 1,549 | 1.28 | 24k, 41k |
+| Lanterns, three sessions | Go 606 | Hög 772 | 1.27 | 15k, 21k |
+
+The three tasks give the same: what is written in Hago costs a quarter more than in Go or React, and is as right.
