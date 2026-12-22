@@ -207,3 +207,14 @@ Haskell and let `verify` say the differences, because a turn that mends them cos
 
 The thinking stayed where it was, and the turns grew: the sentence was taken out. Go thought 4.8k in its third sessions, and wrote
 as much as Hago does here.
+
+And the other way: three runs more of the same third session with no list of what differs from Haskell, neither in AGENTS.md
+nor in the skill, which kept its steps and its project:
+
+| | Cost | Thinking | Turns |
+| --- | --- | --- | --- |
+| Without the lists | 291, 288, 311 | 10.9k, 10.5k, 13.7k | 9, 9, 9 |
+
+They thought a sixth less (11.7k against 13.9k), took a turn more, one of them for a `String` used as a list, and cost the same.
+In a third session the program already shows how Hago is written; in a first one the list is what there is. So the lists cost
+at most 2k of thinking, and the rest of the 9k more than Go's 4.8k is not in what the pages say. The pages stay as they were.
