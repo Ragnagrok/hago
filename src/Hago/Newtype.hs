@@ -21,7 +21,7 @@
 -- too: the other type's method itself where the two types are now the same.
 module Hago.Newtype (eraseNewtypes) where
 
-import Data.Data (Data, gmapQ, gmapT)
+import Data.Data (Data, gmapQr, gmapT)
 import Data.Graph (SCC (..), stronglyConnComp)
 import qualified Data.IntMap as IM
 import qualified Data.Map as M
@@ -103,6 +103,7 @@ outermost f = go
     go x = case eqT @b @t of
       Just Refl -> f x
       Nothing | Just Refl <- eqT @b @String -> x
+              | cannotHold @t @b -> x
               | otherwise -> gmapT go x
 
 -- | Applies f to every t, from the outside in.
@@ -113,16 +114,17 @@ topDown f = go
     go x = case eqT @b @t of
       Just Refl -> gmapT go (f x)
       Nothing | Just Refl <- eqT @b @String -> x
+              | cannotHold @t @b -> x
               | otherwise -> gmapT go x
 
 -- | Every outermost type that Go will see: those inside dictionaries, which
 -- specialisation has already resolved, do not count.
 goTypes :: forall a. Data a => a -> [Type]
-goTypes = go
+goTypes x0 = go x0 []
   where
-    go :: forall b. Data b => b -> [Type]
-    go x = case (eqT @b @Type, eqT @b @Dict) of
-      (Just Refl, _) -> [x]
-      (_, Just Refl) -> []
-      _ | Just Refl <- eqT @b @String -> []
-        | otherwise -> concat (gmapQ go x)
+    go :: forall b. Data b => b -> [Type] -> [Type]
+    go x acc = case (eqT @b @Type, eqT @b @Dict) of
+      (Just Refl, _) -> x : acc
+      (_, Just Refl) -> acc
+      _ | Just Refl <- eqT @b @String -> acc
+        | otherwise -> gmapQr (\f rest -> f rest) acc go x

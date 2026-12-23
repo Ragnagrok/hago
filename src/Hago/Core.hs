@@ -1,3 +1,4 @@
+{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DeriveDataTypeable #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
@@ -13,6 +14,7 @@ module Hago.Core where
 
 import Data.Char (isAlphaNum, isDigit)
 import Data.List (stripPrefix)
+import Data.Maybe (isJust)
 import Data.Data (Data, gmapQr, gmapT)
 import Data.Type.Equality ((:~:) (..))
 import Data.Typeable (Typeable, eqT)
@@ -473,6 +475,7 @@ everything x0 = go x0 []
     inside :: forall b. Data b => b -> [t] -> [t]
     inside x acc
       | Just Refl <- eqT @b @String = acc
+      | cannotHold @t @b = acc
       | otherwise = gmapQr (\f rest -> f rest) acc go x
 
 -- | Applies f to every t, innermost first, and not inside a string.
@@ -486,7 +489,21 @@ everywhere f = go
     inside :: forall b. Data b => b -> b
     inside x
       | Just Refl <- eqT @b @String = x
+      | cannotHold @t @b = x
       | otherwise = gmapT go x
+
+-- | Whether a b cannot have a t inside: a type is made of types, names and
+-- numbers, and a dictionary of those and dictionaries. Every expression of
+-- the core has its type, so a traversal for anything else that goes into
+-- them spends most of its time there.
+cannotHold :: forall t b. (Typeable t, Typeable b) => Bool
+cannotHold
+  | Just Refl <- eqT @b @Type = not (isType || small)
+  | Just Refl <- eqT @b @Dict = not (isType || small || isJust (eqT @t @Dict))
+  | otherwise = False
+  where
+    isType = isJust (eqT @t @Type)
+    small = isJust (eqT @t @Int) || isJust (eqT @t @Char) || isJust (eqT @t @String)
 
 -- | Every name bound inside: parameters, pattern variables, local bindings.
 coreBinders :: forall a. Data a => a -> [Name]

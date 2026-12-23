@@ -10,7 +10,7 @@ module Hago.CodeGen (generate, symbolPackage, Lines (..), noLines, Runtime (..),
 import Control.Monad
 import Control.Monad.State
 import Data.Char
-import Data.Data (Data, gmapQ)
+import Data.Data (Data, gmapQr)
 import Data.Functor.Identity (runIdentity)
 import Data.Graph (SCC (..), flattenSCCs, stronglyConnComp)
 import Data.List (find, intercalate, isPrefixOf, nub, sort, stripPrefix)
@@ -3712,10 +3712,11 @@ genLit = \case
 
 -- | Every outermost type inside a value.
 typesIn :: forall a. Data a => a -> [Type]
-typesIn = go
+typesIn x0 = go x0 []
   where
-    go :: forall b. Data b => b -> [Type]
-    go x = case eqT @b @Type of
-      Just Refl -> [x]
-      Nothing | Just Refl <- eqT @b @String -> []
-              | otherwise -> concat (gmapQ go x)
+    -- with what comes after, so that nothing is appended
+    go :: forall b. Data b => b -> [Type] -> [Type]
+    go x acc = case eqT @b @Type of
+      Just Refl -> x : acc
+      Nothing | Just Refl <- eqT @b @String -> acc
+              | otherwise -> gmapQr (\f rest -> f rest) acc go x
