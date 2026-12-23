@@ -1,0 +1,63 @@
+-- What is folded of a map's elems, keys and toList is a loop over its tree,
+-- and a foldMap whose <> looks at both sides is one over the list: the same
+-- values as those of the lists, in the same order. Haskell prints the same.
+module Main where
+
+import qualified Data.Map as Map
+import Data.Map (Map)
+import qualified Data.Set as Set
+import Control.Monad (forM_)
+
+newtype Money = Money Int
+  deriving (Eq, Show)
+
+instance Semigroup Money where
+  Money a <> Money b = Money (a + b)
+
+instance Monoid Money where
+  mempty = Money 0
+
+-- one whose order matters, and that can look at only one side
+data Path = Stop | Path String
+  deriving (Eq, Show)
+
+instance Semigroup Path where
+  Stop <> _ = Stop
+  Path a <> Stop = Path (a ++ "|")
+  Path a <> Path b = Path (a ++ "/" ++ b)
+
+instance Monoid Path where
+  mempty = Path ""
+
+data Order = Order {customer :: String, total :: Int, parts :: Map Int Int}
+
+orders :: Int -> Map Int Order
+orders n = Map.fromList [((k * 37) `mod` 101, Order (if even k then "ana" else "bo") (k * 3) (Map.fromList [(j, j * k) | j <- [1 .. k `mod` 4]])) | k <- [1 .. n]]
+
+owed :: String -> Map Int Order -> Int
+owed who m = sum [o.total - sum [p | p <- Map.elems o.parts, odd p] | o <- Map.elems m, o.customer == who]
+
+-- keeps going round with a map that it changes, and reads it on the way
+drain :: Int -> Map Int Int -> [Int] -> [Int]
+drain n m seen
+  | n == 0 = seen
+  | otherwise = drain (n - 1) (Map.insert (n * 5) n (Map.delete n m)) (sum (Map.elems m) + length (filter even (Map.keys m)) : seen)
+
+main :: IO ()
+main = do
+  let m = orders 60
+      none = orders 0
+  print (owed "ana" m, owed "bo" m, owed "cy" m, owed "ana" none)
+  print (sum (Map.keys m), product (map (`mod` 7) (filter odd (Map.keys m))), length (Map.toList m))
+  print (foldr (-) 0 (Map.keys m), foldl (-) 0 (Map.keys m), foldr (\o acc -> o.total - 2 * (acc `mod` 1000)) 1 (Map.elems m))
+  print (take 5 (Map.keys m), takeWhile (< 9) (Map.keys m), drop 55 [(k, o.total) | (k, o) <- Map.toList m])
+  print (any (> 90) (Map.keys m), all (> 90) (Map.keys m), elem 4 (Map.keys m), lookup 3 [(k, o.total) | (k, o) <- Map.toAscList m])
+  print [(a, b) | a <- take 3 (Map.keys m), b <- Map.keys (Map.filter (\o -> o.total < 12) m), a /= b]
+  print (zip (Map.keys m) ['a', 'b', 'c'], zipWith (+) [1, 2, 3] (Map.keys m), sum (zipWith (*) (Map.keys m) (map (.total) (Map.elems m))))
+  print (foldMap (\o -> Money o.total) (Map.elems m), foldMap (Money . (* 2)) [1, 2, 3], foldMap Money [])
+  print (foldMap (\n -> if n == 3 then Stop else Path (show n)) [1 .. 5 :: Int], foldMap (Path . show) [1, 2 :: Int], mconcat [Path "a", Stop, Path "b"])
+  print (sum (Set.toList (Set.fromList [5, 3, 5, 1 :: Int])), map show (Set.elems (Set.fromList [5, 3, 5, 1 :: Int])))
+  print (drain 8 (Map.fromList [(k, k * k) | k <- [1 .. 9]]) [])
+  print (Map.foldrWithKey (\k v rest -> k + v : rest) [] (Map.fromList [(1, 2), (3, 4 :: Int)]), Map.foldrWithKey (\k v rest -> k : v : rest) [] (Map.fromList [(1, 2), (3, 4 :: Int)]))
+  forM_ (Map.toList (Map.map (.total) (Map.filter (\o -> o.total > 170) m))) print
+  mapM_ putStrLn [k ++ "=" ++ v | (k, v) <- Map.toList (Map.fromList [("b", "2"), ("a", "1")])]

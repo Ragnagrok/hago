@@ -192,7 +192,7 @@ deleteFirstsBy eq xs ys = foldl (\acc y -> deleteBy eq y acc) xs ys
 -- A map that carries a value along, from the left: mapAccumL f a xs gives
 -- the last value and the list of results.
 mapAccumL :: (acc -> x -> (acc, y)) -> acc -> [x] -> (acc, [y])
-mapAccumL f = go []
+mapAccumL f z xs = go [] z xs
   where
     -- a loop, so that no accumulator but the last is kept
     go ys a [] = (a, reverse ys)

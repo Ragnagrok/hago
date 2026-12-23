@@ -2496,6 +2496,10 @@ data Prod
     -- ^ the range [a, a + n .. c], from its last element back to a (see 'backwards')
   | PCells CExpr                  -- ^ any other list, whose cells are visited
   | PSeq CExpr                    -- ^ any other Iter, ranged over
+  | PTree Bool Name Name CExpr Type CExpr
+    -- ^ what is made of each key and value of a Data.Map, in the order of the
+    -- keys, or from the last back: elems, keys and toAscList, whose names for
+    -- them these are, what they make, and the map, with its type
   | PMap CExpr Prod
   | PFilter CExpr Prod
   | PTake CExpr Prod
@@ -2577,6 +2581,10 @@ prodOf ctx e = case e of
     ("zipWith3", [g, xs, ys, zs]) | Just tys <- elemTypes3 1 -> PZip3 (Just g) tys (prodOf ctx xs) (stepped ys) (stepped zs)
     ("listFoldr", [k, z, xs])
       | Just (x, r, body) <- lam2 k, Just st <- stepOf ctx r body -> PFold x (prodOf ctx xs) st (prodOf ctx z)
+    -- the tree is visited where the list would be made: every element is
+    -- there already, and a loop runs at once, before the map can change
+    ("Data.Map.foldrWithKey", [CLam [(k, _), (v, _), (r, _)] _ (CApp (CCon ":" _ _) [h, t]), CCon "[]" _ _, m])
+      | r `notElem` coreRefs h, restOnly r t, Just mt <- argType 2 -> PTree True k v h mt m
     _ -> PCells e
   CApp (CVar "primAppend" (Inst [TCon "[]" _] _) _) [xs, ys] | isPrim ctx "primAppend" ->
     PAppend (prodOf ctx xs) (prodOf ctx (forced ys))
@@ -2590,6 +2598,13 @@ prodOf ctx e = case e of
     forced t = case t of
       CDelay _ x -> x
       _ -> CForce t
+    argType n = case e of
+      CApp (CVar _ _ t) _ -> listToMaybe (drop n (fst (splitFun (n + 1) (zonk (progSubst (cxProg ctx)) t))))
+      _ -> Nothing
+    restOnly r t = case t of
+      CDelay _ (CVar v _ _) -> v == r
+      CVar v _ _ -> v == r
+      _ -> False
     enumInt = instMethodName "inst_Enum_Int"
     one = CLit (LInt 1)
     -- the types of the elements of the two lists, after n other arguments
@@ -2848,6 +2863,26 @@ genLoop ctx p k = case p of
     e' <- genExpr ctx e
     b <- k (bindLocals ctx [(x, 0)]) x
     pure (["for " ++ mangle x ++ " := range " ++ e' ++ " {", "_ = " ++ mangle x] ++ b ++ ["}"])
+  PTree up kn vn h mt m -> do
+    n <- freshName "n"
+    at <- freshName "at"
+    st <- freshName "st"
+    m' <- genExpr ctx m
+    (ls, c, y) <- bindNew (bindLocals ctx [(kn, 0), (vn, 0)]) h
+    b <- k c y
+    let (first, second) = if up then (".F3", ".F4") else (".F4", ".F3")
+        ty = goTy ctx mt
+    -- the nodes over the one it is at, whose turn comes after: they are on
+    -- Go's stack while they are no more than 32
+    pure $
+      [ "var " ++ st ++ "0 [32]" ++ ty, st ++ " := " ++ st ++ "0[:0]"
+      , "for " ++ n ++ " := " ++ m' ++ "; ; {"
+      , "for ; " ++ n ++ " != nil; " ++ n ++ " = " ++ n ++ first ++ " {", st ++ " = append(" ++ st ++ ", " ++ n ++ ")", "}"
+      , "if len(" ++ st ++ ") == 0 {", "break", "}"
+      , at ++ " := " ++ st ++ "[len(" ++ st ++ ")-1]", st ++ " = " ++ st ++ "[:len(" ++ st ++ ")-1]"
+      , n ++ " = " ++ at ++ second
+      , mangle kn ++ ", " ++ mangle vn ++ " := " ++ at ++ ".F1, " ++ at ++ ".F2", "_, _ = " ++ mangle kn ++ ", " ++ mangle vn ]
+        ++ ls ++ b ++ ["}"]
   PMap g q -> genLoop ctx q $ \c x -> do
     (ls, c', y) <- applyNew c g [x]
     (ls ++) <$> k c' y
@@ -3341,9 +3376,20 @@ fuseFoldr ctx0 t k0 z xs0 = do
 -- the step with those names for them.
 strictStepOf :: Ctx -> CExpr -> Maybe (Name, Name, [(Name, Type, CExpr)], CExpr)
 strictStepOf ctx k = case lam2 k of
-  Just (x, r, body) | uses r body == forces r body, Just (_, hs, body') <- split x r (0 :: Int) body -> Just (x, r, hs, body')
+  Just (x, r, body0) | body <- forced r body0, uses r body == forces r body, Just (_, hs, body') <- split x r (0 :: Int) body -> Just (x, r, hs, body')
   _ -> Nothing
   where
+    -- a case of the rest whose every row has a pattern that forces it, as one
+    -- of the rest forced
+    forced r = everywhere $ \case
+      CMatch scs rows t
+        | j : _ <- [j | (j, CVar v _ (TCon "Lazy" [_])) <- zip [0 :: Int ..] scs, v == r]
+        , Just rows' <- mapM (\(CRow ps bs gs) -> (\ps' -> CRow ps' bs gs) <$> unforced j ps) rows ->
+            CMatch [if i == j then CForce sc else sc | (i, sc) <- zip [0 ..] scs] rows' t
+      e -> e
+    unforced j ps = case splitAt j ps of
+      (before, CPForce p : after) -> Just (before ++ p : after)
+      _ -> Nothing
     uses r body = length [() | CVar v _ _ <- everything body, v == r]
     forces r body = length [() | CForce (CVar v _ _) <- everything body, v == r]
     mentions r e = r `elem` coreRefs e
@@ -3364,6 +3410,13 @@ strictStepOf ctx k = case lam2 k of
           Just (n', [(m', ty', w) | CBind m' ty' _ w <- pre] ++ hs, CLet (CBind m ty ar v' : after) b t)
       CIf c a b t | mentions r c -> (\(n', hs, c') -> (n', hs, CIf c' a b t)) <$> split x r n c
       CMatch [sc] rows t | mentions r sc -> (\(n', hs, sc') -> (n', hs, CMatch [sc'] rows t)) <$> split x r n sc
+      -- Money a <> Money b, whose patterns before the rest's cannot fail
+      CMatch scs rows@[CRow ps _ _] t
+        | (pre, sc : post) <- break (mentions r) scs, not (null pre), all irrefutable (take (length pre) ps)
+        , Just pts <- mapM patType (take (length pre) ps) -> do
+            let (n', hs, pre') = hoist x n (zip pts pre)
+            (n'', hs', sc') <- split x r n' sc
+            Just (n'', hs ++ hs', CMatch (pre' ++ [sc'] ++ post) rows t)
       -- branches that all force the rest, before anything but what is total:
       -- the choice is made forward (or back, if it is total too); a case
       -- whose last row matches anything cannot fail
@@ -3384,6 +3437,12 @@ strictStepOf ctx k = case lam2 k of
         branchRow = \case
           CRow [p] [] [(Nothing, b)] -> (\b' -> CRow [p] [] [(Nothing, b')]) <$> branch b
           _ -> Nothing
+        irrefutable = \case
+          CPWild -> True
+          CPVar {} -> True
+          CPCon c _ qs | Just ci <- M.lookup c (progCons (cxProg ctx)), null (ciExists ci), Just di <- M.lookup (ciType ci) (progData (cxProg ctx)) ->
+            length (diCons di) == 1 && all irrefutable qs
+          _ -> False
         wild = \case
           CPWild -> True
           CPVar {} -> True
@@ -3525,6 +3584,7 @@ fuseFoldrBack ctx0 t k0 z xs0 = do
 backwards :: Ctx -> Prod -> Maybe Prod
 backwards ctx = \case
   PRange a (By st) (Just c) | Just n <- literal st, n /= 0, abs n < 2 ^ (62 :: Int) -> Just (PRangeDown a n c)
+  PTree True k v h mt m | totalExpr ctx h -> Just (PTree False k v h mt m)
   PMap g q | totalFn g -> PMap g <$> backwards ctx q
   PFilter g q | totalFn g -> PFilter g <$> backwards ctx q
   _ -> Nothing

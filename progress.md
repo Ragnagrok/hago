@@ -2353,6 +2353,15 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
         imported (`stOpened`; `examples/fields-of-others.hgo`).
       - Haskell's modules `Text.Read`, `Data.Function`, `Data.Functor`, `Data.Tuple`, `Data.Bifunctor`, `Data.Traversable`
         and `Control.Concurrent.MVar`.
+- [x] **Two habits compiled as Go would write them** (2026-12-23), found by profiling three shops that agents
+      wrote (`bench/agents/long`), which all spent most of their time on what a customer owes. A fold of
+      `Map.elems m`, `keys` or `toList`, a comprehension's too, is a loop over the tree, with the nodes above it
+      in 32 places of Go's stack, and no list (`PTree` in `CodeGen.hs`); where the list is kept it is made as before,
+      since a lazy one would read the map later. And `foldMap`, with a `<>` that looks at both its sides, keeps no
+      suspension for each element: `strictStepOf` did not see through a case of two values. `mapAccumL` was
+      written without two of its arguments, which made three closures for each call. 60,000 commands, with
+      the same output, the median of five: 0.77 s to 0.53, 1.60 to 1.30, and 3.72 to 2.57.
+      (`examples/map-loops.hgo`, which prints what GHC's does.)
 - [x] **`Data.HashMap.Strict` and `Data.Hashable`** (2026-12-23), on the condition that it measured
       faster than `Data.Map`. A CHAMP trie in Go (`runtime/lib_hashmap.go`), with the names of
       unordered-containers. The first one copied its nodes on every `insert` and lost to a

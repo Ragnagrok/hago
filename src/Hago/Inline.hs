@@ -322,7 +322,9 @@ folds = ["listFoldr", "listFoldl"]
 producers :: [Name]
 producers =
   [ "map", "filter", "take", "takeWhile", "drop", "dropWhile", "repeat", "iterate", "append"
-  , "zip", "zipWith", "zip3", "zipWith3", "intsTo", "intsFrom" ]
+  , "zip", "zipWith", "zip3", "zipWith3", "intsTo", "intsFrom"
+  -- the elems, keys and toAscList of a map
+  , "Data.Map.foldrWithKey" ]
 
 -- | The functions code generation finds by their names, of which there is
 -- one for every type.
