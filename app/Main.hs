@@ -4,7 +4,8 @@ module Main (main) where
 
 import Hago.Diff (apiOf, packageModules, report, verdict)
 import Hago.Doc (documentLibrary, lookUp, signatures)
-import Hago.Driver (SearchPath (..), checkFile, checkFiles, compileFile, interfacesOf, libraryInterfaces, moduleRoot, packageSearchPath, quoteSource, reportError, searchPath, writeGo)
+import Hago.Cache (keepProgram, keptProgram)
+import Hago.Driver (Compiled (..), GoSource, SearchPath (..), checkFile, checkFiles, compileFile, interfacesOf, libraryInterfaces, moduleRoot, packageSearchPath, quoteSource, reportError, searchPath, writeGo)
 import Hago.Format (format)
 import Hago.GoModule (goBuildFast, goModRoot, goPackageIn, importsOutside, modulePathOf, needsGoMod)
 import Hago.Parser (parseModule)
@@ -20,7 +21,7 @@ import qualified Data.ByteString.Char8 as B
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace, isUpper, toLower)
 import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, sort)
 import Data.Maybe (fromMaybe, listToMaybe)
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile, renameFile)
+import System.Directory (copyFile, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile, renameFile)
 import System.Environment (getArgs)
 import System.Exit
 import System.FilePath (takeBaseName, takeFileName, takeDirectory, takeExtension, (<.>), (</>))
@@ -113,9 +114,9 @@ filesOf cmd rest = case cmd of
 
 dispatch :: [String] -> IO ()
 dispatch args = case args of
-  "build" : rest | (dirs, [file]) <- includes rest -> withPath dirs file $ \path -> build path file (takeBaseName file ++ ".go") >> pure ()
+  "build" : rest | (dirs, [file]) <- includes rest -> withPath dirs file $ \path -> build path file (takeBaseName file ++ ".go")
   "build" : rest | (dirs, [file, "-o", out]) <- includes rest -> withPath dirs file $ \path ->
-    if takeExtension out == ".go" then build path file out >> pure () else buildExecutable path file out
+    if takeExtension out == ".go" then build path file out else buildExecutable path file out
   "run" : rest | (dirs, file : progArgs) <- leadingIncludes rest, not ("-" `isPrefixOf` file) -> withPath dirs file $ \path -> run path file progArgs
   "check" : rest | (dirs, [file]) <- includes rest -> withPath dirs file $ \path -> checkFile path file >>= either (\err -> reportError err >> exitFailure) pure
   "test" : rest -> either (\e -> reportError ("hago test: " ++ e) >> exitFailure) (\o -> Test.runTests o >>= exitWith) (Test.options rest)
@@ -189,22 +190,35 @@ withTemporary name act = do
   createDirectoryIfMissing True dir
   act dir `finally` removeDirectoryRecursive dir
 
--- | Compiles a program to an executable, with its Go in a directory.
+-- | Compiles a program to an executable, with its Go in a directory; or
+-- copies the one kept from when all that it is made from was the same.
 executable :: SearchPath -> FilePath -> FilePath -> FilePath -> IO ExitCode
 executable path file dir exe = do
   profile <- makeAbsolute (takeDirectory file </> "default.pgo")
   profiled <- doesFileExist profile
-  let out = dir </> takeBaseName file <.> "go"
-  go <- build path file out
-  let isLine l = any (== B.pack l) (B.lines go)
-      flags = ["-buildmode=c-shared" | any (B.pack "//go:wasmexport " `B.isPrefixOf`) (B.lines go)]
-  if not (isLine "package main") then notAProgram out else case (spRoot path, importsOutside (B.unpack go)) of
-    (Nothing, pkgs@(_ : _)) -> do
-      hPutStrLn stderr (needsGoMod file (takeDirectory file) pkgs)
-      pure (ExitFailure 1)
-    (modRoot, _) -> goBuildFast modRoot flags out go exe (if profiled then Just profile else Nothing)
+  compiled <- checked path file
+  let key = if profiled then Nothing else coKey compiled
+  maybe (pure Nothing) keptProgram key >>= \case
+    Just kept -> copyFile kept exe >> pure ExitSuccess
+    Nothing -> do
+      -- as it is, since nobody reads it
+      go <- goOf compiled >>= \go -> writeOut out go (pure ())
+      code <- make go (if profiled then Just profile else Nothing)
+      when (code == ExitSuccess) (mapM_ (`keepProgram` exe) key)
+      pure code
   where
-    notAProgram out = do
+    out = dir </> takeBaseName file <.> "go"
+    make go profile
+      | not (isLine "package main") = notAProgram
+      | otherwise = case (spRoot path, importsOutside (B.unpack go)) of
+          (Nothing, pkgs@(_ : _)) -> do
+            hPutStrLn stderr (needsGoMod file (takeDirectory file) pkgs)
+            pure (ExitFailure 1)
+          (modRoot, _) -> goBuildFast modRoot flags out go exe profile
+      where
+        isLine l = any (== B.pack l) (B.lines go)
+        flags = ["-buildmode=c-shared" | any (B.pack "//go:wasmexport " `B.isPrefixOf`) (B.lines go)]
+    notAProgram = do
       reportError (file ++ " has no main, so it is a library for a Go program and not a program: hago build "
         ++ file ++ " -o " ++ takeFileName out ++ " writes its Go package, and with GOOS=wasip1 GOARCH=wasm hago makes a WebAssembly module of it")
       pure (ExitFailure 1)
@@ -455,24 +469,12 @@ fmt checking files = do
           | checking -> putStrLn (file ++ ": not formatted") >> pure False
           | otherwise -> length src `seq` writeFile file out >> pure True
 
--- | Compiles a program to Go, and gives it, without the files it embeds.
-build :: SearchPath -> FilePath -> FilePath -> IO B.ByteString
+-- | Compiles a program to Go, laid out as gofmt does if it is there.
+build :: SearchPath -> FilePath -> FilePath -> IO ()
 build path file out = do
-  result <- compileFile path file
-  case result of
-    Left err -> reportError err >> exitFailure
-    Right go -> do
-      written <- try (writeGo out go (layOut =<< findExecutable "gofmt"))
-      case written of
-        Right laidOut -> pure laidOut
-        -- one it embeds, which was there when it was looked for
-        Left e | Just f <- ioeGetFileName e, f /= out -> reportError ("cannot read " ++ f ++ ", a file the program embeds: " ++ ioeGetErrorString e) >> exitFailure
-        Left e -> do
-          let dir = takeDirectory out
-          there <- doesDirectoryExist dir
-          isDir <- doesDirectoryExist out
-          reportError ("cannot write " ++ out ++ ": " ++ (if isDir then "it is a directory" else if there then ioeGetErrorString e else "there is no directory " ++ dir))
-          exitFailure
+  go <- checked path file >>= goOf
+  _ <- writeOut out go (layOut =<< findExecutable "gofmt")
+  pure ()
   where
     layOut = \case
       Just _ -> do
@@ -483,3 +485,31 @@ build path file out = do
             hPutStrLn stderr ("hago produced Go that does not parse (a compiler bug):\n" ++ err)
             exitFailure
       Nothing -> pure ()
+
+-- | A program with its modules checked, or its errors, which end hago.
+checked :: SearchPath -> FilePath -> IO Compiled
+checked path file = compileFile path file >>= orFail
+
+-- | The Go of a program.
+goOf :: Compiled -> IO GoSource
+goOf compiled = coGo compiled >>= orFail
+
+orFail :: Either String a -> IO a
+orFail = either (\err -> reportError err >> exitFailure) pure
+
+-- | Writes a program's Go, lays it out, and gives it, without the files it
+-- embeds.
+writeOut :: FilePath -> GoSource -> IO () -> IO B.ByteString
+writeOut out go layOut = do
+  written <- try (writeGo out go layOut)
+  case written of
+    Right laidOut -> pure laidOut
+    -- one it embeds, which was there when it was looked for
+    Left e | Just f <- ioeGetFileName e, f /= out -> reportError ("cannot read " ++ f ++ ", a file the program embeds: " ++ ioeGetErrorString e) >> exitFailure
+    Left e -> do
+      let dir = takeDirectory out
+      there <- doesDirectoryExist dir
+      isDir <- doesDirectoryExist out
+      reportError ("cannot write " ++ out ++ ": " ++ (if isDir then "it is a directory" else if there then ioeGetErrorString e else "there is no directory " ++ dir))
+      exitFailure
+

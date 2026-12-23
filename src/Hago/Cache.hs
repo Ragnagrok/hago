@@ -1,5 +1,6 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE StandaloneDeriving #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
 
@@ -8,16 +9,21 @@
 -- the keys of its imports. A module whose key has not changed is not renamed
 -- or type checked again; specialisation and code generation still see the
 -- whole program, as monomorphisation does in Rust.
-module Hago.Cache (Iface (..), moduleKey, readIface, writeIface, cacheDirectory, compilerStamp) where
+module Hago.Cache (Iface (..), moduleKey, contentKey, readIface, writeIface, trimCache, keptProgram, keepProgram, cacheDirectory, compilerStamp) where
 
 import Control.Exception (IOException, bracketOnError, catch, try)
+import Control.Monad (filterM, forM, forM_, unless, when)
 import Data.Binary (Binary (..), Get, Put, decode, decodeFileOrFail, encode, encodeFile)
 import Data.Binary.Get (ByteOffset, getLazyByteString)
 import Data.Binary.Put (putLazyByteString)
 import Data.Bits (xor)
+import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as B
 import Data.Char (ord)
+import Data.List (isSuffixOf, sortOn)
 import qualified Data.Map as M
+import Data.Ord (Down (..))
+import Data.Time.Clock (NominalDiffTime, UTCTime, addUTCTime, getCurrentTime)
 import Data.Word (Word64)
 import GHC.Generics (Generic)
 import Hago.Core
@@ -26,7 +32,7 @@ import Hago.Syntax
 import Hago.TcMonad (InstHead (..), Record (..))
 import Hago.Typecheck (Checked (..))
 import Numeric (showHex)
-import System.Directory (XdgDirectory (..), createDirectoryIfMissing, getFileSize, getModificationTime, getXdgDirectory, removeFile, renameFile)
+import System.Directory (XdgDirectory (..), copyFile, createDirectoryIfMissing, doesFileExist, getFileSize, getModificationTime, getXdgDirectory, listDirectory, removeFile, renameFile, setModificationTime)
 import System.Environment (getExecutablePath, lookupEnv)
 import System.FilePath ((<.>), (</>))
 import System.IO (hClose, openBinaryTempFile)
@@ -58,6 +64,10 @@ moduleKey stamp src deps = showHex (fnv (concat (stamp : "\0" : src : "\0" : dep
     fnv :: String -> Word64
     fnv = foldl' (\h c -> (h `xor` fromIntegral (ord c)) * 1099511628211) 14695981039346656037
 
+-- | A key for the bytes of a file, by the same hash.
+contentKey :: BS.ByteString -> String
+contentKey bytes = showHex (BS.foldl' (\h c -> (h `xor` fromIntegral c) * 1099511628211) (14695981039346656037 :: Word64) bytes) ""
+
 -- | Identifies the compiler binary, so a new compiler does not reuse what
 -- an old one kept.
 compilerStamp :: IO String
@@ -82,10 +92,12 @@ ifacePath dir m key = dir </> (m ++ "-" ++ key) <.> "hgi"
 
 readIface :: FilePath -> Name -> String -> IO (Maybe Iface)
 readIface dir m key = do
-  r <- try (decodeFileOrFail (ifacePath dir m key)) :: IO (Either IOException (Either (ByteOffset, String) Iface))
-  pure $ case r of
-    Right (Right iface) -> Just iface
-    _ -> Nothing
+  r <- try (decodeFileOrFail file) :: IO (Either IOException (Either (ByteOffset, String) Iface))
+  case r of
+    Right (Right iface) -> Just iface <$ used file
+    _ -> pure Nothing
+  where
+    file = ifacePath dir m key
 
 -- | Writes through a temporary file of its own, so a reader never sees half
 -- of one. Several compilers can write the same module at once (the book's
@@ -95,14 +107,76 @@ readIface dir m key = do
 -- in it as an interface with things missing.
 writeIface :: FilePath -> Name -> String -> Iface -> IO ()
 writeIface dir m key iface = do
-  createDirectoryIfMissing True dir `catch` ignore
+  createDirectoryIfMissing True dir `catch` ignored
   -- a cache that cannot be written only makes the next compilation slower
   bracketOnError (openBinaryTempFile dir (m ++ "-" ++ key ++ ".tmp") >>= \(tmp, h) -> hClose h >> pure tmp) removeFile (\tmp -> do
     encodeFile tmp iface
-    renameFile tmp (ifacePath dir m key)) `catch` ignore
+    renameFile tmp (ifacePath dir m key)) `catch` ignored
+
+-- | Notes that a file of the cache was used, by its time, which is what
+-- 'trimCache' looks at: once a day is enough.
+used :: FilePath -> IO ()
+used file = (do
+  now <- getCurrentTime
+  before <- getModificationTime file
+  when (before < addUTCTime (-day) now) (setModificationTime file now)) `catch` ignored
+
+day :: NominalDiffTime
+day = 24 * 60 * 60
+
+ignored :: IOException -> IO ()
+ignored _ = pure ()
+
+-- | Takes away the modules that nothing has used in five days, once a day,
+-- as go does with its cache: each change to a module leaves one behind.
+trimCache :: FilePath -> IO ()
+trimCache dir = (do
+  now <- getCurrentTime
+  due <- olderThan now day mark
+  when due $ do
+    -- first, so that another hago does not do it too
+    writeFile mark ""
+    files <- filter (\f -> any (`isSuffixOf` f) [".hgi", ".tmp"]) <$> listDirectory dir
+    old <- filterM (olderThan now (5 * day)) (map (dir </>) files)
+    forM_ old (\f -> removeFile f `catch` ignored)) `catch` ignored
   where
-    ignore :: IOException -> IO ()
-    ignore _ = pure ()
+    mark = dir </> "trimmed"
+
+-- | Whether a file was last used before some time ago, or is not there.
+olderThan :: UTCTime -> NominalDiffTime -> FilePath -> IO Bool
+olderThan now age file = either gone (< addUTCTime (-age) now) <$> try (getModificationTime file)
+  where
+    gone :: IOException -> Bool
+    gone _ = True
+
+-- Programs --------------------------------------------------------------------------
+
+-- | The executable kept under a key, if there is one.
+keptProgram :: String -> IO (Maybe FilePath)
+keptProgram key = cacheDirectory >>= \case
+  Nothing -> pure Nothing
+  Just dir -> do
+    let exe = programs dir </> key
+    there <- doesFileExist exe
+    when there ((getCurrentTime >>= setModificationTime exe) `catch` ignored)
+    pure (if there then Just exe else Nothing)
+
+-- | Keeps an executable under a key, and with it the last thirty-two that
+-- were used: they are of some megabytes each, and a change makes another.
+keepProgram :: String -> FilePath -> IO ()
+keepProgram key exe = cacheDirectory >>= \case
+  Nothing -> pure ()
+  Just dir -> (do
+    createDirectoryIfMissing True (programs dir)
+    -- through a temporary file of its own, as copyFile does
+    copyFile exe (programs dir </> key)
+    kept <- map (programs dir </>) <$> listDirectory (programs dir)
+    unless (length kept <= 32) $ do
+      dated <- forM kept (\f -> (,) f <$> getModificationTime f)
+      forM_ (drop 32 (sortOn (Down . snd) dated)) (\(f, _) -> removeFile f `catch` ignored)) `catch` ignored
+
+programs :: FilePath -> FilePath
+programs dir = dir </> "programs"
 
 -- Serialisation, derived ------------------------------------------------------------
 

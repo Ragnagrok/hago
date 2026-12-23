@@ -213,6 +213,19 @@ to say where it was: a third smaller (hello world is 2.6 MB with them). Go's own
 is 1.4 MB so, and GHC's 0.8 MB. Specialisation copies code for each type, but the programs
 stay small: what it copies is only what they use.
 
+A program of 1,900 lines in fifteen modules with 72 tests, on the same machine:
+
+| | after a change | nothing changed |
+|---|---|---|
+| `hago run` | 1.6 s | 0.07 s |
+| `hago test` | 2.2 s | 0.2 s |
+| `hago verify -o program` | 2.9 s | 0.6 s |
+
+What a change costs is the whole program's: a function is copied for the types it is used at
+anywhere in it, so its Go is made again and Go compiles it as one package. The tests are built
+without copying small functions into their callers, which saves 0.3 s and makes each case a
+third slower; with more than a thousand cases (`-tests`), as the program is.
+
 ## Against GHC
 
 The same programs written for GHC 9.12 (`ghc -O2`) are in

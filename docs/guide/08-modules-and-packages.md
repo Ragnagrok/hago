@@ -57,9 +57,15 @@ a template is copied for the types each program uses it at. They start from `mai
 emit what it reaches, counted again after inlining (a function copied into every caller is not
 written on its own), so a program that prints a number is 5 KB of Go, not the whole Prelude.
 
+The executable is kept too, while nothing it is made from changes: the modules, the files they
+embed, Go's version and settings, and hago's. So `hago run` starts a program it ran before in
+less than 0.1 s, `hago test` runs the same tests again without compiling them, and `hago verify`
+builds only what a change is in. The last 32 are kept. With a `go.mod` above the program it is
+made each time, since only Go knows whether the packages it uses have changed.
+
 The cache lives in `~/.cache/hago`; `HAGO_CACHE=dir` moves it, and `HAGO_CACHE=off` turns it
-off. Compiling an example takes about 0.35 s the first time and 0.15 s to 0.25 s after that,
-plus `go build`.
+off. A module that nothing has used in five days is taken out of it. Compiling an example takes
+about 0.35 s the first time and 0.15 s to 0.25 s after that, plus `go build`.
 
 ## Packages
 

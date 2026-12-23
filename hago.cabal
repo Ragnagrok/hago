@@ -21,7 +21,7 @@ library
   hs-source-dirs:  src
   exposed-modules: Hago.Syntax, Hago.Lexer, Hago.Parser, Hago.Core, Hago.TcMonad, Hago.Typecheck, Hago.Derive, Hago.Expand, Hago.Specialize, Hago.Newtype, Hago.Inline, Hago.Lift, Hago.Rename,
                    Hago.CodeGen, Hago.Embed, Hago.Cache, Hago.Driver, Hago.Files, Hago.GoModule, Hago.Profile, Hago.Repl, Hago.Exhaustive, Hago.Sink, Hago.Tail, Hago.Eta, Hago.Suggest, Hago.Doc, Hago.Test, Hago.Diff, Hago.Wire, Hago.Format, Hago.Via
-  build-depends:   binary, bytestring, containers, directory, filepath, haskeline, mtl, parsec, process, template-haskell
+  build-depends:   binary, bytestring, containers, directory, filepath, haskeline, mtl, parsec, process, template-haskell, time
 
 executable hago
   import:          comun
@@ -29,5 +29,5 @@ executable hago
   main-is:         Main.hs
   -- verify builds the program while the tests run, and a wait for a process
   -- would stop every thread without it
-  ghc-options:     -threaded -rtsopts -with-rtsopts=-N2
+  ghc-options:     -threaded -rtsopts "-with-rtsopts=-N2 -A64m"
   build-depends:   hago, bytestring, directory, filepath, process

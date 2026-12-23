@@ -2405,6 +2405,19 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       `Crypto.Hash` has HMAC and `sameHash`, which takes the same time wherever they differ, and
       `Crypto.Ed25519` signs; a private key has no `Show`. (`examples/priority-queue.hgo`,
       `log.hgo`, `signatures.hgo`, with the RFCs' examples.)
+- [x] **What did not change is not compiled again** (2026-12-23). An executable is kept in the
+      cache under a key of all that it is made from (`executableKey`): `hago run` of the same
+      program goes from 1.25 s to 0.05, `hago test` from 1.2 to 0.07, and `hago verify` from 1.6
+      to 0.35, in a program of a thousand lines. After a change it is about a tenth faster: the Go of an
+      executable does not go through `gofmt` (Go is given the same calls in its profile, and what
+      it makes runs as fast), and the tests are built with `-gcflags=-l`. Measured and not done:
+      the runtime as a package of its own, which would save about 0.1 s of `go build` and lose the
+      single Go file; more threads for Go's compiler, which change nothing. What a change costs is the
+      specialisation of the whole program, 0.6 s of the 1.7, and `go build`. The cache, which only grew
+      (3 GB on the machine this is written on), loses what nothing used in five days. `hago fmt` does not
+      check what it did to a file when it did nothing: 0.28 s to 0.16 in fifteen files.
+- [x] **`hago fmt` ends when a file's last line is a comment** (2026-12-23): it looked for the code
+      after it without an end, and `hago verify` with it.
 - [x] **Files through a `Handle`** (2026-12-05): `openFile` and `withFile` in `ReadMode`,
       `WriteMode` and `AppendMode` (no `ReadWriteMode`), over `*os.File` and `bufio`
       (`runtime/lib_files.go`); `hGetLine`, `hGetChar`, `hGetContents`, `hIsEOF`, `hPutStr`,

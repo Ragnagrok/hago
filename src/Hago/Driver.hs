@@ -4,7 +4,7 @@
 -- | From a source file to Go source: loading modules, renaming, type
 -- synonyms, deriving, type checking, specialisation, newtype erasure, code
 -- generation.
-module Hago.Driver (Virtual, SearchPath (..), Package (..), GoSource (..), GoCompiler (..), writeGo, compileFile, checkFile, checkFiles, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, testInterfaces, compileTests, moduleFile, moduleRoot, searchPath, packageSearchPath) where
+module Hago.Driver (Virtual, SearchPath (..), Package (..), GoSource (..), GoCompiler (..), Compiled (..), writeGo, compileFile, checkFile, checkFiles, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, testInterfaces, compileTests, moduleFile, moduleRoot, searchPath, packageSearchPath) where
 
 import Control.Applicative ((<|>))
 import Control.Exception (IOException, try)
@@ -21,7 +21,7 @@ import Hago.Derive (expandDeriving)
 import Hago.Embed (embedFile)
 import Hago.Expand (expandSynonyms, synonymsOf)
 import Hago.Files (appendFiles, findFiles)
-import Hago.GoModule (goModRoot, keepInGoMod, removedByTidy)
+import Hago.GoModule (goModRoot, goSettings, keepInGoMod, removedByTidy)
 import Hago.Inline (inlineSmall)
 import Hago.Tail (endless, tailBools)
 import Hago.Lift (floatStatics, liftLocals, uniqueBinders)
@@ -368,18 +368,24 @@ packagesAt root = do
         Right (ExitSuccess, out, _) -> Right out
         Right (_, _, err) -> Left (root </> "go.mod" ++ ": " ++ what ++ " failed, so hago cannot find the packages it requires:\n" ++ dropWhileEnd isSpace err)
 
+-- | A program whose modules are checked: the key its executable is kept
+-- under, if it can be known without making it (see 'executableKey'), and
+-- what makes its Go, or says what is wrong with it as a whole.
+data Compiled = Compiled {coKey :: Maybe String, coGo :: IO (Either String GoSource)}
+
 -- | Compiles a program, looking for its modules next to it and in the
 -- directories given.
-compileFile :: SearchPath -> FilePath -> IO (Either String GoSource)
+compileFile :: SearchPath -> FilePath -> IO (Either String Compiled)
 compileFile dirs file = do
   src <- readFile file
   -- a module that is not Main and exports to Go is a library
   let library' = case parseModule file src of
         Right m | modName m /= "Main", or [n == exportsName | DBind n _ <- modDecls m] -> Just (modName m)
         _ -> Nothing
-  checked <- case library' of
-    Nothing -> checkProgram dirs M.empty file
-    Just name -> checkUnits ("Prelude.hgo", preludeSource) M.empty name dirs {spDirs = moduleRoot name file : spDirs dirs} file
+      name = fromMaybe "Main" library'
+      root = maybe (takeDirectory file) (`moduleRoot` file) library'
+  units <- checkUnitsKeyed ("Prelude.hgo", preludeSource) M.empty name dirs {spDirs = root : spDirs dirs} file
+  let checked = map (\(n, _, i) -> (n, ifChecked i)) <$> units
   either (const (pure ())) (warn dirs file) checked
   cwd <- getCurrentDirectory
   optimise <- (/= Just "0") <$> lookupEnv "HAGO_OPTIMISE"
@@ -387,7 +393,31 @@ compileFile dirs file = do
   goos <- lookupEnv "GOOS"
   let wasm = goos `elem` [Just "js", Just "wasip1"]
   let target source = if wasm then source {goText = withoutExec (goText source)} else source
-  either (fmap Left . quoteSource) (pure . Right . target) (checked >>= generateLibrary (fmap (\n -> (n, goos == Just "wasip1")) library') optimise compiler (sourceLines cwd) file)
+  case (,) <$> units <*> checked of
+    Left e -> Left <$> quoteSource e
+    Right (us, modules) -> do
+      key <- executableKey dirs [file] us
+      pure . Right . Compiled key $
+        either (fmap Left . quoteSource) (pure . Right . target) (generateLibrary (fmap (\n -> (n, goos == Just "wasip1")) library') optimise compiler (sourceLines cwd) file modules)
+
+-- | The key of the executable of a program: all that it is made from, which
+-- are its modules, the files they embed, what else is given, go's version
+-- and what the environment says to go and to hago. Nothing with a go.mod
+-- above it, whose Go packages only go knows whether they changed, or if the
+-- cache is off.
+executableKey :: SearchPath -> [String] -> [(Name, String, Iface)] -> IO (Maybe String)
+executableKey dirs parts units = cacheDirectory >>= \case
+  Just _ | Nothing <- spRoot dirs -> goSettings >>= maybe (pure Nothing) keyed
+  _ -> pure Nothing
+  where
+    keyed settings = do
+      stamp <- compilerStamp
+      cwd <- getCurrentDirectory
+      vars <- mapM lookupEnv ["HAGO_OPTIMISE", "HAGO_GO", "HAGO_INT"]
+      -- one that cannot be read is said when the program is made
+      files <- try (mapM contents [f | (_, _, i) <- units, d <- M.elems (ckForeign (ifChecked i)), Just e <- [fEmbed d], f <- emFiles e]) :: IO (Either IOException [String])
+      pure (either (const Nothing) (\fs -> Just (moduleKey stamp (show (settings, cwd, vars, parts)) ([k | (_, k, _) <- units] ++ fs))) files)
+    contents (name, path) = (\bytes -> show (name, path, contentKey bytes)) <$> B.readFile path
 
 -- | The Go of a program for WebAssembly, which cannot start itself again:
 -- there syscall.Exec does not exist, so what calls it would not compile.
@@ -499,7 +529,13 @@ checkUnits prelude virtual name roots file = fmap (\(mods, _, _) -> mods) <$> ch
 checkUnitsExports
   :: (FilePath, String) -> Virtual -> Name -> SearchPath -> FilePath
   -> IO (Either String ([(Name, Checked)], Renamed, M.Map Name ([Name], SType)))
-checkUnitsExports (preludePath, prelude) virtual name roots file = do
+checkUnitsExports prelude virtual name roots file =
+  fmap (\units -> let ifaces = [i | (_, _, i) <- units] in ([(n, ifChecked i) | (n, _, i) <- units], mconcat (map ifRenamed ifaces), M.unions (map ifSynonyms ifaces)))
+    <$> checkUnitsKeyed prelude virtual name roots file
+
+-- | What checkUnits gives of each module, whole, with its key in the cache.
+checkUnitsKeyed :: (FilePath, String) -> Virtual -> Name -> SearchPath -> FilePath -> IO (Either String [(Name, String, Iface)])
+checkUnitsKeyed (preludePath, prelude) virtual name roots file = do
   loaded <- loadAll virtual name roots file
   -- the prompt, whose modules are virtual, leaves the module's files alone
   when (M.null virtual) (either (const (pure ())) (keepPackages roots file) loaded)
@@ -507,21 +543,20 @@ checkUnitsExports (preludePath, prelude) virtual name roots file = do
   cache <- cacheDirectory
   let preludeUnit = Unit preludePath "Prelude" (prelude ++ tupleInstances) Nothing
       (wrong, mods) = either (\(es, some) -> (es, some)) ((,) []) loaded
-  result <- compileUnits wrong stamp cache (preludeUnit : [Unit path (modName m) src (Just m) | (path, src, m) <- mods])
+  compileUnits wrong stamp cache (preludeUnit : [Unit path (modName m) src (Just m) | (path, src, m) <- mods])
     >>= either (pure . Left) locateEmbeds
-  pure ((\ifaces -> (map (fmap ifChecked) ifaces, mconcat (map (ifRenamed . snd) ifaces), M.unions (map (ifSynonyms . snd) ifaces))) <$> result)
 
 -- | Finds the files the modules embed. Not part of compiling a module, whose
 -- interface is cached by its source: a file can go, or another come, while
 -- the source stays the same.
-locateEmbeds :: [(Name, Iface)] -> IO (Either String [(Name, Iface)])
-locateEmbeds ifaces = fmap sequence . forM ifaces $ \(m, iface) -> do
+locateEmbeds :: [(Name, String, Iface)] -> IO (Either String [(Name, String, Iface)])
+locateEmbeds ifaces = fmap sequence . forM ifaces $ \(m, key, iface) -> do
   let checked = ifChecked iface
   found <- forM (M.toList (ckForeign checked)) $ \(n, f) -> case fEmbed f of
     Nothing -> pure (Right (n, f))
     Just e -> either (\msg -> Left (showLoc (emLoc e) ++ ": in " ++ unqual n ++ ": " ++ msg)) (\files -> Right (n, f {fEmbed = Just e {emFiles = files}}))
       <$> findFiles (case fType f of { TCon "[]" _ -> True; _ -> False }) e
-  pure (fmap (\fs -> (m, iface {ifChecked = checked {ckForeign = M.fromList fs}})) (sequence found))
+  pure (fmap (\fs -> (m, key, iface {ifChecked = checked {ckForeign = M.fromList fs}})) (sequence found))
 
 -- | Lists what a program's modules use in the hago_packages.go of its Go
 -- module, so that go mod tidy keeps it in go.mod (see "Hago.GoModule"), and
@@ -605,14 +640,15 @@ libraryInterfaces = interfacesOf (SearchPath [] noPackages Nothing) (M.keys libr
 -- file, source, and what it gives. For hago doc and hago diff. Errors are not
 -- quoted yet.
 interfacesOf :: SearchPath -> [Name] -> IO (Either String [(Name, FilePath, String, Iface)])
-interfacesOf = interfacesWith (const (pure ()))
+interfacesOf roots names = fmap (\units -> [(n, p, src, i) | (n, p, src, _, i) <- units]) <$> interfacesWith (const (pure ())) roots names
 
 -- | interfacesOf, for modules to be run, as hago test does: what they use of
--- the go.mod is listed in hago_packages.go.
-testInterfaces :: SearchPath -> [Name] -> IO (Either String [(Name, FilePath, String, Iface)])
-testInterfaces roots = interfacesWith (keepPackages roots "<modules>") roots
+-- the go.mod is listed in hago_packages.go. Each one's name, its key in the
+-- cache, and what it gives.
+testInterfaces :: SearchPath -> [Name] -> IO (Either String [(Name, String, Iface)])
+testInterfaces roots names = fmap (\units -> [(n, key, i) | (n, _, _, key, i) <- units]) <$> interfacesWith (keepPackages roots "<modules>") roots names
 
-interfacesWith :: ([(FilePath, String, Module)] -> IO ()) -> SearchPath -> [Name] -> IO (Either String [(Name, FilePath, String, Iface)])
+interfacesWith :: ([(FilePath, String, Module)] -> IO ()) -> SearchPath -> [Name] -> IO (Either String [(Name, FilePath, String, String, Iface)])
 interfacesWith whenLoaded roots names = do
   let importer = unlines (["module Main where"] ++ ["import " ++ n ++ " ()" | n <- names] ++ ["main :: IO ()", "main = pure ()"])
   loaded <- loadAll (M.singleton "Main" ("<modules>", importer)) "Main" roots "<modules>"
@@ -624,27 +660,26 @@ interfacesWith whenLoaded roots names = do
       units = Unit "Prelude.hgo" "Prelude" (preludeSource ++ tupleInstances) Nothing : [Unit p n src (Just m) | (p, n, src, m) <- mods']
       sources = M.fromList (("Prelude", ("prelude/Prelude.hgo", preludeSource)) : [(n, (p, src)) | (p, n, src, _) <- mods'])
   result <- compileUnits wrong stamp cache units
-  pure (fmap (\done -> [(n, p, src, iface) | (n, iface) <- done, Just (p, src) <- [M.lookup n sources]]) result)
+  pure (fmap (\done -> [(n, p, src, key, iface) | (n, key, iface) <- done, Just (p, src) <- [M.lookup n sources]]) result)
 
 -- | The Go of a program made of modules compiled already (what
 -- testInterfaces gives) and of a Main given as text, which imports them. The
 -- values named, by internal name, are computed each time they are read and not
 -- when the program starts: a test that fails being computed fails alone.
-compileTests :: [(Name, Iface)] -> S.Set Name -> String -> IO (Either String GoSource)
-compileTests compiled tests source = locateEmbeds compiled >>= either (pure . Left) compileWith
+compileTests :: SearchPath -> [(Name, String, Iface)] -> S.Set Name -> String -> IO (Either String Compiled)
+compileTests path compiled tests source = locateEmbeds compiled >>= either (fmap Left . quoteSource) (\units -> do
+    key <- executableKey path ("<tests>" : source : S.toList tests) units
+    warnDebug [(n, ifChecked i) | (n, _, i) <- units]
+    pure (Right (Compiled key (compileWith [(n, i) | (n, _, i) <- units]))))
   where
     compileWith ifaces = do
       cwd <- getCurrentDirectory
       optimise <- (/= Just "0") <$> lookupEnv "HAGO_OPTIMISE"
       compiler <- goCompiler
-      let result = do
+      either (fmap Left . quoteSource) (pure . Right) $ do
             m <- parseModule "<tests>" source
             ifMain <- compileModule (mconcat (map snd ifaces)) ("<tests>", m)
             generateProgram optimise compiler (sourceLines cwd) "<tests>" ([(n, eachTime (ifChecked i)) | (n, i) <- ifaces] ++ [("Main", ifChecked ifMain)])
-      case result of
-        Right _ -> warnDebug [(n, ifChecked i) | (n, i) <- ifaces]
-        Left _ -> pure ()
-      pure result
     eachTime ck = ck {ckBinds = [if tbName b `S.member` tests then b {tbShared = False} else b | b <- ckBinds ck]}
 
 -- | Two modules that do not import each other can still give the same
@@ -749,10 +784,10 @@ specializeProgram file modules = do
 -- checked with what its imports give, directly or not, and nothing else.
 --
 -- The errors are those of every module, with the ones given, of loading
--- them. A module that imports one with errors is checked with what is known
+-- them. With each module goes its key in the cache. A module that imports one with errors is checked with what is known
 -- of it, and left out if nothing is: its errors would come from there.
-compileUnits :: [String] -> String -> Maybe FilePath -> [Unit] -> IO (Either String [(Name, Iface)])
-compileUnits loading stamp cache = go (reverse loading) M.empty M.empty []
+compileUnits :: [String] -> String -> Maybe FilePath -> [Unit] -> IO (Either String [(Name, String, Iface)])
+compileUnits loading stamp cache units = mapM_ trimCache cache >> go (reverse loading) M.empty M.empty [] units
   where
     go errors _ _ done [] = pure (if null errors then Right (reverse done) else Left (intercalate errorSeparator (reverse errors)))
     go errors keys deps done (_ : _) | length errors >= 12 = go errors keys deps done []
@@ -763,7 +798,7 @@ compileUnits loading stamp cache = go (reverse loading) M.empty M.empty []
           below = S.unions (S.fromList direct : [M.findWithDefault S.empty i deps | i <- direct])
           -- the path too: what is kept says where each definition is written
           key = moduleKey stamp (path ++ "\0" ++ src) [M.findWithDefault "" i keys | i <- direct]
-          before = mconcat [iface | (n, iface) <- reverse done, S.member n below]
+          before = mconcat [iface | (n, _, iface) <- reverse done, S.member n below]
       kept <- if "<" `isPrefixOf` path then pure Nothing else maybe (pure Nothing) (\dir -> readIface dir name key) cache
       r <- case kept of
         Just iface -> pure (Nothing, Just iface)
@@ -779,7 +814,7 @@ compileUnits loading stamp cache = go (reverse loading) M.empty M.empty []
       let errors' = maybe errors (: errors) (fst r)
       case snd r of
         Nothing -> go errors' keys deps done rest
-        Just iface -> go errors' (M.insert name key keys) (M.insert name below deps) ((name, iface) : done) rest
+        Just iface -> go errors' (M.insert name key keys) (M.insert name below deps) ((name, key, iface) : done) rest
 
 -- | Follows an error that starts with file:line:column with that line of the
 -- source and a mark under the place:

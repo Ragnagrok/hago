@@ -50,12 +50,15 @@ format path src = do
   before <- parseModule path src
   let spaced = layoutOnly src
       out = fromMaybe spaced (layoutCode spaced)
-  after <- either (\e -> Left (path ++ ": hago fmt made a file that does not parse (a bug in hago fmt): " ++ e)) Right (parseModule path out)
-  check (shape before == shape after) "changed the syntax tree"
-  check (map snd (comments src) == map snd (comments out)) "changed a comment"
-  check (fromMaybe out (layoutCode out) == out) "does not give the same file when run again"
-  pure out
+  -- what is laid out already is as it was, and there is nothing to check
+  if spaced == src && out == src then pure src else checked before out
   where
+    checked before out = do
+      after <- either (\e -> Left (path ++ ": hago fmt made a file that does not parse (a bug in hago fmt): " ++ e)) Right (parseModule path out)
+      check (shape before == shape after) "changed the syntax tree"
+      check (map snd (comments src) == map snd (comments out)) "changed a comment"
+      check (fromMaybe out (layoutCode out) == out) "does not give the same file when run again"
+      pure out
     check ok what = if ok then Right () else Left (path ++ ": hago fmt " ++ what ++ " (a bug in hago fmt); the file is left as it is")
 
 -- | What a character of the source is part of.

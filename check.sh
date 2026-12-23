@@ -641,6 +641,27 @@ else
   echo "FAIL hago verify in verify/good gave:"; echo "$actual"; failures=1
 fi
 
+# an executable is kept while all that it is made from is the same: its
+# modules, the files it embeds, and what the environment says
+mkdir -p "$out/kept"
+kept() {
+  output=$(cd "$out/kept" && HAGO_CACHE="$out/kept/cache" "$@" 2>&1) || true
+  echo "$output, $(find "$out/kept/cache/programs" -type f | wc -l) kept"
+}
+printf 'module Main where\n\nimport Word\n\nforeign import go embed "text.txt" text :: String\n\nmain :: IO ()\nmain = putStrLn (word ++ text)\n' > "$out/kept/Main.hgo"
+printf 'module Word where\n\nword :: String\nword = "one "\n' > "$out/kept/Word.hgo"
+printf 'a' > "$out/kept/text.txt"
+actual=$(kept "$hago" run Main.hgo; kept "$hago" run Main.hgo
+  sed -i.bak 's/one/two/' "$out/kept/Word.hgo"; kept "$hago" run Main.hgo
+  printf 'b' > "$out/kept/text.txt"; kept "$hago" run Main.hgo
+  kept env HAGO_OPTIMISE=0 "$hago" run Main.hgo
+  mv "$out/kept/Word.hgo.bak" "$out/kept/Word.hgo"; printf 'a' > "$out/kept/text.txt"; kept "$hago" run Main.hgo)
+if [ "$actual" == $'one a, 1 kept\none a, 1 kept\ntwo a, 2 kept\ntwo b, 3 kept\ntwo b, 4 kept\none a, 4 kept' ]; then
+  echo "ok   an executable is kept while nothing it is made from changes"
+else
+  echo "FAIL the executables kept:"; echo "$actual"; failures=1
+fi
+
 # hago api: a module of the library, one of the program, a name with its
 # module and one without, one that its module takes from the Prelude, and one
 # that is nowhere

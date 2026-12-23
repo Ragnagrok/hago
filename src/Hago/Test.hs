@@ -26,16 +26,17 @@ import qualified Data.Map as M
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import qualified Data.Set as S
 import GHC.Clock (getMonotonicTimeNSec)
-import Hago.Cache (Iface (..))
+import Hago.Cache (Iface (..), keepProgram, keptProgram)
 import Hago.Core (Pred (..), Scheme (..), TopBind (..), Type (..), substTV)
-import Hago.Driver (GoSource (..), SearchPath (..), compileTests, moduleFile, moduleRoot, quoteSource, reportError, searchPath, testInterfaces, writeGo)
+import Hago.Driver (Compiled (..), GoSource (..), SearchPath (..), compileTests, moduleFile, moduleRoot, quoteSource, reportError, searchPath, testInterfaces, writeGo)
 import Hago.GoModule (goBuild, goModRoot, importsOutside, needsGoMod)
 import Hago.Parser (parseModule)
 import Hago.Rename (Renamed (..), Table (..))
 import Hago.Syntax (Import (..), Module (..), Name, showLoc, unqual)
 import Hago.TcMonad (InstHead (..), pretty, prettyAtom, prettyScheme)
 import Hago.Typecheck (Checked (..))
-import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, getTemporaryDirectory, listDirectory, makeAbsolute, pathIsSymbolicLink, removeDirectoryRecursive)
+import System.Directory (copyFile, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, getCurrentDirectory, getTemporaryDirectory, listDirectory, makeAbsolute, pathIsSymbolicLink, removeDirectoryRecursive)
+import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..), exitFailure)
 import System.FilePath (joinPath, makeRelative, normalise, splitDirectories, takeBaseName, takeDirectory, (</>))
 import System.IO
@@ -190,8 +191,9 @@ brokenFile path msg = do
   hFlush stdout
   pure (Tally 0 0 1)
 
--- | A module compiled, with what it needs: its name and what it gives.
-type Unit = (Name, Iface)
+-- | A module compiled, with what it needs: its name, its key in the cache
+-- and what it gives.
+type Unit = (Name, String, Iface)
 
 -- | Tests the files that are looked for from one directory: those that do
 -- not compile are said, and the others make one program.
@@ -207,7 +209,7 @@ runGroup run path files = do
 compileFiles :: SearchPath -> [File] -> IO ([(File, String)], Maybe [Unit])
 compileFiles path files =
   testInterfaces path (map fiModule files ++ ["Test.QuickCheck", "System.Environment", "Data.Maybe"]) >>= \case
-    Right units -> pure ([], Just [(n, i) | (n, _, _, i) <- units])
+    Right units -> pure ([], Just units)
     Left e | [f] <- files -> pure ([(f, e)], Nothing)
            | otherwise -> (\(a, _) (b, _) -> (a ++ b, Nothing)) <$> compileFiles path before <*> compileFiles path after
   where
@@ -232,14 +234,17 @@ buildProgram :: Run -> SearchPath -> [File] -> [Unit] -> IO (Either String ([Tes
 buildProgram run path files units
   | null tests = pure (Right ([], S.empty))
   | otherwise =
-      compileTests units (S.fromList (map teName tests)) (mainSource tests) >>= \case
-        Left e -> Left <$> quoteSource e
-        Right go -> build go >>= \case
-          Left e -> pure (Left e)
-          Right () -> fmap ((,) tests) <$> matching
+      compileTests path units (S.fromList (map teName tests)) (mainSource tests) >>= \case
+        Left e -> pure (Left e)
+        Right compiled -> maybe (pure Nothing) keptProgram (coKey compiled) >>= \case
+          Just kept -> copyFile kept exe >> matched
+          Nothing -> coGo compiled >>= either (pure . Left) build >>= \case
+            Left e -> pure (Left e)
+            Right () -> mapM_ (`keepProgram` exe) (coKey compiled) >> matched
   where
-    everything = mconcat (map (ifChecked . snd) units)
-    tests = concat [testsOf everything i f | f <- files, Just i <- [lookup (fiModule f) units]]
+    matched = fmap ((,) tests) <$> matching
+    everything = mconcat [ifChecked i | (_, _, i) <- units]
+    tests = concat [testsOf everything i f | f <- files, (n, _, i) <- units, n == fiModule f]
     exe = ruDir run </> "tests"
     label = intercalate ", " (map fiPath files)
     build go = case (spRoot path, importsOutside (goText go)) of
@@ -247,10 +252,14 @@ buildProgram run path files units
       (root, _) -> do
         let file = ruDir run </> "main.go"
         _ <- writeGo file go (pure ())
-        (code, out, err) <- goBuild root file exe [] >>= (`readCreateProcessWithExitCode` "")
+        goflags <- fromMaybe "" <$> lookupEnv "GOFLAGS"
+        (code, out, err) <- goBuild root file exe ["-gcflags=-l" | few, not ("gcflags" `isInfixOf` goflags)] >>= (`readCreateProcessWithExitCode` "")
         pure $ case code of
           ExitSuccess -> Right ()
           ExitFailure _ -> Left (label ++ ": go build failed:\n" ++ strip (out ++ err))
+    -- not optimised much for a few cases of each test, which take less than
+    -- what go takes to copy functions into their callers
+    few = maybe True (<= 1000) (optTests (ruOptions run))
     matching = do
       (code, out, err) <- readCreateProcessWithExitCode (proc exe ["-match", fromMaybe "" (optRun (ruOptions run))]) ""
       case (code, words out) of

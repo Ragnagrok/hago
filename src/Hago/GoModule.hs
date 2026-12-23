@@ -7,7 +7,7 @@
 -- under a build tag nobody sets: go mod tidy reads it, and nothing compiles
 -- it. What the tidy needs (the requirements of those packages, their
 -- checksums) Go then finds by itself.
-module Hago.GoModule (goBuild, goBuildFast, goModRoot, goPackageIn, modulePathOf, importsOutside, needsGoMod, keepInGoMod, removedByTidy) where
+module Hago.GoModule (goBuild, goBuildFast, goSettings, goModRoot, goPackageIn, modulePathOf, importsOutside, needsGoMod, keepInGoMod, removedByTidy) where
 
 import Control.Exception (IOException, try)
 import Control.Monad (filterM)
@@ -19,7 +19,7 @@ import System.FilePath (takeDirectory, takeFileName, (</>))
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
 import System.IO (hIsEOF, hPutStrLn, stderr)
-import System.Process (CreateProcess (..), StdStream (..), getCurrentPid, proc, waitForProcess, withCreateProcess)
+import System.Process (CreateProcess (..), StdStream (..), getCurrentPid, proc, readCreateProcessWithExitCode, waitForProcess, withCreateProcess)
 import Hago.Profile (callProfile)
 
 -- | The directory of the nearest go.mod at or above a directory.
@@ -213,6 +213,19 @@ goBuild root file exe flags = case root of
     -- through a symbolic link
     shown = ".hago" </> takeFileName file
     json str = "\"" ++ concatMap (\c -> if c `elem` ("\"\\" :: String) then ['\\', c] else [c]) str ++ "\""
+
+-- | What the executable that go makes of a Go file depends on besides the
+-- file, if it uses only Go's standard library: go's version and its
+-- settings. Nothing if a go.mod or a go.work here says more.
+goSettings :: IO (Maybe String)
+goSettings = do
+  r <- try (readCreateProcessWithExitCode (proc "go" ("env" : names)) "") :: IO (Either IOException (ExitCode, String, String))
+  pure $ case r of
+    Right (ExitSuccess, out, _) | mod' : work : _ <- lines out, mod' `elem` ["", "/dev/null", "NUL"], work `elem` ["", "off"] -> Just out
+    _ -> Nothing
+  where
+    names = ["GOMOD", "GOWORK", "GOVERSION", "GOROOT", "GOFLAGS", "GOEXPERIMENT", "GODEBUG", "GOOS", "GOARCH", "GO386", "GOAMD64", "GOARM", "GOARM64", "GOMIPS", "GOMIPS64", "GOPPC64", "GORISCV64", "GOWASM", "GOFIPS140"
+      , "CGO_ENABLED", "CC", "CXX", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS"]
 
 -- | Builds a program's Go file as 'goBuild', with Go's messages on stderr as
 -- they come, optimised for a profile: the one given, as go build's -pgo, or
