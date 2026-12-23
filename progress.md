@@ -2073,6 +2073,11 @@ What does:
   `-d=checkptr`: `bench/interp-value.hgo` 0.332 to 0.299 s, the same memory; `examples/json.hgo`
   on 3.7 MB the same time, 104 to 96 MB. Not worth the compiler's unsafe code for now: every
   place that makes, compares or passes as `any` a sum of several constructors would change.
+- **Cells taken from blocks of 64,** over the cell of one object: tried by hand (2026-12-23) on
+  every cell of the Go of two programs, which printed the same: `bench/lazy-lists.hgo` 0.454 to
+  0.445 s and `examples/json.hgo` 0.222 to 0.210 s, the same memory. Not worth it: the
+  allocator would have to be one per thread, or take a lock, not to be a race in a program
+  with threads, and a cell that lives keeps its 64.
 - **Functions of two arguments that are not curried:** 21.7 to 1.0 ns for a call to one that is
   not known.
 
