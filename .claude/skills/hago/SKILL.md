@@ -184,6 +184,8 @@ listsWhatIsAdded ns = length (filter isBook (lines (run (unlines (["book " ++ sh
 - **A `String` is not a list:** `S.length`, `S.all`, `S.take` with `import qualified Data.String as S`; `words`, `lines`, `++`
   and `show` as always.
 - **`head`, `lookup`, `read`, `maximum` and `digitToInt` give a `Maybe`.**
+- **`readFile`, `writeFile`, `appendFile` and `System.Directory`'s `listDirectory` or `removeFile` give an `Either IOError`;**
+  `doesFileExist` gives a `Bool`.
 - **What changes step by step is a `procedure`,** as `run` above: `var x = e`, `x := e`, `for p in xs do`, `while c do`,
   `break`, `continue`, `if c then ...` with no `else`, and `return e` from anywhere. It is a pure function, and its vars are
   its own. Several steps after a `then`, an `else` or a `->` go in a `do`, as in Haskell:

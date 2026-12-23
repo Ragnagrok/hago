@@ -26,6 +26,9 @@ write instead: believe its hint. Write the whole program and its tests, and then
   `drop`, `takeEnd`, `dropEnd`, `justifyLeft`, `justifyRight`, `count`, `map`, `filter`, `any`, `all`, `toLower`,
   `toUpper`, and `pack` and `unpack`, which go to `[Char]` and back. `++`, `<>`, `words`, `lines`, `unwords` and `unlines` work on it. Only a text between quotes is a list
   where one is expected: ``c `elem` "aeiou"``, and `"abc"` as a pattern of a `[Char]`.
+- **What may fail on the disk is an `Either IOError`:** `readFile`, `writeFile` and `appendFile`, and in
+  `System.Directory` `listDirectory`, `createDirectoryIfMissing`, `removeFile` and the others that change or read it;
+  `doesFileExist` is a `Bool`. A file that is not there is a `Left`, which `show` writes.
 - **What may not be there is a `Maybe`:** `head`, `last`, `(!!)`, `lookup`, `maximum`, `minimum`, `foldr1`,
   `read` and `digitToInt`. `readMaybe` is in `Text.Read`.
 - **An argument is computed before the call.** `fromMaybe (error "none") x` fails always: write the `case`. `if`,
@@ -40,7 +43,8 @@ write instead: believe its hint. Write the whole program and its tests, and then
   go in a `do`, where `return` is Haskell's.
 - **A name is the nearest thing that has it:** what the module defines, then what an import lists, then what the program's
   own modules give, then the library, then the Prelude. A type of yours may have a constructor `Sum`, with nothing to hide.
-- **The library's names and types are those of `base`, `containers`, `mtl` and `parsec`,** with no package to
+- **The library's names and types are those of `base`, `containers`, `mtl`, `parsec`, `directory`, `filepath` and
+  `bytestring`,** with no package to
   install, so there is no need to read its pages for them. As there, `sortOn`, `nub`, `partition` and `intercalate`
   are in `Data.List`, `isJust`, `mapMaybe` and `catMaybes` in `Data.Maybe`, `isDigit`, `ord` and `toUpper` in
   `Data.Char`. An error for a name that is missing says the import. What is different:
