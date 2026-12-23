@@ -1,0 +1,11 @@
+module Bank (Bank, newBank, routesOf) where
+
+import Network.HTTP.Server
+
+data Bank = Bank
+
+newBank :: IO Bank
+newBank = pure Bank
+
+routesOf :: Bank -> [Route]
+routesOf _ = [route "/" (\_ -> pure (withStatus 404 (text "not found")))]

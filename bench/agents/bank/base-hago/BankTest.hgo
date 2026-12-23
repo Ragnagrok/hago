@@ -1,0 +1,11 @@
+module BankTest (notFound) where
+
+import Bank
+import Network.HTTP.Server
+import Test.QuickCheck
+
+notFound :: Property
+notFound = ioProperty $ do
+  b <- newBank
+  r <- answer (routesOf b) (request "GET" "/nothing")
+  pure ((r.status, r.body) === (404, "not found"))

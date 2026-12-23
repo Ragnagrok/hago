@@ -87,6 +87,10 @@ against Python (1.28 to 1.69, [arXiv 2607.22807](https://arxiv.org/abs/2607.2280
 
 ## Procedures
 
+*Procedures were taken out of Hago on 2026-12-23 (6bc7aa0), with the text between quotes that was a list: the few percent
+they saved were within what two runs tell apart, and they gave the language a second style, which the agents took up in place
+of the functional one. What follows is what they measured.*
+
 Then Hago got procedures (e9d3968): `var`, `:=`, `for`, `while`, `break`, `continue` and `return` in a block that is a pure
 function. The third and fifth sessions, the costliest, were done again from the same code as the chains with the skill, which
 now says when to use one. All four were right in everything. Each agent wrote one procedure, where the state changes most:

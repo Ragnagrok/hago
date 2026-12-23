@@ -1,0 +1,12 @@
+module Main where
+
+import Bank
+import Network.HTTP.Server
+import System.Environment (getArgs)
+
+main :: IO ()
+main = getArgs >>= \case
+  [port] -> do
+     b <- newBank
+     serve ("127.0.0.1:" ++ port) (routesOf b)
+  _ -> putStrLn "usage: bank PORT"
