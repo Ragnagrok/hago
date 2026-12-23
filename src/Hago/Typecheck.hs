@@ -2148,11 +2148,7 @@ tcModule interactive modName' opened before ds = do
           [] -> ""
     unless (null noDefault) $
       throw ("this instance does not define " ++ joinAnd (shown noDefault) ++ ", which "
-        ++ (if length noDefault == 1 then "has" else "have") ++ " no default" ++ atTop noDefault
-        ++ (if "fromInt" `elem` map unqual noDefault && any ((== "fromInteger") . unqual) (M.keys defined)
-              then "\n\nHint: in Hago a literal is made with fromInt, from an Int, so that it does not make a big number: \
-                   \define fromInt, and fromInteger comes from it."
-              else ""))
+        ++ (if length noDefault == 1 then "has" else "have") ++ " no default" ++ atTop noDefault)
     forM_ (take 1 loops) $ \ms ->
       throw ("this instance defines none of " ++ joinAnd (shown ms) ++ ", whose defaults use each other: \
              \it has to define at least one of them" ++ atTop ms)
@@ -2226,9 +2222,9 @@ tcModule interactive modName' opened before ds = do
         | n >= toInteger (minBound :: Int), n <= hi -> pure ()
         | otherwise -> atLoc l . throw $ doesNotFit lo hi
             ++ (if t' == tInt then ": give it the type Integer, as in (" ++ show n ++ " :: Integer)" else "")
-      Nothing | TCon _ _ <- t' -> pure ()
       Nothing -> atLoc l . throw $
-        "the literal " ++ show n ++ " does not fit in an Int, which is one of the types that " ++ pretty t' ++ " may be: make it with fromInteger"
+        "the literal " ++ show n ++ " does not fit in an Int, which is what fromInteger takes to make " ++ (case t' of { TVar _ -> "any"; _ -> "a" })
+          ++ " " ++ pretty t' ++ " of it"
   -- Values are computed in order when the program starts, so values whose
   -- computations need each other cannot be. A function-typed value is
   -- exempt: it starts as a function that computes it on its first call.

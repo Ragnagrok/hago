@@ -32,8 +32,8 @@ class (Eq a, Num a) => Bits a where
   setBit x i = x .|. bit i
   clearBit x i = x .&. complement (bit i)
   complementBit x i = x `xor` bit i
-  zeroBits = fromInt 0
-  bit i = shiftL (fromInt 1) i
+  zeroBits = fromInteger 0
+  bit i = shiftL (fromInteger 1) i
 
 class Bits a => FiniteBits a where
   finiteBitSize :: a -> Int

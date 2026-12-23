@@ -10,4 +10,4 @@ instance Num (Length Meters) where
   Length a + Length b = Length (a + b)
   Length a * Length b = Length (a * b)
   negate (Length a) = Length (negate a)
-  fromInt n = Length (fromInt n)
+  fromInteger n = Length (fromInteger n)

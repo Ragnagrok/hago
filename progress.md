@@ -2306,11 +2306,11 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
         what two runs tell apart, and each cost the language more: procedures a second style beside the functional one, which
         the agents took up in place of folds, and a `return` that ends a procedure and does not end a `do`; the texts, that
         ``c `elem` "aeiou"`` compiled and ``c `elem` vowels``, with `vowels = "aeiou"`, did not.
+        And back to `fromInteger` from an `Int`, the decision of 2026-11 (e41baa1 and c84b8e3 made it `fromInt`, and
+        `fromInteger` from an `Integer`, for one turn of an agent): an instance written as in Haskell compiles again.
       - From the long project (2026-12-20): `unlines`, `unwords` and `mconcat` of `String`s join in one pass; `foldl'` is in the
         Prelude; and a field is read where its type is known, if its module exports the constructors, though they are not
         imported (`stOpened`; `examples/fields-of-others.hgo`).
-        `fromInteger` takes an `Integer`, as in Haskell; an instance defines `fromInt`, which takes an `Int` and makes literals
-        (`examples/whole-numbers.hgo`, `rejected/num-from-integer-only.hgo`).
       - Haskell's modules `Text.Read`, `Data.Function`, `Data.Functor`, `Data.Tuple`, `Data.Bifunctor`, `Data.Traversable`
         and `Control.Concurrent.MVar`.
 - [x] **Files through a `Handle`** (2026-12-05): `openFile` and `withFile` in `ReadMode`,

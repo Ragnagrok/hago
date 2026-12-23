@@ -64,7 +64,7 @@ instance Num Word8 where
   x - y = primSub x y
   x * y = primMul x y
   negate x = primNeg x
-  fromInt n = fromIntOf n
+  fromInteger n = fromIntOf n
 
 instance Real Word8 where
   toDouble x = toDoubleOf x
@@ -127,7 +127,7 @@ instance Num Word16 where
   x - y = primSub x y
   x * y = primMul x y
   negate x = primNeg x
-  fromInt n = fromIntOf n
+  fromInteger n = fromIntOf n
 
 instance Real Word16 where
   toDouble x = toDoubleOf x
@@ -190,7 +190,7 @@ instance Num Word32 where
   x - y = primSub x y
   x * y = primMul x y
   negate x = primNeg x
-  fromInt n = fromIntOf n
+  fromInteger n = fromIntOf n
 
 instance Real Word32 where
   toDouble x = toDoubleOf x
@@ -253,7 +253,7 @@ instance Num Word64 where
   x - y = primSub x y
   x * y = primMul x y
   negate x = primNeg x
-  fromInt n = fromIntOf n
+  fromInteger n = fromIntOf n
 
 instance Real Word64 where
   toDouble x = toDoubleOf x
@@ -317,7 +317,7 @@ instance Num Word where
   x - y = primSub x y
   x * y = primMul x y
   negate x = primNeg x
-  fromInt n = fromIntOf n
+  fromInteger n = fromIntOf n
 
 instance Real Word where
   toDouble x = toDoubleOf x

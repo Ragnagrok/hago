@@ -61,7 +61,7 @@ instance Num Int8 where
   x - y = primSub x y
   x * y = primMul x y
   negate x = primNeg x
-  fromInt n = fromIntOf n
+  fromInteger n = fromIntOf n
 
 instance Real Int8 where
   toDouble x = toDoubleOf x
@@ -124,7 +124,7 @@ instance Num Int16 where
   x - y = primSub x y
   x * y = primMul x y
   negate x = primNeg x
-  fromInt n = fromIntOf n
+  fromInteger n = fromIntOf n
 
 instance Real Int16 where
   toDouble x = toDoubleOf x
@@ -187,7 +187,7 @@ instance Num Int32 where
   x - y = primSub x y
   x * y = primMul x y
   negate x = primNeg x
-  fromInt n = fromIntOf n
+  fromInteger n = fromIntOf n
 
 instance Real Int32 where
   toDouble x = toDoubleOf x
@@ -250,7 +250,7 @@ instance Num Int64 where
   x - y = primSub x y
   x * y = primMul x y
   negate x = primNeg x
-  fromInt n = fromIntOf n
+  fromInteger n = fromIntOf n
 
 instance Real Int64 where
   toDouble x = toDoubleOf x

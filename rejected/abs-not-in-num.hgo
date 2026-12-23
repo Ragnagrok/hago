@@ -6,7 +6,7 @@ instance Num N where
   N a + N b = N (a + b)
   N a * N b = N (a * b)
   negate (N a) = N (negate a)
-  fromInt n = N n
+  fromInteger n = N n
   abs (N a) = N (abs a)
 
 main :: IO ()

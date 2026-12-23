@@ -198,7 +198,7 @@ readSigned readPos s =
 readInt :: Num a => a -> (Char -> Bool) -> (Char -> Int) -> String -> Maybe (a, String)
 readInt base isDigitOf valueOf s =
   let (ds, rest) = S.span isDigitOf s
-   in if S.null ds then Nothing else Just (foldl (\acc c -> acc * base + fromInt (valueOf c)) 0 (unpack ds), rest)
+   in if S.null ds then Nothing else Just (foldl (\acc c -> acc * base + fromInteger (valueOf c)) 0 (unpack ds), rest)
 
 readDec, readOct, readHex, readBin :: (Eq a, Num a) => String -> Maybe (a, String)
 readDec s = readInt 10 isDigit value s

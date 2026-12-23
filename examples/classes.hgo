@@ -27,7 +27,7 @@ instance Num V2 where
   V2 a b + V2 c d = V2 (a + c) (b + d)
   V2 a b * V2 c d = V2 (a * c) (b * d)
   negate (V2 a b) = V2 (negate a) (negate b)
-  fromInt n = V2 n n
+  fromInteger n = V2 n n
 
 -- Derived instances on a parameterised type need the parameter's instance.
 data Pair a = Pair a a deriving (Eq, Ord, Show)

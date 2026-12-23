@@ -11,7 +11,7 @@ instance Num R where
   R a + R b = R (a + b)
   R a * R b = R (a * b)
   negate (R a) = R (negate a)
-  fromInt n = R (fromIntegral n)
+  fromInteger n = R (fromIntegral n)
 
 instance Fractional R where
   R a / R b = R (a / b)

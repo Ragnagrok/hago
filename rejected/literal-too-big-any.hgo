@@ -1,6 +1,0 @@
--- expects: the literal 9223372036854775808 does not fit in an Int, which is one of the types that a may be: make it with fromInteger
-isBig :: (Num a, Ord a) => a -> Bool
-isBig n = n > 9223372036854775808
-
-main :: IO ()
-main = print (isBig 1.5)

@@ -241,16 +241,16 @@ newtype NonEmptyList a = NonEmpty {getNonEmpty :: [a]}
   deriving (Eq, Ord, Show)
 
 instance (Num a, Ord a, Arbitrary a) => Arbitrary (Positive a) where
-  arbitrary = fmap (\x -> Positive (abs x + fromInt 1)) arbitrary
-  shrink (Positive x) = [Positive y | y <- shrink x, y > fromInt 0]
+  arbitrary = fmap (\x -> Positive (abs x + fromInteger 1)) arbitrary
+  shrink (Positive x) = [Positive y | y <- shrink x, y > fromInteger 0]
 
 instance (Num a, Ord a, Arbitrary a) => Arbitrary (NonNegative a) where
   arbitrary = fmap (\x -> NonNegative (abs x)) arbitrary
-  shrink (NonNegative x) = [NonNegative y | y <- shrink x, y >= fromInt 0]
+  shrink (NonNegative x) = [NonNegative y | y <- shrink x, y >= fromInteger 0]
 
 instance (Num a, Eq a, Arbitrary a) => Arbitrary (NonZero a) where
-  arbitrary = fmap NonZero (suchThat arbitrary (/= fromInt 0))
-  shrink (NonZero x) = [NonZero y | y <- shrink x, y /= fromInt 0]
+  arbitrary = fmap NonZero (suchThat arbitrary (/= fromInteger 0))
+  shrink (NonZero x) = [NonZero y | y <- shrink x, y /= fromInteger 0]
 
 instance Arbitrary a => Arbitrary (NonEmptyList a) where
   arbitrary = fmap NonEmpty (listOf1 arbitrary)

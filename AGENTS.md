@@ -55,8 +55,8 @@ write instead: believe its hint. Write the whole program and its tests, and then
   - `Control.Concurrent`: `forkIO` gives nothing back; what can be stopped is in `Control.Concurrent.Async`, as in `async`'s.
   - Others that Haskell does not have so: `Data.Json` (`deriving (ToJson, FromJson)`, `encode`, `decode`), `Network.HTTP.Server`,
     `Network.HTTP.Call`, `Data.Time`, `Text.Regex`, `System.Process`. Ask `hago api` for these.
-- `Int` has 64 bits; `Integer` has no limit. An instance of `Num` defines `fromInt`, from an `Int`, and gets
-  `fromInteger`. `showFFloat` is in `Numeric`. `round` takes a half to the even one, as in Haskell; away from zero is
+- `Int` has 64 bits; `Integer` has no limit. An instance of `Num` defines `fromInteger`, which takes an
+  `Int`, as a literal is one. `showFFloat` is in `Numeric`. `round` takes a half to the even one, as in Haskell; away from zero is
   `floor (abs x + 0.5)`, with the sign.
 - **It runs as fast as the same algorithm in TypeScript,** two or three times slower than in Go: a shop of a thousand
   lines answers 140,000 commands in a second. `Data.Map` and `Data.Set` take a logarithm, `Data.String` slices without

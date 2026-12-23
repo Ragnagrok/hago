@@ -1,0 +1,9 @@
+-- expects: the literal 9223372036854775808 does not fit in an Int, which is what fromInteger takes to make a Rational of it
+import Data.Ratio
+
+isBig :: Rational -> Bool
+isBig 9223372036854775808 = True
+isBig _ = False
+
+main :: IO ()
+main = print (isBig 1)

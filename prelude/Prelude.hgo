@@ -271,14 +271,12 @@ instance Monoid Any where
 class Num a where
   (+), (-), (*) :: a -> a -> a
   negate :: a -> a
-  -- What a literal is made with, from an Int, so that it does not make a
-  -- big number: this is the one an instance defines.
-  fromInt :: Int -> a
-  -- One that may not fit in an Int, as Haskell's fromInteger
-  fromInteger :: Integer -> a
-  fromInteger n = fromInt (integerToInt n)
+  fromInteger :: Int -> a
+  -- one that may not fit in an Int, for fromIntegral
+  fromBigInteger :: Integer -> a
+  fromBigInteger n = fromInteger (integerToInt n)
   x - y = x + negate y
-  negate x = fromInt 0 - x
+  negate x = fromInteger 0 - x
 
 class (Num a, Ord a) => Integral a where
   div, mod, quot, rem :: a -> a -> a
@@ -293,7 +291,7 @@ class Num a => Fractional a where
   (/) :: a -> a -> a
   fromDouble :: Double -> a
   recip :: a -> a
-  recip x = fromInt 1 / x
+  recip x = fromInteger 1 / x
 
 -- The functions of analysis. An instance of one's own defines at least pi,
 -- sqrt, exp, log, sin, cos, (**), and asin or atan; the others have
@@ -305,15 +303,15 @@ class Fractional a => Floating a where
   tan, asin, acos, atan :: a -> a
   sinh, cosh, tanh, asinh, acosh, atanh :: a -> a
   tan x = sin x / cos x
-  asin x = atan (x / sqrt (fromInt 1 - x * x))
-  acos x = pi / fromInt 2 - asin x
-  atan x = asin (x / sqrt (fromInt 1 + x * x))
-  sinh x = (exp x - exp (negate x)) / fromInt 2
-  cosh x = (exp x + exp (negate x)) / fromInt 2
+  asin x = atan (x / sqrt (fromInteger 1 - x * x))
+  acos x = pi / fromInteger 2 - asin x
+  atan x = asin (x / sqrt (fromInteger 1 + x * x))
+  sinh x = (exp x - exp (negate x)) / fromInteger 2
+  cosh x = (exp x + exp (negate x)) / fromInteger 2
   tanh x = sinh x / cosh x
-  asinh x = log (x + sqrt (x * x + fromInt 1))
-  acosh x = log (x + sqrt (x * x - fromInt 1))
-  atanh x = (log (fromInt 1 + x) - log (fromInt 1 - x)) / fromInt 2
+  asinh x = log (x + sqrt (x * x + fromInteger 1))
+  acosh x = log (x + sqrt (x * x - fromInteger 1))
+  atanh x = (log (fromInteger 1 + x) - log (fromInteger 1 - x)) / fromInteger 2
 
 -- The numbers that have a place on the line: what realToFrac converts.
 class (Num a, Ord a) => Real a where
@@ -337,7 +335,7 @@ signum :: (Ord a, Num a) => a -> a
 signum x = if x < 0 then -1 else if x == 0 then 0 else 1
 
 fromIntegral :: (Integral a, Num b) => a -> b
-fromIntegral x = if fitsInt x then fromInt (toInt x) else fromInteger (toInteger x)
+fromIntegral x = if fitsInt x then fromInteger (toInt x) else fromBigInteger (toInteger x)
 
 -- The quotient and the remainder together: div and mod, and quot and rem.
 divMod, quotRem :: Integral a => a -> a -> (a, a)
@@ -431,7 +429,7 @@ properFraction x = let n = truncate x in (n, x - fromIntegral n)
 truncate, floor, ceiling, round :: (RealFrac a, Integral b) => a -> b
 truncate x = case floorExactly x of
   Nothing -> wholeOf (goTrunc (toDouble x))
-  Just n -> fromIntegral (if x < fromInt 0 then integerNeg (floor (negate x)) else n)
+  Just n -> fromIntegral (if x < fromInteger 0 then integerNeg (floor (negate x)) else n)
 floor x = case floorExactly x of
   Nothing -> wholeOf (goFloor (toDouble x))
   Just n -> fromIntegral n
@@ -472,7 +470,7 @@ instance Num Int where
   x - y = primSub x y
   x * y = primMul x y
   negate x = primNeg x
-  fromInt n = n
+  fromInteger n = n
 
 instance Integral Int where
   div x y = primDiv x y
@@ -519,8 +517,8 @@ instance Num Integer where
   x - y = integerSub x y
   x * y = integerMul x y
   negate x = integerNeg x
-  fromInt n = integerFromInt n
-  fromInteger n = n
+  fromInteger n = integerFromInt n
+  fromBigInteger n = n
 
 instance Integral Integer where
   div x y = integerDiv x y
@@ -552,8 +550,8 @@ instance Num Double where
   x - y = primSub x y
   x * y = primMul x y
   negate x = primNeg x
-  fromInt n = primIntToDouble n
-  fromInteger n = integerToDouble n
+  fromInteger n = primIntToDouble n
+  fromBigInteger n = integerToDouble n
 
 instance Fractional Double where
   x / y = primFDiv x y
@@ -617,8 +615,8 @@ instance Num Float where
   x - y = primSub x y
   x * y = primMul x y
   negate x = primNeg x
-  fromInt n = goIntToFloat n
-  fromInteger n = goFloat32 (integerToDouble n)
+  fromInteger n = goIntToFloat n
+  fromBigInteger n = goFloat32 (integerToDouble n)
 
 instance Fractional Float where
   x / y = primFDiv x y
@@ -659,7 +657,7 @@ class (RealFrac a, Floating a) => RealFloat a where
   atan2 :: a -> a -> a
   atan2 y x
     | x > 0 = atan (y / x)
-    | x == 0 && y > 0 = pi / fromInt 2
+    | x == 0 && y > 0 = pi / fromInteger 2
     | x < 0 && y > 0 = pi + atan (y / x)
     | (x <= 0 && y < 0) || (x < 0 && isNegativeZero y) || (isNegativeZero x && isNegativeZero y) = negate (atan2 (negate y) x)
     | y == 0 && (x < 0 || isNegativeZero x) = pi
