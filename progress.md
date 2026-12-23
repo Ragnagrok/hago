@@ -2069,6 +2069,10 @@ What does:
   three. Three bits were one too many: a function's is at a multiple of 4 in a 32-bit program.
 - **A sum's tag in the low bits of its pointer,** which is a pointer inside the object and so
   one Go's collector takes: by hand, rewriting a tree 7.3 to 4.9 ms, in half the memory.
+  Tried by hand in the Go of two real programs (2026-12-23), which printed the same and passed
+  `-d=checkptr`: `bench/interp-value.hgo` 0.332 to 0.299 s, the same memory; `examples/json.hgo`
+  on 3.7 MB the same time, 104 to 96 MB. Not worth the compiler's unsafe code for now: every
+  place that makes, compares or passes as `any` a sum of several constructors would change.
 - **Functions of two arguments that are not curried:** 21.7 to 1.0 ns for a call to one that is
   not known.
 
