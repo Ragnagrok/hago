@@ -1137,6 +1137,24 @@ Then, the language: what building real programs found missing, and what was talk
       ambiguous for Hago, 8 that GHC rejects as above); of their mutants, 5,699 are rejected by
       both, 259 GHC accepts (the expression could be of any type there), and none is accepted
       by Hago and rejected by GHC. No bug in Hago was found this way.
+- [x] **`fuzz/`, stage 4: the library** (2026-12-23). `fuzz/library.sh [COUNT [FROM]]` (`Lib.hs`)
+      reads what `hago api` says of the 27 modules that GHC's packages have too, and makes random
+      calls from the signatures: 758 functions, at types that have the classes asked, with
+      literals, lambdas, and calls to other functions that give the type wanted. A seed is a
+      program of 150 calls, the same text for both compilers; where Hago gives a `Maybe`,
+      `fuzz/ghc/Shim` says so with Haskell's functions. Numbers alone are taken from the edges of
+      their types. What is not compared is in `left`, and what differs on purpose in `own`. The
+      first 60,000 calls found, all fixed (`examples/fuzz-library.hgo`): `quot x 0` with the 0
+      written was Go that does not compile; `x ^ n` took n steps, on the stack, and gave 1 for
+      a negative n; `maximumBy` gave the first of several equal, and not the last;
+      `permutations` had an order of its own; `B..&.` was read as `B..` and `&.`; `read "+5"` was
+      a number; `isAlphaNum` left out the digits of other alphabets, `isUpper` the letters of
+      title case and `isPrint` the wide spaces; `properFraction` gave a wrong fraction when the
+      whole part did not fit; `popCount` of a negative `Integer` was one off when it was a power
+      of two; `magnitude` overflowed; and `fromIntegral` of a `Word64` past the largest `Int` was
+      negative as an `Integer` or a `Double`. The predicates of `Data.Char` were then compared on
+      every character: what is left is a newer Unicode in Go. 1,500 more programs of the first
+      three stages (seeds 100000 on) found nothing.
 - [x] **A local signature is as general as it says** (2026-12-08). Its variables were
       unification variables and its context was ignored, so `let f :: a -> a; f x = x + 1` was
       accepted. They still are while the definition is checked, and then each must be any type,

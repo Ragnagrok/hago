@@ -4,7 +4,7 @@
 -- and a main that prints. The names of type variables come from a few
 -- letters, so that they clash, and the program has no infinite loop and no
 -- partial function: whatever goes wrong is Hago's fault, or this file's.
-module Gen (program) where
+module Gen (program, G (..), St (..), none, orElse, upTo, between, chance, pick, shuffle) where
 
 import Control.Monad
 import Data.Bits

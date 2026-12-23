@@ -390,8 +390,22 @@ foldl1 f xs = foldl (\acc x -> Just (maybe x (\m -> f m x) acc)) Nothing xs
 logBase :: Floating a => a -> a -> a
 logBase b x = log x / log b
 
+-- By squaring, in as many steps as n has binary digits; a negative n fails,
+-- as in Haskell, where ^^ is the one that takes it.
 (^) :: (Num a, Integral b) => a -> b -> a
-(^) x n = if n <= 0 then 1 else x * (x ^ (n - 1))
+(^) x n
+  | n < 0 = error "Negative exponent"
+  | n == 0 = 1
+  | otherwise = square x n
+  where
+    square y k
+      | even k = square (y * y) (quot k 2)
+      | k == 1 = y
+      | otherwise = times (y * y) (quot k 2) y
+    times y k z
+      | even k = times (y * y) (quot k 2) z
+      | k == 1 = y * z
+      | otherwise = times (y * y) (quot k 2) (y * z)
 
 foreign import go "math.Sqrt" goSqrt :: Double -> Double
 foreign import go "math.Exp" goExp :: Double -> Double
@@ -424,7 +438,10 @@ x ^^ n = if n >= 0 then x ^ n else recip (x ^ negate n)
 -- The whole part of x, towards zero, and what is left: properFraction 3.75
 -- is (3, 0.75), and properFraction (-3.75) is (-3, -0.75).
 properFraction :: (RealFrac a, Integral b) => a -> (b, a)
-properFraction x = let n = truncate x in (n, x - fromIntegral n)
+properFraction x = (truncate x, case floorExactly x of
+  -- not x - fromIntegral of what truncate gives, which may not fit in b
+  Nothing -> x - fromDouble (goTrunc (toDouble x))
+  Just _ -> x - fromBigInteger (truncate x))
 
 truncate, floor, ceiling, round :: (RealFrac a, Integral b) => a -> b
 truncate x = case floorExactly x of
@@ -1207,16 +1224,27 @@ foreign import go "rt_lines" lines :: String -> [String]
 
 -- Characters -------------------------------------------------------------------
 
+-- White space as Go sees it, and so words and Data.String's strip: what
+-- Haskell's has, and the three ends of a line of Unicode (U+0085, U+2028
+-- and U+2029).
 foreign import go "unicode.IsSpace" isSpace :: Char -> Bool
 foreign import go "unicode.IsLetter" isAlpha :: Char -> Bool
-foreign import go "unicode.IsUpper" isUpper :: Char -> Bool
+foreign import go "unicode.IsUpper" goIsUpper :: Char -> Bool
+foreign import go "unicode.IsTitle" goIsTitle :: Char -> Bool
+foreign import go "unicode.IsNumber" goIsNumber :: Char -> Bool
 foreign import go "unicode.IsLower" isLower :: Char -> Bool
+
+-- A capital, or one of the few letters that are a capital and a small one
+-- together, as 'ǅ'.
+isUpper :: Char -> Bool
+isUpper c = goIsUpper c || c > '\255' && goIsTitle c
 
 isDigit :: Char -> Bool
 isDigit c = c >= '0' && c <= '9'
 
+-- A letter or a number of any kind: '٣' and '½' too, which isDigit leaves out.
 isAlphaNum :: Char -> Bool
-isAlphaNum c = isAlpha c || isDigit c
+isAlphaNum c = isAlpha c || goIsNumber c
 
 -- Read ---------------------------------------------------------------------------
 
@@ -1356,13 +1384,12 @@ readParens p d s = p d s <|> inParens
       r3 <- expectToken ")" r2
       pure (x, r3)
 
--- | A number with an optional sign; a negative one only where show would
--- leave it without parentheses.
+-- | A number, or one with a minus, where show would leave it without
+-- parentheses. There is no plus, as in Haskell.
 readNumber :: (String -> Maybe a) -> Int -> [Char] -> Maybe (a, [Char])
 readNumber number d s = case lexToken s of
   Just (t, rest)
     | t == ['-'] -> if d > 6 then Nothing else unsigned "-" rest
-    | t == ['+'] -> unsigned "+" rest
   _ -> unsigned "" s
   where
     unsigned sign r = do

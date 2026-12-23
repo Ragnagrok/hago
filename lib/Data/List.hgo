@@ -115,13 +115,20 @@ subsequences xs = [] : nonEmpty xs
     nonEmpty [] = []
     nonEmpty (y : ys) = [y] : foldr (\s rest -> s : (y : s) : rest) [] (nonEmpty ys)
 
--- Every order of the elements.
+-- Every order of the elements, in the order that Haskell gives them: xs
+-- first, and then those that put the second element earlier, and so on.
 permutations :: [a] -> [[a]]
-permutations [] = [[]]
-permutations xs = [y : p | (y, rest) <- picks xs, p <- permutations rest]
+permutations all = all : from all []
   where
-    picks [] = []
-    picks (z : zs) = (z, zs) : [(w, z : ws) | (w, ws) <- picks zs]
+    -- those that move an element of the first list before some of those
+    -- that were before it, which are in the second, the last one first
+    from [] _ = []
+    from (x : after) before = foldr (\p rest -> snd (among id p rest)) (from after (x : before)) (permutations before)
+      where
+        among _ [] rest = (after, rest)
+        among start (y : ys) rest =
+          let (end, others) = among (start . (y :)) ys rest
+           in (y : end, start (x : y : end) : others)
 
 dropWhileEnd :: (a -> Bool) -> [a] -> [a]
 dropWhileEnd p xs = foldr (\x rest -> if p x && Prelude.null rest then [] else x : rest) [] xs
@@ -218,16 +225,18 @@ findIndex p xs = case findIndices p xs of
 findIndices :: (a -> Bool) -> [a] -> [Int]
 findIndices p xs = [i | (x, i) <- zip xs [0 ..], p x]
 
+-- Of several that compare equal, maximumBy gives the last and minimumBy the
+-- first, as in Haskell.
 maximumBy :: (a -> a -> Ordering) -> [a] -> Maybe a
 maximumBy _ [] = Nothing
-maximumBy cmp (x : xs) = Just (foldl (\m y -> case cmp y m of
-  GT -> y
-  _ -> m) x xs)
+maximumBy cmp (x : xs) = Just (foldl (\m y -> case cmp m y of
+  GT -> m
+  _ -> y) x xs)
 
 minimumBy :: (a -> a -> Ordering) -> [a] -> Maybe a
 minimumBy _ [] = Nothing
-minimumBy cmp (x : xs) = Just (foldl (\m y -> case cmp y m of
-  LT -> y
+minimumBy cmp (x : xs) = Just (foldl (\m y -> case cmp m y of
+  GT -> y
   _ -> m) x xs)
 
 -- Building ---------------------------------------------------------------------------

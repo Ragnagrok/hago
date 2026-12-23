@@ -40,8 +40,14 @@ The number of magnitude 1 and phase theta: cos theta :+ sin theta.
 
 ```haskell
 polar :: RealFloat a => Complex a -> (a, a)
+```
+
+```haskell
 magnitude :: RealFloat a => Complex a -> a
 ```
+
+How far from 0: sqrt (x * x + y * y), and where a square would be too
+large, or too small, for its type, the same of x and y made smaller.
 
 ```haskell
 phase :: RealFloat a => Complex a -> a

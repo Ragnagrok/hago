@@ -100,7 +100,8 @@ Every choice of elements, in order.
 permutations :: [a] -> [[a]]
 ```
 
-Every order of the elements.
+Every order of the elements, in the order that Haskell gives them: xs
+first, and then those that put the second element earlier, and so on.
 
 ```haskell
 dropWhileEnd :: (a -> Bool) -> [a] -> [a]
@@ -176,7 +177,16 @@ elemIndex :: Eq a => a -> [a] -> Maybe Int
 elemIndices :: Eq a => a -> [a] -> [Int]
 findIndex :: (a -> Bool) -> [a] -> Maybe Int
 findIndices :: (a -> Bool) -> [a] -> [Int]
+```
+
+```haskell
 maximumBy :: (a -> a -> Ordering) -> [a] -> Maybe a
+```
+
+Of several that compare equal, maximumBy gives the last and minimumBy the
+first, as in Haskell.
+
+```haskell
 minimumBy :: (a -> a -> Ordering) -> [a] -> Maybe a
 ```
 

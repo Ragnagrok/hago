@@ -1007,7 +1007,7 @@ func rt_plainNumber(s string, fraction bool) (string, error) {
 		}
 		return i > d
 	}
-	if i < len(t) && (t[i] == '-' || t[i] == '+') {
+	if i < len(t) && t[i] == '-' {
 		i++
 	}
 	if !digits() {

@@ -428,9 +428,15 @@ is it, and an empty structure has none, as maximum.
 ```haskell
 foldl1 :: Foldable t => (a -> a -> a) -> t a -> Maybe a
 logBase :: Floating a => a -> a -> a
+```
+
+```haskell
 infixr 8 ^
 (^) :: (Num a, Integral b) => a -> b -> a
 ```
+
+By squaring, in as many steps as n has binary digits; a negative n fails,
+as in Haskell, where ^^ is the one that takes it.
 
 ```haskell
 infixr 8 ^^
@@ -675,12 +681,33 @@ lines :: String -> [String]
 
 ```haskell
 isSpace :: Char -> Bool
+```
+
+White space as Go sees it, and so words and Data.String's strip: what
+Haskell's has, and the three ends of a line of Unicode (U+0085, U+2028
+and U+2029).
+
+```haskell
 isAlpha :: Char -> Bool
-isUpper :: Char -> Bool
 isLower :: Char -> Bool
+```
+
+```haskell
+isUpper :: Char -> Bool
+```
+
+A capital, or one of the few letters that are a capital and a small one
+together, as 'ǅ'.
+
+```haskell
 isDigit :: Char -> Bool
+```
+
+```haskell
 isAlphaNum :: Char -> Bool
 ```
+
+A letter or a number of any kind: '٣' and '½' too, which isDigit leaves out.
 
 ## Read
 

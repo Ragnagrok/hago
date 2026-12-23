@@ -14,7 +14,7 @@ foreign import go "unicode.ToTitle" toTitle :: Char -> Char
 foreign import go "unicode.IsPunct" isPunctuation :: Char -> Bool
 foreign import go "unicode.IsSymbol" isSymbol :: Char -> Bool
 foreign import go "unicode.IsControl" isControl :: Char -> Bool
-foreign import go "unicode.IsPrint" isPrint :: Char -> Bool
+foreign import go "unicode.IsPrint" goIsPrint :: Char -> Bool
 foreign import go "unicode.IsMark" isMark :: Char -> Bool
 foreign import go "unicode.IsNumber" isNumber :: Char -> Bool
 
@@ -41,6 +41,10 @@ foreign import go "rt_generalCategory" goCategory :: Char -> Int
 
 -- A space, a line separator or a paragraph separator, as Unicode's Z.
 foreign import go "rt_isSeparator" isSeparator :: Char -> Bool
+
+-- What is seen, and the spaces of any width, as '\160'.
+isPrint :: Char -> Bool
+isPrint c = goIsPrint c || isSeparator c && c /= '\x2028' && c /= '\x2029'
 
 -- The first 256 characters, those of Latin-1.
 isLatin1 :: Char -> Bool

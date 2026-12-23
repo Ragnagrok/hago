@@ -34,8 +34,16 @@ cis theta = cos theta :+ sin theta
 polar :: RealFloat a => Complex a -> (a, a)
 polar z = (magnitude z, phase z)
 
+-- How far from 0: sqrt (x * x + y * y), and where a square would be too
+-- large, or too small, for its type, the same of x and y made smaller.
 magnitude :: RealFloat a => Complex a -> a
-magnitude (x :+ y) = sqrt (x * x + y * y)
+magnitude (x :+ y)
+  | (isInfinite m || m == 0) && large > 0 && not (isInfinite large) =
+      large * sqrt ((x / large) * (x / large) + (y / large) * (y / large))
+  | otherwise = m
+  where
+    m = sqrt (x * x + y * y)
+    large = max (abs x) (abs y)
 
 -- The angle from the real axis, in (-pi, pi]; 0 for 0.
 phase :: RealFloat a => Complex a -> a

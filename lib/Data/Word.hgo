@@ -265,6 +265,8 @@ instance Integral Word64 where
   rem x y = remOf x y
   toInt x = toIntOf x
   toInteger x = uint64ToInteger (toUint64 x)
+  -- past the half, toInt is a negative number
+  fitsInt x = toInt x >= 0
 
 instance Bounded Word64 where
   minBound = 0
@@ -329,6 +331,8 @@ instance Integral Word where
   rem x y = remOf x y
   toInt x = toIntOf x
   toInteger x = uint64ToInteger (toUint64 x)
+  -- past the half, toInt is a negative number
+  fitsInt x = toInt x >= 0
 
 instance Bounded Word where
   minBound = 0

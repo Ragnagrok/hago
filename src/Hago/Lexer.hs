@@ -140,9 +140,9 @@ lexerWithEnd src = lambdaCase . forallDots . labels . fieldDots . prefixMarks sr
                  in if w `elem` keywords
                       then emit (TConId prefix) (length prefix) rest
                       else emit (TVarId (prefix ++ "." ++ w)) (length prefix + 1 + length w) rest'
-            | symChar x && x /= '.' ->
-                let (o, rest') = span symChar r
-                    t = if x == ':' then TConSym (prefix ++ "." ++ o) else TVarSym (prefix ++ "." ++ o)
+            -- [False ..] may be written [False..], so A.. is A and two dots
+            | (o, rest') <- span symChar r, o `notElem` ["", "."] ->
+                let t = if x == ':' then TConSym (prefix ++ "." ++ o) else TVarSym (prefix ++ "." ++ o)
                  in emit t (length prefix + 1 + length o) rest'
           _ -> emit (TConId prefix) (length prefix) rest
         -- the line and column reached, as a gap may span lines

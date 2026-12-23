@@ -55,7 +55,7 @@ func rt_integerTestBit(a *rt_big.Int, i rt_Int) bool {
 
 func rt_integerPopCount(a *rt_big.Int) rt_Int {
 	if a.Sign() < 0 {
-		return -rt_integerPopCount(new(rt_big.Int).Not(a))
+		return -rt_integerPopCount(new(rt_big.Int).Neg(a))
 	}
 	n := 0
 	for _, w := range a.Bits() {

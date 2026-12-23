@@ -20,6 +20,7 @@ cabal run -v0 hago -- diff --calls v1.2.0                   # what calls of a pa
 cabal run -v0 hago -- repl                                  # evaluate expressions as you type them
 ./check.sh                                                  # every example and rejected program
 fuzz/fuzz.sh 1000                                           # a thousand random programs, both ways
+fuzz/library.sh 100                                         # fifteen thousand random calls to the library
 ```
 
 `HAGO_OPTIMISE=0` compiles without optimising: no function copied into its callers, no local
@@ -32,6 +33,9 @@ value or adds a failure. `check.sh` checks that for every example, and
 well typed ones that end, which must compile, be Go that Go accepts and run, and print the same
 both ways and in GHC. Each also gives three mutants, with one expression replaced by a literal
 of another type: what GHC rejects as ill typed, `hago check` must reject too.
+[`fuzz/library.sh`](https://github.com/Ragnagrok/hago/blob/main/fuzz/library.sh) does it for the
+library: random calls to every function that Haskell has too, made from its signature, must give
+what GHC's gives.
 
 `hago build FILE -o NAME` makes an executable, for this system or for the one `GOOS` and
 `GOARCH` say, with what `GOFLAGS` adds; if `NAME` ends in `.go`, or there is none, it writes the

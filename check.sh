@@ -14,11 +14,11 @@
 # what hago doc makes, hago fmt must keep every file's meaning and comments, and
 # every file must be as hago fmt lays it out. Every example compiled without
 # optimising must print the same, or fail, and so must sixty random programs
-# (fuzz/).
+# (fuzz/), and random calls to the library must give what GHC's give.
 #
 # The programs of each part run JOBS at a time (the processors there are),
-# and what each printed is shown in order. CHECK_FUZZ=no leaves out the sixty
-# random programs, and CHECK_FUZZ=only builds the compiler and runs nothing
+# and what each printed is shown in order. CHECK_FUZZ=no leaves out what
+# is random, and CHECK_FUZZ=only builds the compiler and runs nothing
 # else: CI runs the two halves as jobs of their own, side by side.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -71,8 +71,17 @@ random_programs() {
     echo "FAIL fuzz/:"; echo "$fuzzed"; cat "$out"/fuzz/*.hgo 2>/dev/null | head -60; failures=1
   fi
 }
+# random calls to the library, against GHC's
+random_calls() {
+  if called=$(OUT="$out/fuzz-library" fuzz/library.sh 12 1 2>&1); then
+    echo "ok   fuzz/library.sh: $called"
+  else
+    echo "FAIL fuzz/library.sh:"; echo "$called" | head -80; failures=1
+  fi
+}
 if [ "$fuzz" == only ]; then
   random_programs
+  random_calls
   exit $failures
 fi
 
@@ -569,7 +578,8 @@ if output=$("$hago" test examples/TasksTest.hgo 2>&1); then
 else
   echo "FAIL hago test examples/TasksTest.hgo gave:"; echo "$output"; failures=1
 fi
-# the skill for agents: its project passes, and SKILL.md has each of its files as they are
+# the skill for agents: its project passes, SKILL.md has each of its files as they are, and AGENTS.md
+# is beside it, for who installs the skill as a plugin, without the repository
 if output=$(cd .claude/skills/hago/project && "$hago" verify 2>&1) && python3 - <<'PY'
 import re, sys
 s = open(".claude/skills/hago/SKILL.md").read()
@@ -578,9 +588,9 @@ names = ["Main.hgo", "Command.hgo", "Loans.hgo", "LoansTest.hgo"]
 sys.exit(0 if all(blocks.get(n) == open(".claude/skills/hago/project/" + n).read() for n in names) else 1)
 PY
 then
-  echo "ok   .claude/skills/hago: its project passes hago verify, and SKILL.md has its files"
+  echo "ok   .claude/skills/hago: its project passes hago verify, and SKILL.md and AGENTS.md have what they copy"
 else
-  echo "FAIL .claude/skills/hago: hago verify in its project, or SKILL.md differs from its files:"; echo "$output"; failures=1
+  echo "FAIL .claude/skills/hago: hago verify in its project, or SKILL.md or its AGENTS.md differs from what it copies:"; echo "$output"; failures=1
 fi
 if output=$("$hago" test examples/ModifiersTest.hgo 2>&1) && [[ $output == *"6 passed"* ]]; then
   echo "ok   hago test examples/ModifiersTest.hgo, Positive, NonNegative, NonZero, NonEmptyList and .||."
@@ -645,6 +655,6 @@ unoptimised() {
 export -f unoptimised
 each unoptimised $examples && echo "ok   the examples print the same without optimising"
 
-[ "$fuzz" == no ] || random_programs
+[ "$fuzz" == no ] || { random_programs; random_calls; }
 
 exit $failures

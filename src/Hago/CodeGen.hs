@@ -1681,6 +1681,10 @@ call ctx x ref _ as = case M.lookup x (cxVars ctx) of
 
 genPrim :: Ctx -> Name -> [Type] -> [String] -> Gen String
 genPrim ctx x targs as = case (x, as) of
+  -- Go refuses to compile a division by a constant that is 0, and here it
+  -- is a failure of the program, if it gets there
+  (op, [a, b]) | op `elem` ["primQuot", "primRem"], zero b ->
+    pure ("(" ++ a ++ (if op == "primQuot" then " / " else " % ") ++ "rt_val" ++ typeArgs ctx (take 1 targs) ++ "(" ++ b ++ "))")
   (op, [a, b]) | Just o <- lookup op binops -> pure ("(" ++ a ++ " " ++ o ++ " " ++ b ++ ")")
   ("primNeg", [a]) -> pure ("(-" ++ a ++ ")")
   ("primDiv", [a, b]) -> pure ("rt_div(" ++ a ++ ", " ++ b ++ ")")
@@ -1719,6 +1723,9 @@ genPrim ctx x targs as = case (x, as) of
       [ ("primEq", "=="), ("primNeq", "!="), ("primLt", "<"), ("primLe", "<="), ("primGt", ">")
       , ("primGe", ">="), ("primAdd", "+"), ("primSub", "-"), ("primMul", "*"), ("primFDiv", "/")
       , ("primQuot", "/"), ("primRem", "%") ]
+    zero b = case filter (`notElem` ("()-_" :: String)) (dropWhile (/= '(') b) of
+      [] -> all (`elem` ("0()-_" :: String)) b
+      ds -> all (== '0') ds
     action e = "func() IOStep[struct{}] { " ++ e ++ "; return rt_done(struct{}{}) }"
 
 -- Dictionaries -------------------------------------------------------------------------

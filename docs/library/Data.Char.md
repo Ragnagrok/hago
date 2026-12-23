@@ -12,7 +12,6 @@ toTitle :: Char -> Char
 isPunctuation :: Char -> Bool
 isSymbol :: Char -> Bool
 isControl :: Char -> Bool
-isPrint :: Char -> Bool
 isMark :: Char -> Bool
 isNumber :: Char -> Bool
 ```
@@ -71,6 +70,12 @@ isSeparator :: Char -> Bool
 ```
 
 A space, a line separator or a paragraph separator, as Unicode's Z.
+
+```haskell
+isPrint :: Char -> Bool
+```
+
+What is seen, and the spaces of any width, as '\160'.
 
 ```haskell
 isLatin1 :: Char -> Bool
