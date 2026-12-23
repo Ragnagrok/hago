@@ -38,7 +38,9 @@ pages said =
     -- a page with addresses of its own, below /app/
   , files "/app/" (orPage "index.txt" assets)
   , route "GET /race" (\_ -> fmap (text . show) (race (threadDelay hour) (pure "won")))
-  , route "GET /slow" (\_ -> (putMVar said "slow began" >> threadDelay hour >> pure (text "late")) `finally` putMVar said "slow was cancelled")
+  -- a handler goes on when its client goes away, unless it stopsWhenGone
+  , route "GET /slow" (stopsWhenGone (\_ -> (putMVar said "slow began" >> threadDelay hour >> pure (text "late")) `finally` putMVar said "slow was cancelled"))
+  , route "GET /finish" (\_ -> putMVar said "finish began" >> threadDelay 30000 >> putMVar said "finish ended, for no one" >> pure (text "done"))
   , route "GET /last" (\_ -> putMVar said "last began" >> threadDelay 20000 >> pure (text "the last one"))
   ]
 
@@ -93,6 +95,10 @@ main = do
     takeMVar said >>= putStrLn
     takeMVar said >>= putStrLn
     wait asking >>= print . fmap shown
+    leaving <- async (timeout 10000 (get (url "/finish")))
+    takeMVar said >>= putStrLn
+    wait leaving >>= print . fmap shown
+    takeMVar said >>= putStrLn
     -- the server is told to stop with a request in progress, which ends
     late <- async (get (url "/last"))
     takeMVar said >>= putStrLn

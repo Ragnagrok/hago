@@ -23,6 +23,9 @@ GET /race: 200 Content-Length=11 Content-Type=text/plain; charset=utf-8 "Right \
 slow began
 slow was cancelled
 Nothing
+finish began
+Nothing
+finish ended, for no one
 last began
 200 Content-Length=12 Content-Type=text/plain; charset=utf-8 "the last one"
 no answer

@@ -26,8 +26,11 @@
 --
 -- A handler that fails answers 500, the reason goes to standard error and not
 -- to the client, and the server goes on. When the client goes away, the
--- handler is cancelled, as what loses a race of Control.Concurrent.Async is:
--- it stops where it waits, and its cleanups run.
+-- handler goes on, as in Go: what it does may be for others too, as a call
+-- that other requests wait for. A stream or events, which are only for that
+-- client, are cancelled then, as what loses a race of Control.Concurrent.Async
+-- is: they stop where they wait, and their cleanups run; and so is a handler
+-- wrapped in stopsWhenGone.
 --
 -- Request, Response, request, withBody, header, withHeader and bodyBytes are
 -- Network.HTTP's, and come with this module too.
@@ -36,7 +39,7 @@ module Network.HTTP.Server
     serve, serveWith, Settings (..), defaultSettings
   , Listener, listen, address, serveOn
     -- routes
-  , Route, route, files, routes, Handler, logged, answer
+  , Route, route, files, routes, Handler, logged, answer, stopsWhenGone
     -- what is asked
   , Request (..), request, withBody, header, pathValue, path, queryParam, queryParams
   , formValue, formFile, cookie, bodyBytes, remoteAddress
@@ -139,7 +142,7 @@ foreign import go "rt_httpServe" goServe
   :: Listener -> Int -> Int -> Int -> Int -> Int -> String -> String -> Bool -> (Exchange -> IO ()) -> IO (Either String ())
 
 handle :: Int -> Mux Handler -> Exchange -> IO ()
-handle limit mux ex = withContext (exchangeContext ex) $
+handle limit mux ex = withContext (keptContext ex) $
   goTake mux ex limit >>= \case
     Left _ -> pure ()
     Right handler -> handler (goRequest ex (,) asked) >>= sendTo ex
@@ -149,6 +152,14 @@ handle limit mux ex = withContext (exchangeContext ex) $
     asked method url headers content origin = Request {method, url, headers, body = content, origin}
 
 foreign import go ".r.Context()" exchangeContext :: Exchange -> Context
+foreign import go ".kept" keptContext :: Exchange -> Context
+foreign import go "rt_httpOriginContext" originContext :: Origin -> Context
+
+-- A handler that is cancelled when its client goes away, as a stream is: for
+-- work that is only for that client, and costs too much to finish for no one.
+-- It stops where it waits, and its cleanups run.
+stopsWhenGone :: Handler -> Handler
+stopsWhenGone h r = withContext (originContext r.origin) (h r)
 foreign import go ".stopping" stopping :: Exchange -> Context
 foreign import go "rt_httpTake" goTake :: Mux h -> Exchange -> Int -> IO (Either String h)
 foreign import go "rt_httpRequest" goRequest
@@ -157,7 +168,7 @@ foreign import go "rt_httpRequest" goRequest
 sendTo :: Exchange -> Response -> IO ()
 sendTo ex r = case r.source of
   Body -> goSend ex r.status r.headers fst snd r.body
-  Written write -> write r.status r.headers ex
+  Written write -> withContext (exchangeContext ex) (write r.status r.headers ex)
 
 foreign import go "rt_httpSend" goSend
   :: Exchange -> Int -> [(String, String)] -> ((String, String) -> String) -> ((String, String) -> String) -> String -> IO ()

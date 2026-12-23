@@ -26,12 +26,22 @@ type rt_httpOrigin struct {
 
 var rt_httpNowhere *rt_httpOrigin
 
+// The context of the request that an origin is, which ends when its client
+// goes away; none ends for a request that no server gave.
+func rt_httpOriginContext(o *rt_httpOrigin) rt_context.Context {
+	if o == nil {
+		return rt_context.Background()
+	}
+	return o.r.Context()
+}
+
 // One request being answered: see lib_http_server.go.
 type rt_httpExchange struct {
 	w        rt_http.ResponseWriter
 	r        *rt_http.Request
 	body     string
 	stopping rt_context.Context // ends when the server begins to stop
+	kept     rt_context.Context // ends only when the server is made to stop: what a handler runs under
 	read     rt_time.Duration   // how long a client may take to send the body
 	slow     rt_time.Duration   // and to read some of the answer
 	picked   int                // the route that takes it, from 1 on

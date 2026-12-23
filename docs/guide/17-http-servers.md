@@ -140,9 +140,12 @@ main = serve ":8080" [route "/" (logged (routes pages))]
   ```
 
   `exitWith` in a handler still ends the program.
-- **A client that goes away cancels its handler,** as a `race` does what loses it: the handler stops
-  where it waits, its cleanups run, and what it was waiting for (a query given the thread's
-  [context](12-calling-go.md#contexts), another request) stops too.
+- **A client that goes away does not stop its handler,** as in Go: what the handler does may be for
+  others too, as a call to another service that other requests wait for, and the answer is
+  thrown away. What is only for that client stops: a `stream` or `events` is cancelled, as a
+  `race` does what loses it, where it waits, its cleanups run, and what it was waiting for (a query
+  given the thread's [context](12-calling-go.md#contexts), another request) stops too. So is a
+  handler wrapped in `stopsWhenGone`, for work too dear to finish for no one.
 - **`serve` ends with the program.** With Ctrl-C or `SIGTERM`, what a container is sent, it takes no
   more requests, lets those in progress end for up to ten seconds, and returns, so the cleanups
   around it run; a second Ctrl-C ends the program at once. It does the same when its thread is
@@ -204,7 +207,7 @@ tell room line = do
 ```
 
 `enter` makes a channel with a buffer and puts it in the map, and `leave` takes it out. When a client
-goes away its handler is cancelled, as any other, and `leave` runs. `tell` does not wait for who reads
+goes away its stream is cancelled, and `leave` runs. `tell` does not wait for who reads
 slowly: one whose buffer stays full for 10 ms misses the line
 ([`examples/http-chat.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/http-chat.hgo),
 whole).

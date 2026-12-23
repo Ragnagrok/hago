@@ -599,7 +599,7 @@ func rt_httpRecord[P any](method, url string, headers List[P], name, value func(
 		r = &rt_http.Request{Method: method, RequestURI: url}
 	}
 	r.Header = h
-	return &rt_httpExchange{w: &rt_httpRecorder{header: rt_http.Header{}}, r: r, stopping: rt_context.Background()}
+	return &rt_httpExchange{w: &rt_httpRecorder{header: rt_http.Header{}}, r: r, stopping: rt_context.Background(), kept: rt_context.Background()}
 }
 
 func rt_httpRecorded[P, R any](e *rt_httpExchange, pair func(string, string) P, mk func(rt_Int, List[P], string) R) R {
@@ -641,6 +641,7 @@ func rt_httpFail(why string) { panic(why) }
 type rt_httpServer struct {
 	handle     func(*rt_httpExchange) IO[struct{}]
 	stopping   rt_context.Context
+	base       rt_context.Context // ends when the requests left at the end are cancelled
 	read, slow rt_time.Duration
 	running    rt_atomic.Int64
 }
@@ -655,7 +656,7 @@ func rt_httpServe(l rt_net.Listener, maxHeader, read, write, idle, stop rt_Int, 
 	base, cancel := rt_context.WithCancel(rt_context.Background())
 	defer cancel()
 	stopping, begin := rt_context.WithCancelCause(base)
-	s := &rt_httpServer{handle: handle, stopping: stopping, read: rt_httpMicros(read), slow: rt_httpMicros(write)}
+	s := &rt_httpServer{handle: handle, stopping: stopping, base: base, read: rt_httpMicros(read), slow: rt_httpMicros(write)}
 	server := &rt_http.Server{
 		Handler:           s,
 		ReadHeaderTimeout: s.read,
@@ -708,7 +709,7 @@ func rt_httpMicros(n rt_Int) rt_time.Duration { return rt_time.Duration(n) * rt_
 func (s *rt_httpServer) ServeHTTP(w rt_http.ResponseWriter, r *rt_http.Request) {
 	s.running.Add(1)
 	defer s.running.Add(-1)
-	rt_httpHandle(s, &rt_httpExchange{w: w, r: r, stopping: s.stopping, read: s.read, slow: s.slow})
+	rt_httpHandle(s, &rt_httpExchange{w: w, r: r, stopping: s.stopping, kept: s.base, read: s.read, slow: s.slow})
 }
 
 // The goroutine is net/http's, one for each connection, and while it is here

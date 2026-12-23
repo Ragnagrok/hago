@@ -28,8 +28,11 @@ answered 413, and does not get to the handler.
 
 A handler that fails answers 500, the reason goes to standard error and not
 to the client, and the server goes on. When the client goes away, the
-handler is cancelled, as what loses a race of Control.Concurrent.Async is:
-it stops where it waits, and its cleanups run.
+handler goes on, as in Go: what it does may be for others too, as a call
+that other requests wait for. A stream or events, which are only for that
+client, are cancelled then, as what loses a race of Control.Concurrent.Async
+is: they stop where they wait, and their cleanups run; and so is a handler
+wrapped in stopsWhenGone.
 
 Request, Response, request, withBody, header, withHeader and bodyBytes are
 Network.HTTP's, and come with this module too.
@@ -109,6 +112,14 @@ signals to the program.
 
   listen "127.0.0.1:0" >>= either error (\l ->
     withAsync (serveOn defaultSettings l rs) (\_ -> HTTP.get ("http://" ++ address l ++ "/hello/Ana")))
+
+```haskell
+stopsWhenGone :: (Request -> IO Response) -> Request -> IO Response
+```
+
+A handler that is cancelled when its client goes away, as a stream is: for
+work that is only for that client, and costs too much to finish for no one.
+It stops where it waits, and its cleanups run.
 
 ## Routes
 
