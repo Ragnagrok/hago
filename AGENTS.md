@@ -24,8 +24,8 @@ write instead: believe its hint. Write the whole program and its tests, and then
   `stripPrefix`, `stripSuffix`, `strip`, `stripStart`, `stripEnd`, `reverse`, `concat`, `intercalate`, `replicate`,
   `replace`, `splitOn`, `breakOn`, `span`, `break`, `takeWhile`, `dropWhile`, `takeWhileEnd`, `dropWhileEnd`, `take`,
   `drop`, `takeEnd`, `dropEnd`, `justifyLeft`, `justifyRight`, `count`, `map`, `filter`, `any`, `all`, `toLower`,
-  `toUpper`, and `pack` and `unpack`, which go to `[Char]` and back. `++`, `<>`, `words`, `lines`, `unwords` and `unlines` work on it. Only a text between quotes is a list
-  where one is expected: ``c `elem` "aeiou"``, and `"abc"` as a pattern of a `[Char]`.
+  `toUpper`, and `pack` and `unpack`, which go to `[Char]` and back. `++`, `<>`, `words`, `lines`, `unwords` and `unlines` work on it, and
+  a text between quotes is a `String` too: ``S.elem c "aeiou"``.
 - **What may fail on the disk is an `Either IOError`:** `readFile`, `writeFile` and `appendFile`, and in
   `System.Directory` `listDirectory`, `createDirectoryIfMissing`, `removeFile` and the others that change or read it;
   `doesFileExist` is a `Bool`. A file that is not there is a `Left`, which `show` writes.
@@ -37,10 +37,6 @@ write instead: believe its hint. Write the whole program and its tests, and then
   a field of the same name. `point {x = 1}` changes it, and `Point {x, y}` is `Point {x = x, y = y}`, also in
   a pattern. To read a field or change it there is nothing to import.
 - **A `case` covers every constructor,** or it does not compile.
-- **Steps that change variables are a `procedure`,** a pure function: `f xs = procedure`, then lines of `var total = 0`,
-  `total := total + x`, `for x in xs do`, `while c do`, `break`, `continue`, `if c then ...` with no `else`, and
-  `return e`, which ends it. Several lines after a `then`, an `else` or a `->` go in a `do`: `if c then do`. The same lines
-  go in a `do`, where `return` is Haskell's.
 - **A name is the nearest thing that has it:** what the module defines, then what an import lists, then what the program's
   own modules give, then the library, then the Prelude. A type of yours may have a constructor `Sum`, with nothing to hide.
 - **The library's names and types are those of `base`, `containers`, `mtl`, `parsec`, `directory`, `filepath` and

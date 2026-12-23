@@ -2301,15 +2301,11 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
         (`compileUnits` and `compileWhatCan`, in `Driver.hs`; `ckBroken`), and one that cannot be read does not hide the others.
       - `hago verify` lays out, checks, tests and builds a directory, and says little; `hago api` says what a module exports, a
         line for each name, or where a name is (`signatures` and `lookUp`, in `Doc.hs`; `verify/`).
-      - A text between quotes is a `[Char]` where a list is expected, in an expression and in a pattern, and a `String`
-        otherwise (2026-12-20): 11 of the 12 errors that Sonnet and Haiku had for a `String` not being a list were a literal.
-        No class: an argument that is a literal waits for the others and for the result to say which it is, as a lambda does
-        (`textAsList`, in `Typecheck.hs`; `examples/text-lists.hgo`). One of up to 100 characters is made once (`Lift.hs`).
-      - Procedures (2026-12-21): `procedure`, and in a do, `var`, `:=`, `for p in xs do`, `while c do`, `break`, `continue`,
-        `return` and `if` with no `else`, written as pure code by `Hago.Imperative` before renaming (each `:=` a binding,
-        each loop a local tail-recursive function, what follows a branch a local function of the vars). Agents in Hago
-        and Haskell spent turns where the state changes; Rust, with the same guarantees and an imperative style, costs
-        an agent 1.08 times Go in Endoh's benchmark (`examples/procedures.hgo`, `rejected/procedure-*.hgo`).
+      - Taken out (2026-12-23): procedures (`procedure`, `var`, `:=`, `for`, `while`, `break`, `continue`, a `return` that
+        ends), and a text between quotes that is a `[Char]` where a list is expected. Each saved agents a few percent, within
+        what two runs tell apart, and each cost the language more: procedures a second style beside the functional one, which
+        the agents took up in place of folds, and a `return` that ends a procedure and does not end a `do`; the texts, that
+        ``c `elem` "aeiou"`` compiled and ``c `elem` vowels``, with `vowels = "aeiou"`, did not.
       - From the long project (2026-12-20): `unlines`, `unwords` and `mconcat` of `String`s join in one pass; `foldl'` is in the
         Prelude; and a field is read where its type is known, if its module exports the constructors, though they are not
         imported (`stOpened`; `examples/fields-of-others.hgo`).

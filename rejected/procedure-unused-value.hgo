@@ -1,9 +1,0 @@
--- expects: the value of this line is not used
-f :: Int -> Int
-f n = procedure
-  var x = n
-  x + 1
-  x
-
-main :: IO ()
-main = print (f 3)

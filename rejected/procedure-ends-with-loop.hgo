@@ -1,9 +1,0 @@
--- expects: a procedure ends with its value, not with a for
-f :: Int -> Int
-f n = procedure
-  var x = 0
-  for i in [1 .. n] do
-    x := x + i
-
-main :: IO ()
-main = print (f 3)

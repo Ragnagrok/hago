@@ -1,0 +1,7 @@
+-- expects: Data.String has length for it
+-- A list's function given a String: the hint names the one of Data.String.
+size :: String -> Int
+size s = length s
+
+main :: IO ()
+main = print (size "abc")

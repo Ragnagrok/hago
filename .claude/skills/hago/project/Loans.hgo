@@ -2,6 +2,7 @@
 module Loans (Library, Book (..), Problem (..), empty, perform, run, say) where
 
 import Command
+import Data.List (mapAccumL)
 import qualified Data.Map as Map
 import Data.Map (Map)
 import qualified Data.String as S
@@ -20,17 +21,8 @@ empty :: Library
 empty = Library {books = Map.empty}
 
 -- All the input at once: each line answers with the library that those before it left.
--- A procedure changes its vars step by step, and is a pure function all the same.
 run :: String -> String
-run input = procedure
-  var library = empty
-  var answers = []
-  for line in lines input do
-    if S.null (S.strip line) then continue
-    let (after, said) = step library line
-    library := after
-    answers := reverse said ++ answers
-  unlines (reverse answers)
+run input = unlines (concat (snd (mapAccumL step empty (filter (not . S.null . S.strip) (lines input)))))
 
 -- A line that fails leaves the library as it was.
 step :: Library -> String -> (Library, [String])

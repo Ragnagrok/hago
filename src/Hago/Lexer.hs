@@ -37,7 +37,7 @@ keywords :: [String]
 keywords =
   [ "case", "class", "data", "deriving", "do", "else", "foreign", "if", "import"
   , "in", "infix", "infixl", "infixr", "instance", "let", "module", "newtype"
-  , "of", "procedure", "then", "type", "where", "_" ]
+  , "of", "then", "type", "where", "_" ]
 
 reservedOps :: [String]
 reservedOps = ["..", "::", "=", "\\", "|", "<-", "->", "@", "~", "=>"]
@@ -417,7 +417,7 @@ layout :: [Token] -> [Token]
 layout ts = resolve (markers ts) [] 0
 
 openers :: [String]
-openers = ["let", "where", "do", "of", "\\case", "procedure"]
+openers = ["let", "where", "do", "of", "\\case"]
 
 -- | \case is one token, which opens a block of alternatives as of does
 -- (LambdaCase).
@@ -471,13 +471,13 @@ resolve (t : ts) ctx depth = case (tokVal t, ctx) of
   (TLineN n, c : ms)
     -- no item of a block starts with where, so a where in its column ends it
     | cCol c == n, (w : _) <- ts, tokVal w == TKey "where" -> sym "}" : resolve ts ms depth
-    | cCol c == n -> sym ";" : resolve ts (forIn ts ctx) depth
+    | cCol c == n -> sym ";" : resolve ts ctx depth
     | n < cCol c -> sym "}" : resolve (t : ts) ms depth
   (TLineN _, _) -> resolve ts ctx depth
   (TOpenN k n, c : _)
-    | n > cCol c -> sym "{" : resolve ts (forIn ts ((newCtx n depth k) {cGuardLet = k == "let" && cInGuard c} : ctx)) depth
+    | n > cCol c -> sym "{" : resolve ts ((newCtx n depth k) {cGuardLet = k == "let" && cInGuard c} : ctx) depth
   (TOpenN k n, [])
-    | n > 0 -> sym "{" : resolve ts (forIn ts [newCtx n depth k]) depth
+    | n > 0 -> sym "{" : resolve ts [newCtx n depth k] depth
   (TOpenN _ n, _) -> sym "{" : sym "}" : resolve (t {tokVal = TLineN n} : ts) ctx depth
   -- explicit braces (blocks and records) count as brackets, so a comma
   -- inside a record closes an implicit block opened in a field's value
@@ -504,14 +504,6 @@ resolve (t : ts) ctx depth = case (tokVal t, ctx) of
     | s `elem` [")", "]"] -> t : resolve ts ctx (depth - 1)
   _ -> t : resolve ts ctx depth
   where
-    -- a statement for p in xs do ...: its in is not a let's, and does not
-    -- end the block
-    forIn rest ms = case (rest, ms) of
-      (f : more, c : cs)
-        | TVarId "for" <- tokVal f
-        , TKey "in" `elem` map tokVal (takeWhile (\x -> tokLine x == tokLine f && tokVal x /= TKey "do") more) ->
-            c {cLets = cLets c + 1} : cs
-      _ -> ms
     -- what the layout puts, told apart from what was written
     sym s = t {tokVal = case s of
       "{" -> TVOpen

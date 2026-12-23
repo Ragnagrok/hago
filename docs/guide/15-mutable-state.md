@@ -1,48 +1,5 @@
 # Mutable state
 
-## Procedures
-
-A `procedure` is a block of steps that changes local variables, and it is a pure function all the same:
-
-```haskell
-placeWaiting :: Map Int Int -> [Int] -> ([Int], [Int])
-placeWaiting stock waiting = procedure
-  var placed = []
-  var others = []
-  for n in waiting do
-    case Map.lookup n stock of
-      Just have | have > 0 -> placed := placed ++ [n]
-      _ -> others := others ++ [n]
-  return (placed, others)
-
-collatz :: Int -> Int
-collatz start = procedure
-  var n = start
-  var steps = 0
-  while n /= 1 do
-    if even n then n := div n 2 else n := 3 * n + 1
-    steps := steps + 1
-  steps
-```
-
-- **`var x = e` makes a variable, and `x := e` changes it.** Only the block that made it changes it: a function inside
-  the block sees the value the variable had when the function was made, and cannot change it. Nothing outside sees it,
-  so the type of `placeWaiting` says all that it does.
-- **`for p in xs do`** goes over a list or any `Foldable` (`Map.toList m`, `[1 .. n]`); an element that does not match `p`
-  is skipped. **`while c do`** goes on while `c` holds. Inside either, `break` ends the loop and `continue` goes on to the
-  next turn. **`if c then ...`** needs no `else` among the steps, and several steps after a `then`, an `else` or a `->`
-  go in a `do`, as in Haskell: `if c then do`, and the steps below it.
-- **`return e` ends the procedure with `e`,** from wherever it is; its last line, if no `return` comes first, is its
-  value. A line whose value nothing uses, as `x + 1` alone, is refused.
-- **The same steps go in a `do`,** where `<-` also gives a variable the result of an action: `var count = 0`, `for line in
-  ls do` with `putStrLn line` and `count := count + 1` in it. There `return` is Haskell's, which ends nothing, as in
-  `Just _ -> return ()`. A `do` that has none of them is as it was.
-- **It costs nothing:** the compiler writes the block as pure code before checking it, each `:=` a new binding and each
-  loop a local function that calls itself, which becomes a Go loop. A `while` of a hundred million turns takes 0.2 s.
-  [`examples/procedures.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/procedures.hgo) has them all.
-
-The rest of this page is about state that is shared, or too big to copy: references, mutable vectors and hash tables.
-
 ```haskell
 import Control.Monad.ST
 import Data.STRef

@@ -11,7 +11,6 @@ import Data.Typeable (cast)
 import Data.List (dropWhileEnd, groupBy, nub)
 import qualified Data.Map as M
 import Data.Maybe (fromMaybe)
-import Hago.Imperative (imperative)
 import Hago.Lexer
 import Hago.Syntax
 import Text.Parsec hiding (token, tokens)
@@ -25,9 +24,8 @@ type Parser = Parsec [Token] FilePath
 parseModule :: FilePath -> String -> Either String Module
 parseModule file src = do
   toks <- either (\e -> Left (file ++ ":" ++ e)) Right (lexerWithEnd src)
-  m <- either (Left . showParseError file src toks) Right (runParser pModule file file (layout toks))
-  ds <- imperative (modDecls m)
-  pure m {modDecls = ds}
+  ds <- either (Left . showParseError file src toks) Right (runParser pModule file file (layout toks))
+  pure ds
 
 -- Token primitives -----------------------------------------------------------
 
@@ -870,7 +868,6 @@ blockExpr = choice
   , ifThen
   , caseOf
   , EDo . patBinds <$> (key "do" *> block stmt)
-  , EApp (EVar "procedure'") . EDo . patBinds <$> (key "procedure" *> block stmt)
   ]
   where
     lambda = do
@@ -910,35 +907,8 @@ blockExpr = choice
       ECase s <$> block (Alt <$> pat <*> rhs (key "->"))
 
 stmt :: Parser Stmt
-stmt = bind <|> patBind <|> try letStmt <|> varStmt <|> forStmt <|> whileStmt <|> try ifNoElse <|> (SExpr <$> expr)
+stmt = bind <|> patBind <|> try letStmt <|> (SExpr <$> expr)
   where
-    -- var, for and while are names elsewhere: here they start a statement
-    -- only as these do (see "Hago.Imperative")
-    word w = satisfyT (\case TVarId s | s == w -> Just (); _ -> Nothing)
-    varStmt = do
-      x <- try (word "var" *> varId <* key "=")
-      SVar x <$> expr
-    forStmt = do
-      p <- try (word "for" *> pat <* key "in")
-      e <- expr
-      maybe (fail "for p in xs do, and its block") (\(xs, ss) -> pure (SFor p xs (patBinds ss))) (splitDo e)
-    -- a while whose do is in brackets is a function of one's own: while c (do ...)
-    whileStmt = try $ do
-      word "while"
-      ts <- getInput
-      unless (loopDo ts) (fail "while c do")
-      e <- expr
-      maybe (fail "while c do, and its block") (\(c, ss) -> pure (SWhile c (patBinds ss))) (splitDo e)
-    -- if c then s, with no else: a statement that may do nothing
-    ifNoElse = do
-      l <- here
-      key "if"
-      c <- expr
-      optional (semi <?> "")
-      key "then"
-      t <- expr
-      notFollowedBy (optional semi *> key "else")
-      pure (SExpr (ELoc l (EIf c t (EVar "noElse'"))))
     -- after the arrow, what is missing is the action
     bind = do
       x <- try ((var <|> ("_" <$ key "_")) <* key "<-")
@@ -951,32 +921,6 @@ stmt = bind <|> patBind <|> try letStmt <|> varStmt <|> forStmt <|> whileStmt <|
       ds <- localDecls
       notFollowedBy (key "in")
       pure (SLet ds)
-
--- | Whether the tokens of a statement have a do outside brackets, before the
--- statement ends.
-loopDo :: [Token] -> Bool
-loopDo = go (0 :: Int)
-  where
-    go depth = \case
-      [] -> False
-      t : rest -> case tokVal t of
-        TKey "do" | depth == 0 -> True
-        TSpecial s | s `elem` ["(", "["] -> go (depth + 1) rest
-                   | s `elem` [")", "]"] -> go (depth - 1) rest
-                   | s == ";" && depth == 0 -> False
-        TVSemi | depth == 0 -> False
-        TVClose | depth == 0 -> False
-        _ -> go depth rest
-
--- | The block of a do written last in an expression, as in @xs do ...@, and
--- the expression before it.
-splitDo :: Expr -> Maybe (Expr, [Stmt])
-splitDo = \case
-  ELoc l e -> (\(x, ss) -> (ELoc l x, ss)) <$> splitDo e
-  EApp f a | EDo ss <- unLoc a -> Just (f, ss)
-  EOpSeq a ops@(_ : _) -> case last ops of
-    (o, b) -> (\(b', ss) -> (EOpSeq a (init ops ++ [(o, b')]), ss)) <$> splitDo b
-  _ -> Nothing
 
 -- | @p <- e; rest@ binds a variable and matches it: @x <- e; case x of p -> do rest@.
 patBinds :: [Stmt] -> [Stmt]
@@ -1330,8 +1274,6 @@ rExpr fx = go
       SBindPat p e : rest -> SBindPat p (rExpr f e) : stmtsR f rest
       SLet ds : rest -> let f' = withLocal ds f in SLet (map (rDecl f') ds) : stmtsR f' rest
       SExpr e : rest -> SExpr (rExpr f e) : stmtsR f rest
-      -- written out by Hago.Imperative before
-      s : rest -> s : stmtsR f rest
     fixOf (op, _) = fromMaybe (AssocL, 9) (M.lookup op fx)
     prec = snd . fixOf
     climb lhs0 rest0 = let (lhs, rest) = unneg lhs0 rest0 in fst (loop 0 lhs rest)

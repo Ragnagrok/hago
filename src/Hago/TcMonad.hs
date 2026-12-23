@@ -179,7 +179,7 @@ atLoc = maybe id withLoc
 -- | file:line:col: in f, in g: message. Without a location, the file alone.
 formatErr :: FilePath -> TcErr -> String
 formatErr file (TcErr l cs m _) =
-  maybe file showLoc l ++ ": " ++ (case filter (not . imperativeName) (map unqual cs) of { [] -> ""; ns -> "in " ++ intercalate ", in " ns ++ ": " }) ++ m
+  maybe file showLoc l ++ ": " ++ (if null cs then "" else "in " ++ intercalate ", in " (map unqual cs) ++ ": ") ++ m
 
 next :: TC Int
 next = do
@@ -252,7 +252,8 @@ unifyIn whole x y = do
                in v ++ " here is a type a constructor's pattern hides (an existential type): it is known only inside \
                   \the match that opens it, which can use it as the constructor's context says, but cannot give it out."
           | isString got && listLike want || isString want && listLike got =
-              "a String is not a list: unpack turns it into a [Char], and pack turns one back."
+              "a String is not a list: unpack turns it into a [Char], and pack turns one back; \
+              \Data.String has its functions, as S.uncons and S.length."
           | TCon "Maybe" [t] <- got, t == want =
               article got ++ " is not " ++ article want ++ ": in Hago head, last, (!!), lookup, read, maximum and digitToInt give a Maybe, \
               \which is Nothing when there is no value. Match it with case, or give a default with fromMaybe."
@@ -967,10 +968,3 @@ instanceHint literal (IsIn c ts) = case (unqual c, ts) of
       TCon k _ -> k `elem` ["[]", "String", "Bool", "Char", "Maybe", "Either", "()", "IO"] || tupleArity k /= Nothing
       TFun _ _ -> True
       _ -> False
-
--- | A name that "Hago.Imperative" makes for a loop or for what follows a
--- branch, which is no definition of the program's.
-imperativeName :: Name -> Bool
-imperativeName n = case break (== '\'') n of
-  (base, '\'' : digits) -> base `elem` ["for", "while", "then"] && not (null digits) && all (`elem` ['0' .. '9']) digits
-  _ -> False

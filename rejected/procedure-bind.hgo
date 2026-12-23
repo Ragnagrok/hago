@@ -1,8 +1,0 @@
--- expects: <- runs an action, and a procedure has none
-f :: Int -> Int
-f n = procedure
-  y <- pure n
-  y
-
-main :: IO ()
-main = print (f 3)
