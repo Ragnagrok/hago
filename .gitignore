@@ -4,6 +4,8 @@ dist-newstyle/
 !bench/*.go
 !bench/parsec/*.go
 !examples/go-library/*.go
+!bench/agents/*/base-go/*.go
+!bench/agents/*/ref/*.go
 !search-path/glue/*.go
 !packages/shapes/glue/*.go
 !packages/app/hago_packages.go
