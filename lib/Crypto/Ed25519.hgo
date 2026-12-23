@@ -1,0 +1,59 @@
+-- Signatures with a pair of keys, Ed25519 (RFC 8032), over Go's
+-- crypto/ed25519: who has the private key signs a message, and anyone with
+-- the public one can tell that it was signed with it, and has not changed.
+--
+--   do key <- generateKey
+--      let signature = sign key (encodeUtf8 "pay 10 to Ana")
+--      print (verify (publicKey key) (encodeUtf8 "pay 10 to Ana") signature)   -- True
+--
+-- A key is kept or sent as its 32 bytes, which Data.Encoding writes as text:
+-- those of a private key are the seed that it is made from. A PrivateKey has
+-- no Show, so that none is written in a log.
+module Crypto.Ed25519
+  ( PrivateKey, PublicKey, generateKey, publicKey, sign, verify
+  , privateKeyBytes, privateKeyFromBytes, publicKeyBytes, publicKeyFromBytes
+  ) where
+
+import Data.ByteString (ByteString)
+
+newtype PrivateKey = PrivateKey ByteString
+
+newtype PublicKey = PublicKey ByteString
+  deriving (Eq, Ord, Show)
+
+foreign import go "rt_edSeed" goSeed :: IO ByteString
+foreign import go "rt_edPublic" goPublic :: ByteString -> ByteString
+foreign import go "rt_edSign" goSign :: ByteString -> ByteString -> ByteString
+foreign import go "rt_edVerify" goVerify :: ByteString -> ByteString -> ByteString -> Bool
+foreign import go "rt_edKey" goKey :: ByteString -> Either String ByteString
+
+-- A new key, from the system's source of random bytes.
+generateKey :: IO PrivateKey
+generateKey = fmap PrivateKey goSeed
+
+-- The key that goes with a private one, to be given to who has to verify.
+publicKey :: PrivateKey -> PublicKey
+publicKey (PrivateKey seed) = PublicKey (goPublic seed)
+
+-- The 64 bytes of a message's signature: always the same for a key and a
+-- message.
+sign :: PrivateKey -> ByteString -> ByteString
+sign (PrivateKey seed) message = goSign seed message
+
+-- Whether a message, the second argument, was signed with the private key
+-- that goes with this one.
+verify :: PublicKey -> ByteString -> ByteString -> Bool
+verify (PublicKey key) message signature = goVerify key message signature
+
+privateKeyBytes :: PrivateKey -> ByteString
+privateKeyBytes (PrivateKey seed) = seed
+
+publicKeyBytes :: PublicKey -> ByteString
+publicKeyBytes (PublicKey key) = key
+
+-- A key from its bytes, or Nothing if they are not 32.
+privateKeyFromBytes :: ByteString -> Maybe PrivateKey
+privateKeyFromBytes b = either (const Nothing) (Just . PrivateKey) (goKey b)
+
+publicKeyFromBytes :: ByteString -> Maybe PublicKey
+publicKeyFromBytes b = either (const Nothing) (Just . PublicKey) (goKey b)

@@ -1,0 +1,35 @@
+-- Data.HashMap.Strict: how often each word comes, and keys of a type of
+-- one's own.
+module Main where
+
+import qualified Data.HashMap.Strict as HashMap
+import Data.HashMap.Strict (HashMap)
+import Data.Hashable
+import Data.List (sortOn)
+import Data.Ord (Down (..))
+
+data Place = Place {row :: Int, column :: Int}
+  deriving (Eq, Show)
+
+instance Hashable Place where
+  hashWithSalt salt p = salt `hashWithSalt` p.row `hashWithSalt` p.column
+
+newtype Name = Name String
+  deriving newtype (Eq, Hashable, Show)
+
+frequencies :: String -> HashMap String Int
+frequencies text = foldl (\m w -> HashMap.insertWith (+) w 1 m) HashMap.empty (words text)
+
+main :: IO ()
+main = do
+  let often = frequencies "the cat and the dog and the bird"
+  print (sortOn (\(w, n) -> (Down n, w)) (HashMap.toList often))
+  print (HashMap.lookup "the" often, often HashMap.!? "fish", HashMap.findWithDefault 0 "fish" often, HashMap.member "dog" often)
+  let board = HashMap.fromList [(Place {row, column}, row * column) | row <- [1 .. 8], column <- [1 .. 8]]
+  print (HashMap.size board, HashMap.lookup (Place 3 4) board, sum board)
+  print (HashMap.lookup (Place 3 4) (HashMap.delete (Place 3 4) board), HashMap.lookup (Place 3 4) board)
+  print (HashMap.lookup (Name "b") (HashMap.fromListWith (++) [(Name "a", [1]), (Name "b", [2]), (Name "b", [3 :: Int])]))
+  -- the same in every run, for the same keys
+  print (HashMap.fromList [(n, n * n) | n <- [1 .. 5 :: Int]])
+  print (Just (HashMap.singleton 'a' True), HashMap.fromList [(1 :: Int, 'a'), (2, 'b')] == HashMap.fromList [(2, 'b'), (1, 'a')])
+  print (HashMap.toList (HashMap.unionWith (+) (HashMap.singleton 'x' 1) (HashMap.singleton 'x' (2 :: Int))), HashMap.null (HashMap.empty :: HashMap Int Int))

@@ -1,0 +1,8 @@
+[("the",3),("and",2),("bird",1),("cat",1),("dog",1)]
+(Just 3,Nothing,0,True)
+(64,Just 12,1296)
+(Nothing,Just 12)
+Just [3,2]
+fromList [(1,1),(4,16),(3,9),(2,4),(5,25)]
+(Just (fromList [('a',True)]),True)
+([('x',3)],True)

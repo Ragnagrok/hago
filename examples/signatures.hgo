@@ -1,0 +1,34 @@
+-- Crypto.Hash's HMAC and Crypto.Ed25519, with the examples of their RFCs.
+module Main where
+
+import Crypto.Ed25519
+import Crypto.Hash
+import qualified Data.ByteString as Bytes
+import Data.Encoding (hexDecodeBytes, hexEncodeBytes)
+
+main :: IO ()
+main = do
+  -- RFC 4231, the second test
+  let key = "Jefe"
+      message = "what do ya want for nothing?"
+  putStrLn (hmacSha256 key message)
+  putStrLn (hmacSha512 key message)
+  print (hexEncodeBytes (hmacSha256Bytes (Bytes.encodeUtf8 key) (Bytes.encodeUtf8 message)) == hmacSha256 key message)
+  print (hexEncodeBytes (hmacSha512Bytes (Bytes.encodeUtf8 key) (Bytes.encodeUtf8 message)) == hmacSha512 key message)
+  print (sameHash (hmacSha256 key message) (hmacSha256 key message), sameHash "ab" "ac", sameHash "ab" "abc")
+  -- RFC 8032, the second test
+  case fmap privateKeyFromBytes (hexDecodeBytes "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb") of
+    Right (Just private) -> do
+      let public = publicKey private
+          signature = sign private (Bytes.pack [0x72])
+      putStrLn (hexEncodeBytes (publicKeyBytes public))
+      putStrLn (hexEncodeBytes signature)
+      print (verify public (Bytes.pack [0x72]) signature, verify public (Bytes.pack [0x73]) signature, verify public (Bytes.pack [0x72]) Bytes.empty)
+      print (publicKeyFromBytes (publicKeyBytes public) == Just public)
+    _ -> putStrLn "no key"
+  print (publicKeyFromBytes (Bytes.pack [1, 2, 3]))
+  -- a new one signs too
+  new <- generateKey
+  other <- generateKey
+  let text = Bytes.encodeUtf8 "pay 10 to Ana"
+  print (verify (publicKey new) text (sign new text), verify (publicKey other) text (sign new text), Bytes.length (privateKeyBytes new))

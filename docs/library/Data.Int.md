@@ -13,6 +13,7 @@ foreign import go type "int8" Int8
 instance Bounded Int8
 instance Bits Int8
 instance FiniteBits Int8
+instance Hashable Int8  -- in Data.Hashable
 instance FromJson Int8  -- in Data.Json
 instance ToJson Int8  -- in Data.Json
 instance Enum Int8
@@ -31,6 +32,7 @@ foreign import go type "int16" Int16
 instance Bounded Int16
 instance Bits Int16
 instance FiniteBits Int16
+instance Hashable Int16  -- in Data.Hashable
 instance FromJson Int16  -- in Data.Json
 instance ToJson Int16  -- in Data.Json
 instance Enum Int16
@@ -49,6 +51,7 @@ foreign import go type "int32" Int32
 instance Bounded Int32
 instance Bits Int32
 instance FiniteBits Int32
+instance Hashable Int32  -- in Data.Hashable
 instance FromJson Int32  -- in Data.Json
 instance ToJson Int32  -- in Data.Json
 instance Enum Int32
@@ -67,6 +70,7 @@ foreign import go type "int64" Int64
 instance Bounded Int64
 instance Bits Int64
 instance FiniteBits Int64
+instance Hashable Int64  -- in Data.Hashable
 instance FromJson Int64  -- in Data.Json
 instance ToJson Int64  -- in Data.Json
 instance Enum Int64

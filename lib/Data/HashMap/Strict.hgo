@@ -1,0 +1,197 @@
+-- Maps from keys to values by the hash of the key, as in Haskell's
+-- unordered-containers: a value, as a Data.Map is, that is never changed,
+-- with no order in its keys. Looking up is two to five times as fast as in a
+-- Data.Map from a thousand keys on, the more so the longer it takes to
+-- compare two keys, and so is a loop that builds one. A key needs Eq and
+-- Hashable (see Data.Hashable). Import it qualified:
+-- import qualified Data.HashMap.Strict as HashMap.
+--
+-- The names and the types are those of Haskell's. What it gives in some
+-- order (toList, keys, foldr, show) is in that of the hashes: the same in
+-- every run, for the same keys, and of no use. What needs an order, the
+-- least key or a range of them, is in Data.Map, and a table that only one
+-- place changes, in IO or ST, is a Data.HashTable, which is faster. A set
+-- is a HashMap k ().
+--
+-- A map built by fromList, or by a fold or a loop that passes it to itself,
+-- is changed in place, since nothing else can see it, as a Data.Map is;
+-- elsewhere insert and delete copy the few nodes over the key, and take what
+-- a Data.Map's do.
+module Data.HashMap.Strict
+  ( HashMap, empty, singleton, fromList, fromListWith
+  , null, size, member, lookup, (!?), findWithDefault
+  , insert, insertWith, delete, adjust, update, alter
+  , union, unionWith, unions, intersection, intersectionWith, difference
+  , map, mapWithKey, filter, filterWithKey, mapMaybe, mapMaybeWithKey
+  , foldrWithKey, foldlWithKey', toList, keys, elems
+  ) where
+
+import Prelude hiding (filter, lookup, map, null, toList)
+import qualified Prelude
+import Data.Hashable (Hashable (..))
+
+infixl 9 !?
+
+foreign import go type "*rt_HashMap" HashMap k v
+
+-- As in Data.Map: a loop that passes a map to itself has an owner for
+-- noOwner, and so changes what it has made in place.
+foreign import go type "*rt_owner" Owner
+foreign import go "rt_noOwner" noOwner :: Owner
+
+foreign import go "rt_hashMapSize" goSize :: HashMap k v -> Int
+foreign import go "rt_hashMapFind" goFind :: (k -> k -> Bool) -> r -> (v -> r) -> Int -> k -> HashMap k v -> r
+foreign import go "rt_hashMapMember" goMember :: (k -> k -> Bool) -> Int -> k -> HashMap k v -> Bool
+foreign import go "rt_hashMapInsert" goInsert :: Owner -> (k -> k -> Bool) -> (k -> Int) -> k -> v -> HashMap k v -> HashMap k v
+foreign import go "rt_hashMapInsertWith" goInsertWith :: Owner -> (k -> k -> Bool) -> (v -> v -> v) -> (k -> Int) -> k -> v -> HashMap k v -> HashMap k v
+foreign import go "rt_hashMapDelete" goDelete :: Owner -> (k -> k -> Bool) -> (k -> Int) -> k -> HashMap k v -> HashMap k v
+foreign import go "rt_hashMapFoldr" goFoldr :: (k -> v -> b -> b) -> b -> HashMap k v -> b
+foreign import go "rt_hashMapMap" goMap :: (k -> v -> w) -> HashMap k v -> HashMap k w
+foreign import go "rt_hashMapSelect" goSelect :: (k -> k -> Bool) -> (k -> v -> m) -> (m -> Bool) -> (m -> w) -> HashMap k v -> HashMap k w
+foreign import go "rt_hashMapUnionWith" goUnionWith :: (k -> k -> Bool) -> (v -> v -> v) -> HashMap k v -> HashMap k v -> HashMap k v
+foreign import go "rt_hashMapFromList" goFromList :: (k -> k -> Bool) -> (k -> Int) -> (v -> v -> v) -> (p -> k) -> (p -> v) -> [p] -> HashMap k v
+
+instance (Hashable k, Eq k, Eq v) => Eq (HashMap k v) where
+  a == b = size a == size b && foldrWithKey (\k v same -> same && lookup k b == Just v) True a
+
+instance (Show k, Show v) => Show (HashMap k v) where
+  showsPrec d m = let s = "fromList " ++ show (toList m) in if d > 10 then "(" ++ s ++ ")" else s
+
+instance Functor (HashMap k) where
+  fmap f m = map f m
+
+-- Its values.
+instance Foldable (HashMap k) where
+  foldr f z m = Prelude.foldr f z (elems m)
+
+instance (Hashable k, Eq k) => Semigroup (HashMap k v) where
+  a <> b = union a b
+
+instance (Hashable k, Eq k) => Monoid (HashMap k v) where
+  mempty = empty
+
+empty :: HashMap k v
+empty = goFromList (\_ _ -> True) (\_ -> 0) const fst snd []
+
+singleton :: (Eq k, Hashable k) => k -> v -> HashMap k v
+singleton k v = insert k v empty
+
+-- From pairs; of two pairs with the same key, the last one wins.
+fromList :: (Eq k, Hashable k) => [(k, v)] -> HashMap k v
+fromList kvs = fromListWith (\new _ -> new) kvs
+
+-- From pairs, combining the values of a key with f: f new old.
+fromListWith :: (Eq k, Hashable k) => (v -> v -> v) -> [(k, v)] -> HashMap k v
+fromListWith f kvs = goFromList (==) hash f fst snd kvs
+
+null :: HashMap k v -> Bool
+null m = size m == 0
+
+size :: HashMap k v -> Int
+size m = goSize m
+
+member :: (Eq k, Hashable k) => k -> HashMap k v -> Bool
+member k m = goMember (==) (hash k) k m
+
+lookup :: (Eq k, Hashable k) => k -> HashMap k v -> Maybe v
+lookup k m = goFind (==) Nothing Just (hash k) k m
+
+-- lookup, with the map first: m !? k.
+(!?) :: (Eq k, Hashable k) => HashMap k v -> k -> Maybe v
+m !? k = lookup k m
+
+findWithDefault :: (Eq k, Hashable k) => v -> k -> HashMap k v -> v
+findWithDefault d k m = goFind (==) d id (hash k) k m
+
+insert :: (Eq k, Hashable k) => k -> v -> HashMap k v -> HashMap k v
+insert k v m = goInsert noOwner (==) hash k v m
+
+-- If the key is there, its value becomes f new old.
+insertWith :: (Eq k, Hashable k) => (v -> v -> v) -> k -> v -> HashMap k v -> HashMap k v
+insertWith f k v m = goInsertWith noOwner (==) f hash k v m
+
+delete :: (Eq k, Hashable k) => k -> HashMap k v -> HashMap k v
+delete k m = goDelete noOwner (==) hash k m
+
+-- The value at the key changed with f, if the key is there.
+adjust :: (Eq k, Hashable k) => (v -> v) -> k -> HashMap k v -> HashMap k v
+adjust f k m = case lookup k m of
+  Nothing -> m
+  Just v -> insert k (f v) m
+
+-- The same, and Nothing deletes it.
+update :: (Eq k, Hashable k) => (v -> Maybe v) -> k -> HashMap k v -> HashMap k v
+update f k m = case lookup k m of
+  Nothing -> m
+  Just v -> maybe (delete k m) (\new -> insert k new m) (f v)
+
+-- f is given the value at the key, if there is one, and says what the key
+-- has afterwards: Nothing deletes it.
+alter :: (Eq k, Hashable k) => (Maybe v -> Maybe v) -> k -> HashMap k v -> HashMap k v
+alter f k m = case f (lookup k m) of
+  Nothing -> delete k m
+  Just v -> insert k v m
+
+-- The keys of both; where both have one, the value of the first.
+union :: (Eq k, Hashable k) => HashMap k v -> HashMap k v -> HashMap k v
+union a b = unionWith const a b
+
+unionWith :: (Eq k, Hashable k) => (v -> v -> v) -> HashMap k v -> HashMap k v -> HashMap k v
+unionWith f a b = goUnionWith (==) f a b
+
+unions :: (Eq k, Hashable k) => [HashMap k v] -> HashMap k v
+unions ms = foldl union empty ms
+
+-- The keys that are in both, with the values of the first.
+intersection :: (Eq k, Hashable k) => HashMap k a -> HashMap k b -> HashMap k a
+intersection a b = intersectionWith const a b
+
+intersectionWith :: (Eq k, Hashable k) => (a -> b -> c) -> HashMap k a -> HashMap k b -> HashMap k c
+intersectionWith f a b = mapMaybeWithKey (\k x -> fmap (f x) (lookup k b)) a
+
+-- The keys of the first that are not in the second.
+difference :: (Eq k, Hashable k) => HashMap k a -> HashMap k b -> HashMap k a
+difference a b = filterWithKey (\k _ -> not (member k b)) a
+
+map :: (a -> b) -> HashMap k a -> HashMap k b
+map f m = goMap (\_ v -> f v) m
+
+mapWithKey :: (k -> a -> b) -> HashMap k a -> HashMap k b
+mapWithKey f m = goMap f m
+
+filter :: (v -> Bool) -> HashMap k v -> HashMap k v
+filter p m = filterWithKey (\_ v -> p v) m
+
+filterWithKey :: (k -> v -> Bool) -> HashMap k v -> HashMap k v
+filterWithKey p m = mapMaybeWithKey (\k v -> if p k v then Just v else Nothing) m
+
+mapMaybe :: (a -> Maybe b) -> HashMap k a -> HashMap k b
+mapMaybe f m = mapMaybeWithKey (\_ v -> f v) m
+
+mapMaybeWithKey :: (k -> a -> Maybe b) -> HashMap k a -> HashMap k b
+mapMaybeWithKey f m = goSelect different f isJust fromJust m
+  where
+    -- no key of a map is another of its keys
+    different _ _ = False
+    isJust x = case x of
+      Just _ -> True
+      Nothing -> False
+    -- only called on what isJust accepts
+    fromJust x = case x of
+      Just v -> v
+      Nothing -> error "Data.HashMap.Strict.mapMaybeWithKey: fromJust on Nothing"
+
+foldrWithKey :: (k -> v -> b -> b) -> b -> HashMap k v -> b
+foldrWithKey f z m = goFoldr f z m
+
+foldlWithKey' :: (b -> k -> v -> b) -> b -> HashMap k v -> b
+foldlWithKey' f z m = foldl (\acc (k, v) -> f acc k v) z (toList m)
+
+toList :: HashMap k v -> [(k, v)]
+toList m = foldrWithKey (\k v rest -> (k, v) : rest) [] m
+
+keys :: HashMap k v -> [k]
+keys m = foldrWithKey (\k _ rest -> k : rest) [] m
+
+elems :: HashMap k v -> [v]
+elems m = foldrWithKey (\_ v rest -> v : rest) [] m

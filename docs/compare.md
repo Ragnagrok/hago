@@ -396,7 +396,7 @@ release notes and from `$GOROOT/api`; the newest was tested with a program on 1.
 | `weak.Pointer` | 1.24 | **Done** as `Data.Memo`: `memoWeak`, a function that remembers its results while something holds them. A `System.Mem.Weak` like GHC's has nothing to point at: many Hago values have no identity of their own. |
 | `runtime.AddCleanup` | 1.24 | Replaces `SetFinalizer`: several per object, without resurrecting the object, without trouble with cycles. To close a `Handle` or a connection when the value is no longer reachable (as `ForeignPtr` does), as a safety net: `bracket` is still the right way. |
 | `unique.Make` | 1.23 | **Done** as `Data.Symbol`: strings with one copy each, compared and hashed by pointer, for the identifiers of an interpreter or a compiler written in Hago. |
-| `maphash.Comparable`; `maphash.Hasher[T]` | 1.24; 1.27 | A hash of any comparable value, and a standard `Hash`/`Equal` contract. The ground for a `Hashable` class and a persistent `Data.HashMap` (a HAMT) with keys other than `Key`'s. |
+| `maphash.Comparable`; `maphash.Hasher[T]` | 1.24; 1.27 | A hash of any comparable value, and a standard `Hash`/`Equal` contract. Not used: `Data.Hashable` is a class of Hago's own, whose hashes are the same in every run, so a `Data.HashMap` gives its keys in the same order. |
 | Swiss-table maps | 1.24 | `Data.HashTable` is a Go map: faster without touching anything. |
 | `sync.OnceValue` | 1.21 | A concurrent thunk ready made, which repeats the panic on every call. Hago has its own (a lock and an atomic load); it is useful for comparison. |
 | PGO with `default.pgo` | Stable in 1.21 | **Done**: `withCPUProfile` (`Debug.Profile`) writes one, and `hago run` builds with the one next to the program. Up to 35% less time, or none, by the program. |
@@ -437,10 +437,10 @@ those.
 | Area | Haskell | Go's standard library | Hago | Opportunity |
 | --- | --- | --- | --- | --- |
 | Ordered maps | `Data.Map`, `Data.Set` | **none** | **yes**: balanced trees of its own | Still its own. |
-| Hash maps | `Data.HashMap` (unordered-containers) | `map`, `maps`, `maphash` | **mutable**: `Data.HashTable` in IO and ST | A persistent `Data.HashMap` (a HAMT) over `maphash`. |
+| Hash maps | `Data.HashMap` (unordered-containers) | `map`, `maps`, `maphash` | **yes**: `Data.HashMap.Strict`, persistent (a CHAMP trie), and `Data.HashTable`, a Go map, in IO and ST | — |
 | Sequences | `Data.Sequence`, `vector` | slices, `slices` (they mutate) | **yes**: `Data.Sequence`, `Data.Vector` | — |
-| Priority queues | `pqueue`, `heaps` | `container/heap` (mutable, without generics) | **no** | A persistent heap in Hago, or a mutable one in ST over slices. |
-| Text | `Data.Text` | `string`, `strings`, `unicode`; the iterators `Lines` and `SplitSeq` (1.24) | **yes**: `String` and `Data.String` | `strings`' iterators as `Iter String`. |
+| Priority queues | `pqueue`, `heaps` | `container/heap` (mutable, without generics) | **yes**: `Data.PQueue.Prio.Min`, a pairing heap | — |
+| Text | `Data.Text` | `string`, `strings`, `unicode`; the iterators `Lines` and `SplitSeq` (1.24) | **yes**: `String` and `Data.String`; the iterators in `Data.Iter` | — |
 | Bytes | `Data.ByteString` | `[]byte`, `bytes` | **yes**: `Data.ByteString`, over `[]byte` | — |
 | Builders | `Text.Builder` | `strings.Builder` | **yes**: `Data.String.Builder` | — |
 | Formatting | `Text.Printf`, `Numeric` | `fmt`, `strconv` | **yes**: `Numeric` | A typed `printf` would need variadic classes; `showFFloat` and the rest are enough. |
@@ -454,8 +454,8 @@ those.
 | Files and directories | `directory`, `filepath` | `os`, `io/fs`, `os.Root` (1.24), `path/filepath` | **yes**: `System.IO`, `System.Directory`, `System.FilePath` | `os.Root` for safe access under a directory. |
 | Processes | `process` | `os/exec` | **yes**: `readProcess` | — |
 | HTTP | `http-client`, `warp`, `servant` | `net/http` (routes with a method and wildcards, 1.22) | **yes**: `Network.HTTP`, and `Network.HTTP.Server`, with 1.22's routes, handlers that are functions, limits by default and tests without a network; calls with types between a server and its clients (`Network.HTTP.Call`), a record of them, as tRPC's | Routes written by hand are not checked by their types, as `servant`'s are; calls are. No WebSockets. |
-| Logging | `katip`, `co-log` | `log/slog` | **no** | A direct wrapper. |
-| Cryptography and hashes | `crypton`, `hashable` | `crypto/*`, `hash/*` | **partly**: SHA, base64, hex | HMAC and Ed25519 are direct wrappers. |
+| Logging | `katip`, `co-log` | `log/slog` | **yes**: `System.Log`, with fields from `Data.Json` | — |
+| Cryptography and hashes | `crypton`, `hashable` | `crypto/*`, `hash/*` | **partly**: SHA, HMAC, Ed25519, base64, hex | Encryption: AES-GCM. |
 | Identifiers | `uuid` | `uuid` (1.27) | **no** | A direct wrapper. |
 | Databases | `postgresql-simple`, HDBC | `database/sql` (drivers outside) | **no** | Possible through `foreign import go` and a `go.mod` that requires the driver. |
 | Testing | QuickCheck, hspec, criterion | `testing`, fuzzing, `B.Loop`, `synctest` | **yes**: `Test.QuickCheck`, with shrinking, and `hago test`, which finds the properties by their type | The compiler is also tested with random programs (`fuzz/`), against itself without optimising and against GHC: they found eleven bugs. `hago test` has no benchmarks, coverage or fuzzing. |

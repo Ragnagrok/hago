@@ -11,6 +11,7 @@ Just 45
 ([4,5,6],[5,6])
 (True,True,False,True)
 (Just "strictly",["one","two"])
+(["a","b,","c"],Just "",3)
 ["1","2","3"]
 1 squared is 1
 2 squared is 4

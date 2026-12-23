@@ -592,6 +592,11 @@ then
 else
   echo "FAIL .claude/skills/hago: hago verify in its project, or SKILL.md or its AGENTS.md differs from what it copies:"; echo "$output"; failures=1
 fi
+if output=$("$hago" test examples/HashMapTest.hgo 2>&1) && [[ $output == *"9 passed"* ]]; then
+  echo "ok   hago test examples/HashMapTest.hgo, Data.HashMap.Strict against Data.Map"
+else
+  echo "FAIL hago test examples/HashMapTest.hgo gave:"; echo "$output"; failures=1
+fi
 if output=$("$hago" test examples/ModifiersTest.hgo 2>&1) && [[ $output == *"6 passed"* ]]; then
   echo "ok   hago test examples/ModifiersTest.hgo, Positive, NonNegative, NonZero, NonEmptyList and .||."
 else

@@ -13,6 +13,7 @@ foreign import go type "uint8" Word8
 instance Bounded Word8
 instance Bits Word8
 instance FiniteBits Word8
+instance Hashable Word8  -- in Data.Hashable
 instance FromJson Word8  -- in Data.Json
 instance ToJson Word8  -- in Data.Json
 instance Enum Word8
@@ -31,6 +32,7 @@ foreign import go type "uint16" Word16
 instance Bounded Word16
 instance Bits Word16
 instance FiniteBits Word16
+instance Hashable Word16  -- in Data.Hashable
 instance FromJson Word16  -- in Data.Json
 instance ToJson Word16  -- in Data.Json
 instance Enum Word16
@@ -49,6 +51,7 @@ foreign import go type "uint32" Word32
 instance Bounded Word32
 instance Bits Word32
 instance FiniteBits Word32
+instance Hashable Word32  -- in Data.Hashable
 instance FromJson Word32  -- in Data.Json
 instance ToJson Word32  -- in Data.Json
 instance Enum Word32
@@ -67,6 +70,7 @@ foreign import go type "uint64" Word64
 instance Bounded Word64
 instance Bits Word64
 instance FiniteBits Word64
+instance Hashable Word64  -- in Data.Hashable
 instance FromJson Word64  -- in Data.Json
 instance ToJson Word64  -- in Data.Json
 instance Enum Word64
@@ -85,6 +89,7 @@ foreign import go type "uint" Word
 instance Bounded Word
 instance Bits Word
 instance FiniteBits Word
+instance Hashable Word  -- in Data.Hashable
 instance FromJson Word  -- in Data.Json
 instance ToJson Word  -- in Data.Json
 instance Enum Word

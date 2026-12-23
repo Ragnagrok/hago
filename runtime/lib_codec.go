@@ -4,6 +4,7 @@
 package main
 
 import (
+	rt_hmac "crypto/hmac"
 	rt_sha1 "crypto/sha1"
 	rt_sha256 "crypto/sha256"
 	rt_sha512 "crypto/sha512"
@@ -45,6 +46,29 @@ func rt_sha512Bytes(b []byte) []byte {
 	h := rt_sha512.Sum512(b)
 	return h[:]
 }
+
+// The HMAC of a message with a key.
+func rt_hmacSha256Bytes(key, message []byte) []byte {
+	h := rt_hmac.New(rt_sha256.New, key)
+	h.Write(message)
+	return h.Sum(nil)
+}
+
+func rt_hmacSha512Bytes(key, message []byte) []byte {
+	h := rt_hmac.New(rt_sha512.New, key)
+	h.Write(message)
+	return h.Sum(nil)
+}
+
+func rt_hmacSha256Hex(key, message string) string {
+	return rt_hex.EncodeToString(rt_hmacSha256Bytes([]byte(key), []byte(message)))
+}
+
+func rt_hmacSha512Hex(key, message string) string {
+	return rt_hex.EncodeToString(rt_hmacSha512Bytes([]byte(key), []byte(message)))
+}
+
+func rt_sameHash(a, b string) bool { return rt_hmac.Equal([]byte(a), []byte(b)) }
 
 func rt_base64Encode(s string) string { return rt_base64.StdEncoding.EncodeToString([]byte(s)) }
 

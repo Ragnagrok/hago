@@ -1,0 +1,45 @@
+-- Data.PQueue.Prio.Min: its functions, and Dijkstra's shortest paths.
+module Main where
+
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Data.Ord (Down (..))
+import qualified Data.PQueue.Prio.Min as Queue
+import Data.PQueue.Prio.Min (MinPQueue)
+
+type Graph = Map Char [(Char, Int)]
+
+roads :: Graph
+roads = Map.fromList
+  [ ('a', [('b', 7), ('c', 9), ('f', 14)]), ('b', [('c', 10), ('d', 15)]), ('c', [('d', 11), ('f', 2)])
+  , ('d', [('e', 6)]), ('f', [('e', 9)]) ]
+
+-- The distance to each place that can be reached. A place may be in the
+-- queue several times: only the first counts.
+distances :: Graph -> Char -> Map Char Int
+distances graph start = go Map.empty (Queue.singleton 0 start)
+  where
+    go done queue = case Queue.minViewWithKey queue of
+      Nothing -> done
+      Just ((far, place), rest)
+        | Map.member place done -> go done rest
+        | otherwise -> go (Map.insert place far done) (foldl (\q (next, d) -> Queue.insert (far + d) next q) rest (Map.findWithDefault [] place graph))
+
+main :: IO ()
+main = do
+  print (Map.toList (distances roads 'a'))
+  let q = Queue.fromList [(5, "five"), (1, "one"), (3, "three"), (4, "four"), (2, "two")]
+  print q
+  print (Queue.getMin q, Queue.size q, Queue.null q, Queue.null (Queue.empty :: MinPQueue Int Int))
+  print (Queue.minView q, Queue.size (Queue.deleteMin q))
+  print (Queue.deleteMin (Queue.empty :: MinPQueue Int Int))
+  print (take 2 (Queue.toAscList (Queue.union q (Queue.singleton 0 "none"))))
+  print (Queue.mapWithKey (\k x -> (k * 10, x)) (Queue.filterWithKey (\k _ -> odd k) q))
+  print (Queue.unions [q, fmap reversed q, mempty] == q <> q, Queue.map id q == q)
+  print (map snd (Queue.toAscList (Queue.fromList [(Down n, n) | n <- [3, 1, 4, 1, 5]])))
+  -- as many beside one another as it has, and in the queue that is kept
+  let many = Queue.fromList [((n * 7919) `mod` 1000003, n) | n <- [1 .. 200000]]
+      sorted = map fst (Queue.toAscList many)
+  print (Queue.size many, and (zipWith (<=) sorted (drop 1 sorted)), length sorted, sum (Queue.keys many) == sum sorted)
+  where
+    reversed s = s ++ "!"

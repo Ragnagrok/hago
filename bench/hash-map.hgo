@@ -1,0 +1,72 @@
+-- A map of N keys in random order, numbers or texts, built by insert and then
+-- looked up, until a million keys have gone by: with Data.HashMap.Strict and
+-- with Data.Map. The Int insert is one step at a time, not built in place.
+module Main where
+
+import qualified Data.HashMap.Strict as HashMap
+import qualified Data.Map as Map
+import Data.Bits
+import Control.Exception (evaluate)
+import Data.Time (diffSeconds, getCurrentTime)
+import System.Environment (getArgs)
+
+key :: Int -> Int
+key n = let a = n * 2654435761 `mod` 4294967296; b = (a `xor` shiftR a 15) * 2246822519 `mod` 4294967296 in b `xor` shiftR b 13
+
+name :: Int -> String
+name n = "user-" ++ show (key n)
+
+timed :: String -> (() -> Int) -> IO ()
+timed what f = do
+  start <- getCurrentTime
+  r <- evaluate (f ())
+  end <- getCurrentTime
+  putStrLn (what ++ " " ++ show (round (1000 * diffSeconds end start) :: Int) ++ " ms " ++ show r)
+
+times :: Int -> (() -> Int) -> Int
+times n f = go n 0
+  where
+    go i acc = if i == 0 then acc else go (i - 1) (acc + f ())
+
+main :: IO ()
+main = do
+  args <- getArgs
+  let n = maybe 1000 id (read (head' args))
+      rounds = max 1 (1000000 `div` n)
+      ints = [1 .. n]
+      names = [name i | i <- ints]
+      hi = foldl (\m k -> HashMap.insert (key k) k m) HashMap.empty ints
+      hs = foldl (\m k -> HashMap.insert k 1 m) HashMap.empty names
+      mi = foldl (\m k -> Map.insert (key k) k m) Map.empty ints
+      ms = foldl (\m k -> Map.insert k 1 m) Map.empty names
+      -- as the state of a program: a step at a time, from a function that is not seen through
+      stepH, stepM :: Int -> Int
+      stepH r = HashMap.size (goH ints HashMap.empty) + r
+      stepM r = Map.size (goM ints Map.empty) + r
+  print (HashMap.size hi, HashMap.size hs, Map.size mi, Map.size ms, length names)
+  timed "Int insert     hash" (\_ -> times rounds (\_ -> stepH 0))
+  timed "Int insert     map " (\_ -> times rounds (\_ -> stepM 0))
+  timed "Int lookup     hash" (\_ -> times rounds (\_ -> foldl (\a k -> a + HashMap.findWithDefault 0 (key k) hi) 0 ints))
+  timed "Int lookup     map " (\_ -> times rounds (\_ -> foldl (\a k -> a + Map.findWithDefault 0 (key k) mi) 0 ints))
+  timed "String insert  hash" (\_ -> times rounds (\_ -> HashMap.size (goHS names HashMap.empty)))
+  timed "String insert  map " (\_ -> times rounds (\_ -> Map.size (goMS names Map.empty)))
+  timed "String lookup  hash" (\_ -> times rounds (\_ -> foldl (\a k -> a + HashMap.findWithDefault 0 k hs) 0 names))
+  timed "String lookup  map " (\_ -> times rounds (\_ -> foldl (\a k -> a + Map.findWithDefault 0 k ms) 0 names))
+  timed "Int fromList   hash" (\_ -> times rounds (\_ -> HashMap.size (HashMap.fromList [(key k, k) | k <- ints])))
+  timed "Int fromList   map " (\_ -> times rounds (\_ -> Map.size (Map.fromList [(key k, k) | k <- ints])))
+  where
+    head' xs = case xs of
+      x : _ -> x
+      [] -> ""
+    goH ks m = case ks of
+      [] -> m
+      k : rest -> goH rest (if HashMap.size m < 0 then HashMap.empty else HashMap.insert (key k) k m)
+    goM ks m = case ks of
+      [] -> m
+      k : rest -> goM rest (if Map.size m < 0 then Map.empty else Map.insert (key k) k m)
+    goHS ks m = case ks of
+      [] -> m
+      k : rest -> goHS rest (HashMap.insert k 1 m)
+    goMS ks m = case ks of
+      [] -> m
+      k : rest -> goMS rest (Map.insert k 1 m)

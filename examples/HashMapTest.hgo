@@ -1,0 +1,115 @@
+-- Data.HashMap.Strict does what Data.Map does, with keys of which many have
+-- the same hash too.
+module HashMapTest
+  ( doesWhatMapDoes, withClashingKeys, builds, joins, selects, sameWhateverTheOrder, keepsTheOldOne, hashesEqualValues, changesNoOther
+  ) where
+
+import qualified Data.HashMap.Strict as HashMap
+import Data.HashMap.Strict (HashMap)
+import Data.Hashable
+import Data.List (nub, sort)
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Test.QuickCheck
+
+-- Of three hashes, one of them all zeros.
+newtype Clash = Clash Int
+  deriving (Eq, Ord, Show)
+
+instance Hashable Clash where
+  hashWithSalt _ (Clash n) = case n `mod` 3 of
+    0 -> 0
+    1 -> 1152921504606846976
+    _ -> 5
+
+type Step = (Int, Int, Int)
+
+steps :: (Hashable k, Ord k) => (Int -> k) -> [Step] -> [(HashMap k Int, Map k Int)]
+steps key = scanl step (HashMap.empty, Map.empty)
+  where
+    step (h, m) (what, n, v) =
+      let k = key n
+       in case what `mod` 7 of
+            0 -> (HashMap.delete k h, Map.delete k m)
+            1 -> (HashMap.insertWith (\new old -> new * 2 + old) k v h, Map.insertWith (\new old -> new * 2 + old) k v m)
+            2 -> (HashMap.adjust (+ v) k h, Map.adjust (+ v) k m)
+            3 -> (HashMap.alter (fmap (* v)) k h, Map.alter (fmap (* v)) k m)
+            4 -> (HashMap.update (\x -> if even x then Nothing else Just (x + 1)) k h, Map.update (\x -> if even x then Nothing else Just (x + 1)) k m)
+            _ -> (HashMap.insert k v h, Map.insert k v m)
+
+agree :: (Hashable k, Ord k, Show k) => [k] -> (HashMap k Int, Map k Int) -> Property
+agree ks (h, m) =
+  sort (HashMap.toList h) === Map.toList m
+    .&&. HashMap.size h === Map.size m
+    .&&. map (\k -> HashMap.lookup k h) ks === map (\k -> Map.lookup k m) ks
+    .&&. map (\k -> HashMap.member k h) ks === map (\k -> Map.member k m) ks
+    .&&. sum h === sum m
+
+doesWhatMapDoes :: [Step] -> Property
+doesWhatMapDoes ss = foldr (\s rest -> agree [k | (_, k, _) <- ss] s .&&. rest) (property True) (steps id ss)
+
+withClashingKeys :: [Step] -> Property
+withClashingKeys ss = foldr (\s rest -> agree [Clash k | (_, k, _) <- ss] s .&&. rest) (property True) (steps Clash ss)
+
+builds :: [(Int, Int)] -> Property
+builds kvs =
+  sort (HashMap.toList (HashMap.fromListWith (-) kvs)) === Map.toList (Map.fromListWith (-) kvs)
+    .&&. sort (HashMap.toList (HashMap.fromList kvs)) === Map.toList (Map.fromList kvs)
+    .&&. HashMap.fromList kvs === foldl (\m (k, v) -> HashMap.insert k v m) HashMap.empty kvs
+
+joins :: [(Int, Int)] -> [(Int, Int)] -> Property
+joins xs ys =
+  same (HashMap.unionWith (-) h j) (Map.unionWith (-) m n) .&&. same (HashMap.union h j) (Map.union m n)
+    .&&. same (HashMap.intersectionWith (-) h j) (Map.intersectionWith (-) m n)
+    .&&. same (HashMap.difference h j) (Map.difference m n)
+    .&&. same (HashMap.unions [h, j, h]) (Map.unions [m, n, m])
+    -- none of them changed what it was given
+    .&&. same h m .&&. same j n
+  where
+    (h, m) = (HashMap.fromList xs, Map.fromList xs)
+    (j, n) = (HashMap.fromList ys, Map.fromList ys)
+    same a b = sort (HashMap.toList a) === Map.toList b
+
+selects :: [(String, Int)] -> Property
+selects kvs =
+  sort (HashMap.toList (HashMap.filterWithKey (\k v -> k < "m" || even v) h)) === Map.toList (Map.filterWithKey (\k v -> k < "m" || even v) m)
+    .&&. sort (HashMap.toList (HashMap.mapMaybe half h)) === Map.toList (Map.mapMaybe half m)
+    .&&. sort (HashMap.toList (HashMap.mapWithKey (,) h)) === Map.toList (Map.mapWithKey (,) m)
+    .&&. sort (HashMap.keys h) === Map.keys m
+  where
+    h = HashMap.fromList kvs
+    m = Map.fromList kvs
+    half v = if even v then Just (v `div` 2) else Nothing
+
+-- Two maps with the same keys give them in the same order.
+sameWhateverTheOrder :: [Int] -> [Int] -> Property
+sameWhateverTheOrder xs extra = HashMap.toList there === HashMap.toList back .&&. there === back
+  where
+    keys = nub xs
+    there = HashMap.fromList [(x, x) | x <- keys]
+    back = foldl (\m x -> if elem x keys then m else HashMap.delete x m) (HashMap.fromList [(x, x) | x <- extra ++ reverse keys]) extra
+
+keepsTheOldOne :: [(Int, Int)] -> Int -> Property
+keepsTheOldOne kvs k = before === HashMap.toList h .&&. HashMap.lookup k more === Just 0
+  where
+    h = HashMap.fromList kvs
+    before = HashMap.toList h
+    more = HashMap.delete (k + 1) (HashMap.insert k 0 h)
+
+hashesEqualValues :: [String] -> Maybe Int -> Property
+hashesEqualValues ss n = hash (map (\s -> "a" ++ s) ss, n) === hash (["a" ++ s | s <- ss], fmap (+ 0) n)
+
+-- A loop that passes a map to itself changes it in place, but not the one it
+-- was given, nor one that it gives back.
+changesNoOther :: [Step] -> [Step] -> Property
+changesNoOther first ss = HashMap.toList start === before .&&. sort (HashMap.toList (loop ss start)) === Map.toList (Map.fromList (HashMap.toList (loop ss again))) .&&. HashMap.toList kept === keptBefore .&&. sort (HashMap.toList (loop ss kept)) === sort (HashMap.toList (loop ss start))
+  where
+    start = HashMap.fromList [(k, v) | (_, k, v) <- first]
+    before = HashMap.toList start
+    again = HashMap.fromList before
+    kept = loop [] start
+    keptBefore = HashMap.toList (loop ss start) `seq` HashMap.toList kept
+    loop steps m = case steps of
+      [] -> m
+      (w, k, v) : rest | even w -> loop rest (HashMap.insert k v m)
+      (_, k, _) : rest -> loop rest (HashMap.delete k m)

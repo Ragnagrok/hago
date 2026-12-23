@@ -1,0 +1,57 @@
+-- The log of a program that goes on for long, as a server, over Go's
+-- log/slog: a line on standard error for each thing worth saying, with its
+-- time, its level, and what it is about as fields and not inside the
+-- message, so that another program can look for them:
+--
+--   logInfo "order placed" ["order" .= 17, "total" .= 12.5]
+--
+--   time=2026-12-23T12:00:00.000-03:00 level=INFO msg="order placed" order=17 total=12.5
+--
+-- A field is a name and anything that Data.Json writes. With
+-- setLogging logging {format = JsonLines} each line is a JSON object, which
+-- is what most of the places where logs are kept read.
+--
+-- A line is written whole, whatever thread it comes from. To see what pure
+-- code does while it is being written, there is Debug.Trace.
+module System.Log
+  ( logDebug, logInfo, logWarn, logError, logAt, (.=)
+  , Level (..), Format (..), Logging (..), logging, setLogging
+  ) where
+
+import Data.Json (Json, encode, object, (.=))
+
+-- How much a line matters.
+data Level = Debug | Info | Warn | Error
+  deriving (Eq, Ord, Show, Read, Enum, Bounded)
+
+-- name=value, or a JSON object.
+data Format = Text | JsonLines
+  deriving (Eq, Show)
+
+-- What is written: how, the least level that is, and whether each line has
+-- its time, which systemd and Docker put by themselves.
+data Logging = Logging {format :: Format, level :: Level, time :: Bool}
+  deriving (Eq, Show)
+
+-- As it is until setLogging: text, from Info on, with the time.
+logging :: Logging
+logging = Logging {format = Text, level = Info, time = True}
+
+foreign import go "rt_logSet" goSet :: Bool -> Int -> Bool -> IO ()
+foreign import go "rt_logOn" goOn :: Int -> IO Bool
+foreign import go "rt_logWrite" goWrite :: Int -> String -> String -> IO ()
+
+-- From then on, in every thread.
+setLogging :: Logging -> IO ()
+setLogging l = goSet (l.format == JsonLines) (fromEnum l.level) l.time
+
+logDebug, logInfo, logWarn, logError :: String -> [(String, Json)] -> IO ()
+logDebug message fields = logAt Debug message fields
+logInfo message fields = logAt Info message fields
+logWarn message fields = logAt Warn message fields
+logError message fields = logAt Error message fields
+
+logAt :: Level -> String -> [(String, Json)] -> IO ()
+logAt l message fields = do
+  on <- goOn (fromEnum l)
+  when on (goWrite (fromEnum l) message (encode (object fields)))

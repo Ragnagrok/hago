@@ -29,6 +29,7 @@ instance Applicative Maybe
 instance Each (Maybe a) (Maybe b) a b  -- in Control.Lens
 instance TraversableWithIndex () Maybe  -- in Control.Lens
 instance MonadPlus Maybe  -- in Control.Monad
+instance Hashable a => Hashable (Maybe a)  -- in Data.Hashable
 instance FromJson a => FromJson (Maybe a)  -- in Data.Json
 instance ToJson a => ToJson (Maybe a)  -- in Data.Json
 instance Eq a => Eq (Maybe a)
@@ -53,6 +54,7 @@ instance Applicative (Either e)
 instance Each (Either a a) (Either b b) a b  -- in Control.Lens
 instance MonadError e (Either e)  -- in Control.Monad.Except
 instance Bifunctor Either  -- in Data.Bifunctor
+instance (Hashable a, Hashable b) => Hashable (Either a b)  -- in Data.Hashable
 instance (FromJson a, FromJson b) => FromJson (Either a b)  -- in Data.Json
 instance (ToJson a, ToJson b) => ToJson (Either a b)  -- in Data.Json
 instance (Eq a, Eq b) => Eq (Either a b)
@@ -69,6 +71,7 @@ instance (Arbitrary a, Arbitrary b) => Arbitrary (Either a b)  -- in Test.QuickC
 data Ordering = LT | EQ | GT
 
 instance Bounded Ordering
+instance Hashable Ordering  -- in Data.Hashable
 instance Ix Ordering  -- in Data.Ix
 instance Enum Ordering
 instance Eq Ordering

@@ -20,7 +20,7 @@
 -- makes it a list. Functions that consume a whole Iter (length, sum, foldl)
 -- never end on an infinite one.
 module Data.Iter
-  ( Iter, from, range, singleton, iterate, repeat, fromList, toList, lines, words, chars
+  ( Iter, from, range, singleton, iterate, repeat, fromList, toList, lines, words, chars, splitOn
   , map, filter, takeWhile, dropWhile, take, drop, concatMap, append, zipWith, zip
   , foldl, length, sum, product, maximum, minimum, find, head, any, all, elem, null
   , mapM_, forM_
@@ -56,6 +56,13 @@ foreign import go "rt_iterToList" toList :: Iter a -> [a]
 foreign import go "rt_iterLines" lines :: String -> Iter String
 foreign import go "rt_iterWords" words :: String -> Iter String
 foreign import go "rt_iterChars" chars :: String -> Iter Char
+
+-- The pieces of a text between each separator, as Data.String's splitOn
+-- gives them in a list.
+splitOn :: String -> String -> Iter String
+splitOn sep s = goSplit s sep
+
+foreign import go "strings.SplitSeq" goSplit :: String -> String -> Iter String
 
 foreign import go "rt_iterMap" map :: (a -> b) -> Iter a -> Iter b
 foreign import go "rt_iterFilter" filter :: (a -> Bool) -> Iter a -> Iter a

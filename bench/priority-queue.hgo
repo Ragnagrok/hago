@@ -1,0 +1,26 @@
+-- A queue of a hundred thousand events, a million times the first is taken
+-- and another is put in, as in a simulation: with Data.PQueue.Prio.Min, or
+-- with a Data.Set ("set").
+module Main where
+
+import qualified Data.PQueue.Prio.Min as Queue
+import qualified Data.Set as Set
+import System.Environment (getArgs)
+
+next :: Int -> Int
+next x = (x * 1103515245 + 12345) `mod` 2147483648
+
+main :: IO ()
+main = do
+  args <- getArgs
+  let starts = take 100000 (iterate next 42)
+  case args of
+    ["set"] -> print (bySet (Set.fromList (zip starts [1 ..])) 1000000 0)
+    _ -> print (byQueue (Queue.fromList (zip starts [1 ..])) 1000000 0)
+  where
+    byQueue q n s = case Queue.minViewWithKey q of
+      Just ((t, i), q') | n > (0 :: Int) -> byQueue (Queue.insert (t + next (t + i) `mod` 100000000) i q') (n - 1) ((s + t) `mod` 1000003)
+      _ -> s
+    bySet q n s = case Set.minView q of
+      Just ((t, i), q') | n > (0 :: Int) -> bySet (Set.insert (t + next (t + i) `mod` 100000000, i) q') (n - 1) ((s + t) `mod` 1000003)
+      _ -> s :: Int

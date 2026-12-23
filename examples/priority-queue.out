@@ -1,0 +1,10 @@
+[('a',0),('b',7),('c',9),('d',20),('e',20),('f',11)]
+fromList [(1,"one"),(2,"two"),(3,"three"),(4,"four"),(5,"five")]
+(Just (1,"one"),5,False,True)
+(Just ("one",fromList [(2,"two"),(3,"three"),(4,"four"),(5,"five")]),4)
+fromList []
+[(0,"none"),(1,"one")]
+fromList [(1,(10,"one")),(3,(30,"three")),(5,(50,"five"))]
+(False,True)
+[5,4,3,1,1]
+(200000,True,200000,True)

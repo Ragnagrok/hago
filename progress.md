@@ -2353,6 +2353,34 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
         imported (`stOpened`; `examples/fields-of-others.hgo`).
       - Haskell's modules `Text.Read`, `Data.Function`, `Data.Functor`, `Data.Tuple`, `Data.Bifunctor`, `Data.Traversable`
         and `Control.Concurrent.MVar`.
+- [x] **`Data.HashMap.Strict` and `Data.Hashable`** (2026-12-23), on the condition that it measured
+      faster than `Data.Map`. A CHAMP trie in Go (`runtime/lib_hashmap.go`), with the names of
+      unordered-containers. The first one copied its nodes on every `insert` and lost to a
+      `Data.Map`, which a loop builds in place: 0.6 s against 0.2 for a million `String` keys by
+      thirty thousand. The owner that the compiler gives to `Data.Map`'s operations is given to
+      any function imported from Go that takes one, and with it (`bench/hash-map.hgo`, a million
+      operations on keys in random order, milliseconds, one run each on a quiet machine):
+
+      | keys | look up `Int` | look up `String` | insert `String` in a loop | `fromList`, `Int` |
+      | --- | --- | --- | --- | --- |
+      | 100 | 8, Map 14 | 13, Map 27 | 38, Map 52 | 55, Map 33 |
+      | 1,000 | 12, Map 40 | 17, Map 58 | 44, Map 102 | 54, Map 65 |
+      | 30,000 | 25, Map 88 | 27, Map 146 | 80, Map 251 | 94, Map 142 |
+      | 1,000,000 | 92, Map 293 | 110, Map 649 | 181, Map 868 | 165, Map 384 |
+
+      With `Int` keys that come nearly in order a `Data.Map` is as fast or faster (57 against 84
+      to look up in a million), and so is an `insert` that is not in such a loop. The hash is Hago's own and
+      has no seed, so that `toList` and `show` are the same in every run: for keys that come from
+      strangers, `Data.Map`. `examples/HashMapTest.hgo` compares it with `Data.Map` on random
+      steps, also with keys of three hashes only; it found that a node copied for an owner shared
+      its other slice with the old one.
+- [x] **`Data.PQueue.Prio.Min`, `System.Log`, HMAC, Ed25519 and `Iter.splitOn`** (2026-12-23).
+      The queue is a pairing heap, with pqueue's names: as fast as a `Data.Set` of pairs when it
+      keeps a hundred thousand (`bench/priority-queue.hgo`), so it is there for what it says and for
+      `union`. `System.Log` is `log/slog`, with `Data.Json`'s `.=` for the fields.
+      `Crypto.Hash` has HMAC and `sameHash`, which takes the same time wherever they differ, and
+      `Crypto.Ed25519` signs; a private key has no `Show`. (`examples/priority-queue.hgo`,
+      `log.hgo`, `signatures.hgo`, with the RFCs' examples.)
 - [x] **Files through a `Handle`** (2026-12-05): `openFile` and `withFile` in `ReadMode`,
       `WriteMode` and `AppendMode` (no `ReadWriteMode`), over `*os.File` and `bufio`
       (`runtime/lib_files.go`); `hGetLine`, `hGetChar`, `hGetContents`, `hIsEOF`, `hPutStr`,
@@ -2362,8 +2390,8 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       is now also taken when a data type of the program is one of its types (`Handle`), not
       only when one of its functions is called. Chapter 12 of the book reads a file a line at
       a time. (`examples/file-handles.hgo`.)
-- [x] **Data.Complex** (2026-12-05), with Haskell's formulas; `magnitude` is not scaled, so it
-      overflows past 1e154 where GHC's does not (`examples/complex.hgo`).
+- [x] **Data.Complex** (2026-12-05), with Haskell's formulas (`examples/complex.hgo`);
+      `magnitude` is scaled since 2026-12-23.
 
 ## How to check
 

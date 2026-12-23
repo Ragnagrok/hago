@@ -119,9 +119,7 @@ added since, what fits a strict language compiled by specialisation.
 For later ([the comparison](compare.md) says what each would take):
 
 - **Go:** `foreign export`, to use Hago as a Go library and through `go:wasmexport`.
-- **Library:** a priority queue; a persistent `Data.HashMap` (a HAMT over `maphash`), if it
-  measures faster than `Data.Map`; `strings`' iterators as `Iter String`; `log/slog`; HMAC and
-  Ed25519; `uuid`, once the oldest Go supported has it (1.27).
+- **Library:** `uuid`, once the oldest Go supported has it (1.27).
 
 ## Limits of what there is
 

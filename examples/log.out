@@ -1,0 +1,6 @@
+level=INFO msg="order placed" order=17 total=12.5 client="Ana Paz"
+level=WARN msg=slow ms=1200 time=10:30
+level=ERROR msg="not found" path=/a tried=[1,2] why=null
+{"level":"DEBUG","msg":"cache","hits":{"a":1,"b":2},"ok":true}
+{"level":"INFO","msg":"a \"quote\"\nand a line"}
+level=ERROR msg=last id=9007199254740993

@@ -1,0 +1,19 @@
+-- System.Log: lines without their time, so that they are always the same.
+module Main where
+
+import qualified Data.Map as Map
+import System.Log
+
+main :: IO ()
+main = do
+  setLogging logging {time = False}
+  logInfo "order placed" ["order" .= (17 :: Int), "total" .= (12.5 :: Double), "client" .= "Ana Paz"]
+  logDebug "not written" []
+  logWarn "slow" ["ms" .= (1200 :: Int), "time" .= "10:30"]
+  logError "not found" ["path" .= "/a", "tried" .= [1 :: Int, 2], "why" .= (Nothing :: Maybe String)]
+  setLogging Logging {format = JsonLines, level = Debug, time = False}
+  logDebug "cache" ["hits" .= Map.fromList [("a", 1 :: Int), ("b", 2)], "ok" .= True]
+  logInfo "a \"quote\"\nand a line" []
+  setLogging logging {level = Error, time = False}
+  logWarn "not written either" []
+  logAt Error "last" ["id" .= (9007199254740993 :: Int)]

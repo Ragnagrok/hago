@@ -76,6 +76,16 @@ The lines, words and characters of a text, without copying it.
 ```haskell
 words :: String -> Iter String
 chars :: String -> Iter Char
+```
+
+```haskell
+splitOn :: String -> String -> Iter String
+```
+
+The pieces of a text between each separator, as Data.String's splitOn
+gives them in a list.
+
+```haskell
 map :: (a -> b) -> Iter a -> Iter b
 filter :: (a -> Bool) -> Iter a -> Iter a
 takeWhile :: (a -> Bool) -> Iter a -> Iter a

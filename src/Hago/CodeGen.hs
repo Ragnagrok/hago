@@ -17,7 +17,7 @@ import Data.List (find, intercalate, isPrefixOf, nub, sort, stripPrefix)
 import qualified Data.IntMap as IM
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Data.Maybe (fromMaybe, isNothing, listToMaybe, mapMaybe)
+import Data.Maybe (isJust, fromMaybe, isNothing, listToMaybe, mapMaybe)
 import Hago.Core
 import Hago.Inline (freeVars, renameBinders)
 import Hago.Syntax (Lit (..), Loc, Name, splitQual, tupleArity, unqual)
@@ -836,7 +836,7 @@ ownedLoop ctx self ar ps body = if not (cxOptimise ctx) then Nothing else case [
   [] -> Nothing
   where
     mapCon t = case zonk (progSubst (cxProg ctx)) t of
-      TCon c _ | c == "Data.Map.Map" -> Just c
+      TCon c _ | c `elem` ["Data.Map.Map", "Data.HashMap.Strict.HashMap"] -> Just c
       _ -> Nothing
     -- the names the parameter goes by: itself, and what patterns call it
     aliases i = grow (S.singleton (fst (ps !! i)))
@@ -868,7 +868,7 @@ ownedLoop ctx self ar ps body = if not (cxOptimise ctx) then Nothing else case [
     chain as = \case
       CVar a _ _ -> S.member a as
       CApp (CVar f _ _) (CVar o _ _ : rest)
-        | isTop ctx f, Just "rt_noOwner" <- foreignSym ctx o, not (null rest) ->
+        | isTop ctx f || isJust (foreignSym ctx f), Just "rt_noOwner" <- foreignSym ctx o, not (null rest) ->
             chain as (last rest) && not (any (mentions as) (init rest))
       CApp (CVar "listFoldl" _ _) [g, z, xs] | isTop ctx "listFoldl" ->
         chain as z && ownedStep ctx g && not (mentions as g) && not (mentions as xs)
@@ -3124,8 +3124,8 @@ fuseFoldlWith prodFor ctx0 t g0 z xs0 = do
     ++ "return " ++ mangle acc ++ "\n}()"
 
 -- | The step of a fold that changes its accumulator, a map, in place: an
--- operation of Data.Map that takes an owner, given none (insertWith,
--- insert and delete are those, given noOwner), whose map is the
+-- operation of Data.Map or Data.HashMap.Strict that takes an owner, given
+-- none (insertWith, insert and delete are those, given noOwner), whose map is the
 -- accumulator, used nowhere else. The accumulator's earlier values are
 -- then seen by no one, so the nodes the loop made can be changed. It may
 -- be under a let or a case of a pair, as fromList's step is.
@@ -3136,7 +3136,7 @@ ownedStep ctx g = cxOptimise ctx && case lam2 g of
   where
     go acc = \case
       CApp (CVar f _ _) (CVar o _ _ : rest)
-        | isTop ctx f, Just "rt_noOwner" <- foreignSym ctx o, not (null rest), CVar a _ _ <- last rest -> a == acc
+        | isTop ctx f || isJust (foreignSym ctx f), Just "rt_noOwner" <- foreignSym ctx o, not (null rest), CVar a _ _ <- last rest -> a == acc
       CLet bs b _ -> all (\(CBind _ _ _ x) -> acc `notElem` coreRefs x) bs && go acc b
       CMatch [sc] [CRow [p] [] [(Nothing, b)]] _ -> acc `notElem` coreRefs sc && irrefutable p && go acc b
       _ -> False

@@ -3,7 +3,15 @@
 -- and SHA-512. Those that end in Bytes take a ByteString, and give the hash
 -- in bytes, as a protocol wants it; Data.Encoding's hexEncodeBytes writes
 -- it as the others do.
-module Crypto.Hash (sha1, sha256, sha512, sha1Bytes, sha256Bytes, sha512Bytes) where
+--
+-- And their HMAC, a hash that only who has a key can make: what a webhook's
+-- signature or a signed cookie is. A signature that comes from outside is
+-- compared with sameHash, and not with ==, whose time says how much of it
+-- was right.
+module Crypto.Hash
+  ( sha1, sha256, sha512, sha1Bytes, sha256Bytes, sha512Bytes
+  , hmacSha256, hmacSha512, hmacSha256Bytes, hmacSha512Bytes, sameHash
+  ) where
 
 import Data.ByteString (ByteString)
 
@@ -14,3 +22,14 @@ foreign import go "rt_sha512Hex" sha512 :: String -> String
 foreign import go "rt_sha1Bytes" sha1Bytes :: ByteString -> ByteString
 foreign import go "rt_sha256Bytes" sha256Bytes :: ByteString -> ByteString
 foreign import go "rt_sha512Bytes" sha512Bytes :: ByteString -> ByteString
+
+-- The HMAC of a message, which comes after the key, in hexadecimal.
+foreign import go "rt_hmacSha256Hex" hmacSha256 :: String -> String -> String
+foreign import go "rt_hmacSha512Hex" hmacSha512 :: String -> String -> String
+
+foreign import go "rt_hmacSha256Bytes" hmacSha256Bytes :: ByteString -> ByteString -> ByteString
+foreign import go "rt_hmacSha512Bytes" hmacSha512Bytes :: ByteString -> ByteString -> ByteString
+
+-- Whether two hashes are the same text, in a time that does not depend on
+-- where they differ.
+foreign import go "rt_sameHash" sameHash :: String -> String -> Bool

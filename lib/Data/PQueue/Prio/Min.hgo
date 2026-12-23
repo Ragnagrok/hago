@@ -1,0 +1,162 @@
+-- Priority queues: values with a key each, of which the least is taken
+-- first, as in Haskell's pqueue. What is next for an algorithm that goes by
+-- distance or by time (Dijkstra's, a simulation of events), where a
+-- Data.Map would keep in order what only has to give its least. Import it
+-- qualified: import qualified Data.PQueue.Prio.Min as Queue.
+--
+-- There may be several values with the same key, and which of them comes
+-- first is not said. For the largest key first, the keys are Down k (in
+-- Data.Ord).
+--
+-- A queue is a pairing heap (Fredman, Sedgewick, Sleator and Tarjan, 1986),
+-- a tree whose root is the least: insert, union and getMin take constant
+-- time, and deleteMin a time logarithmic in the size, on average over a
+-- series of them each on the queue that the one before left.
+module Data.PQueue.Prio.Min
+  ( MinPQueue, empty, singleton, fromList, insert, union, unions
+  , null, size, getMin, deleteMin, minView, minViewWithKey
+  , toAscList, toList, keys, elems, map, mapWithKey, filter, filterWithKey
+  ) where
+
+import Prelude hiding (filter, map, null, toList)
+import qualified Prelude
+
+-- How many it has, and the tree.
+data MinPQueue k a = MinPQueue Int (Tree k a)
+
+-- A key that is no more than any below it, its value, the first of the
+-- trees below it, and the next of the trees beside it.
+data Tree k a = Leaf | Tree k a (Tree k a) (Tree k a)
+
+instance (Ord k, Show k, Show a) => Show (MinPQueue k a) where
+  showsPrec d q = let s = "fromList " ++ show (toAscList q) in if d > 10 then "(" ++ s ++ ")" else s
+
+-- With the same keys and values, whatever the order they were put in: the
+-- values of a key must come in the same order.
+instance (Ord k, Eq a) => Eq (MinPQueue k a) where
+  a == b = size a == size b && toAscList a == toAscList b
+
+instance Ord k => Semigroup (MinPQueue k a) where
+  a <> b = union a b
+
+instance Ord k => Monoid (MinPQueue k a) where
+  mempty = empty
+
+instance Functor (MinPQueue k) where
+  fmap f q = map f q
+
+empty :: MinPQueue k a
+empty = MinPQueue 0 Leaf
+
+singleton :: k -> a -> MinPQueue k a
+singleton k x = MinPQueue 1 (Tree k x Leaf Leaf)
+
+fromList :: Ord k => [(k, a)] -> MinPQueue k a
+fromList kxs = foldl (\q (k, x) -> insert k x q) empty kxs
+
+insert :: Ord k => k -> a -> MinPQueue k a -> MinPQueue k a
+insert k x (MinPQueue n t) = MinPQueue (n + 1) (link (Tree k x Leaf Leaf) t)
+
+union :: Ord k => MinPQueue k a -> MinPQueue k a -> MinPQueue k a
+union (MinPQueue n a) (MinPQueue m b) = MinPQueue (n + m) (link a b)
+
+unions :: Ord k => [MinPQueue k a] -> MinPQueue k a
+unions qs = foldl union empty qs
+
+null :: MinPQueue k a -> Bool
+null (MinPQueue n _) = n == 0
+
+size :: MinPQueue k a -> Int
+size (MinPQueue n _) = n
+
+-- The least key and its value, which stay in the queue.
+getMin :: MinPQueue k a -> Maybe (k, a)
+getMin (MinPQueue _ t) = case t of
+  Leaf -> Nothing
+  Tree k x _ _ -> Just (k, x)
+
+-- Without the least; an empty one stays empty.
+deleteMin :: Ord k => MinPQueue k a -> MinPQueue k a
+deleteMin (MinPQueue n t) = case t of
+  Leaf -> empty
+  Tree _ _ below _ -> MinPQueue (n - 1) (merged below)
+
+-- The value of the least key, and the queue without it.
+minView :: Ord k => MinPQueue k a -> Maybe (a, MinPQueue k a)
+minView (MinPQueue n t) = case t of
+  Leaf -> Nothing
+  Tree _ x below _ -> Just (x, MinPQueue (n - 1) (merged below))
+
+-- The least key and its value, and the queue without them.
+minViewWithKey :: Ord k => MinPQueue k a -> Maybe ((k, a), MinPQueue k a)
+minViewWithKey (MinPQueue n t) = case t of
+  Leaf -> Nothing
+  Tree k x below _ -> Just ((k, x), MinPQueue (n - 1) (merged below))
+
+-- Two trees as one, whatever is beside them, which is left out: the one
+-- with the larger key goes first below the other.
+link :: Ord k => Tree k a -> Tree k a -> Tree k a
+link Leaf b = b
+link a Leaf = a
+link (Tree k x below _) (Tree k' x' below' _)
+  | k <= k' = Tree k x (Tree k' x' below' below) Leaf
+  | otherwise = Tree k' x' (Tree k x below below') Leaf
+
+-- The trees that are beside one another, as one: each with the next, and
+-- then those from the last to the first. In two loops, as there may be as
+-- many as the queue has.
+merged :: Ord k => Tree k a -> Tree k a
+merged trees = pairs trees Leaf
+  where
+    pairs t done = case t of
+      Leaf -> total done Leaf
+      Tree k x below Leaf -> total done (Tree k x below Leaf)
+      Tree k x below (Tree k' x' below' rest)
+        | k <= k' -> pairs rest (Tree k x (Tree k' x' below' below) done)
+        | otherwise -> pairs rest (Tree k' x' (Tree k x below below') done)
+    total t acc = case t of
+      Leaf -> acc
+      Tree _ _ _ rest -> total rest (link t acc)
+
+-- By increasing key: each is taken when the list is asked for it, so the
+-- first n cost no more than n deleteMin.
+toAscList :: Ord k => MinPQueue k a -> [(k, a)]
+toAscList q = case minViewWithKey q of
+  Nothing -> []
+  Just (kx, rest) -> kx : toAscList rest
+
+-- In no order, in a time linear in the size.
+toList :: MinPQueue k a -> [(k, a)]
+toList q = foldTree (\k x rest -> (k, x) : rest) [] q
+
+keys :: MinPQueue k a -> [k]
+keys q = Prelude.map fst (toList q)
+
+elems :: MinPQueue k a -> [a]
+elems q = Prelude.map snd (toList q)
+
+map :: (a -> b) -> MinPQueue k a -> MinPQueue k b
+map f q = mapWithKey (\_ x -> f x) q
+
+mapWithKey :: (k -> a -> b) -> MinPQueue k a -> MinPQueue k b
+mapWithKey f (MinPQueue n t) = MinPQueue n (go t)
+  where
+    go tree = case tree of
+      Leaf -> Leaf
+      Tree k x below rest -> Tree k (f k x) (go below) (go rest)
+
+filter :: Ord k => (a -> Bool) -> MinPQueue k a -> MinPQueue k a
+filter p q = filterWithKey (\_ x -> p x) q
+
+filterWithKey :: Ord k => (k -> a -> Bool) -> MinPQueue k a -> MinPQueue k a
+filterWithKey p q = foldTree (\k x rest -> if p k x then insert k x rest else rest) empty q
+
+-- Every key and value, in no order; the trees still to be seen are in a
+-- list, as they may be as deep as the queue has values.
+foldTree :: (k -> a -> b -> b) -> b -> MinPQueue k a -> b
+foldTree f z (MinPQueue _ tree) = go [tree] z
+  where
+    go trees acc = case trees of
+      [] -> acc
+      Leaf : rest -> go rest acc
+      Tree k x below beside : rest -> go (below : beside : rest) (f k x acc)

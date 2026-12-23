@@ -72,6 +72,7 @@ write instead: believe its hint. Write the whole program and its tests, and then
     for keys `Int`, `Char`, `String`, `Bool` and tuples of them.
   - A long loop that keeps nothing: `Data.Iter` (`range 1 n`, `map`, `filter`, `foldl`, `sum`) makes no list.
   - `Data.Map` and `Data.Set` are for what stays sorted, or is a value from one step to the next, as the state of a program.
+    With thousands of keys and no order needed, `Data.HashMap.Strict` looks up two to five times as fast.
 - `\case`, `LambdaCase`, tuple sections, `forall`, GADTs and existentials are on, with no pragma. There are no
   type families, no Template Haskell, no `Data.Text`: `String` is as compact.
 - `div`, `mod` and `(/)` by zero: an integer's fails the program (`divMaybe` gives a `Maybe`), and a `Double`'s is
