@@ -2073,6 +2073,14 @@ What does:
   `-d=checkptr`: `bench/interp-value.hgo` 0.332 to 0.299 s, the same memory; `examples/json.hgo`
   on 3.7 MB the same time, 104 to 96 MB. Not worth the compiler's unsafe code for now: every
   place that makes, compares or passes as `any` a sum of several constructors would change.
+- [x] **`unwords` and `unlines` of a list written out are its elements joined with `++`**
+      (2026-12-23), each in a let of its own, checked as a `String` where it is written: no
+      list, and no tail that waits. `unwords [show i, "ana", "placed", show (i * 3)]` three
+      million times, 0.82 to 0.22 s, as written with `++`; the five sessions of the shop that
+      Opus wrote, on 40,000 commands, 1.36 to 0.81 and 0.93 s, the same output. A third of its
+      time was one `unwords` of four words for each order (`writtenList`, `joinedWith` in
+      `Typecheck.hs`). Agents write `unwords [..]` and `unlines [..]` some 75 times in 34,000
+      lines of the benchmarks.
 - **Cells taken from blocks of 64,** over the cell of one object: tried by hand (2026-12-23) on
   every cell of the Go of two programs, which printed the same: `bench/lazy-lists.hgo` 0.454 to
   0.445 s and `examples/json.hgo` 0.222 to 0.210 s, the same memory. Not worth it: the

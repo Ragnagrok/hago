@@ -649,6 +649,13 @@ inferApp env expected e = do
     (EVar "$", g : x : rest) | not (S.member "$" (envLocal env)) -> inferApp env expected (foldl EApp (EApp g x) rest)
     -- and so is x |> f, which fusion and inlining then see as a call
     (EVar "|>", x : g : rest) | not (S.member "|>" (envLocal env)) -> inferApp env expected (foldl EApp (EApp g x) rest)
+    -- unwords and unlines of a list written out are its elements joined
+    -- with ++, which makes no list: four times as fast, and the same, since
+    -- they compute every element, in order
+    (EVar n, [lst]) | n `elem` ["unwords", "unlines"], not (S.member n (envLocal env)), not (S.member "++" (envLocal env))
+                    , Just items@(_ : _) <- writtenList lst -> do
+        k <- next
+        infer env (joinedWith ("%join" ++ show k ++ "_") (if n == "unwords" then " " else "\n") (n == "unlines") items)
     -- error "..." says where it is written, which a failure reports
     -- and so does Debug.Trace's todo, an error that says TODO:
     (EVar n, msg : rest) | n `elem` ["error", todoName], not (S.member n (envLocal env)), Just (file, line, col) <- firstLoc f -> do
@@ -744,6 +751,33 @@ stringInstead n m
       [ "uncons", "null", "length", "elem", "isPrefixOf", "isSuffixOf", "isInfixOf", "stripPrefix", "stripSuffix"
       , "reverse", "replicate", "span", "break", "takeWhile", "dropWhile", "dropWhileEnd", "take", "drop"
       , "map", "filter", "any", "all" ]
+
+-- | The elements of a list written out, [a, b, c], or of one written with
+-- (:) down to [].
+writtenList :: Expr -> Maybe [Expr]
+writtenList e = case unLoc e of
+  ECon "[]" -> Just []
+  EApp f t | EApp c x <- unLoc f, ECon ":" <- unLoc c -> (x :) <$> writtenList t
+  _ -> Nothing
+
+-- | Strings joined with a separator between them, and after the last one too
+-- if it ends them, as unlines does: a let of each element, in order, checked
+-- as a String where it is written, and then the joins of the names, so that
+-- an error in an element is of the element and not of a ++ nobody wrote.
+joinedWith :: String -> String -> Bool -> [Expr] -> Expr
+joinedWith prefix sep ends items = foldr bind (go names) (zip names items)
+  where
+    names = [prefix ++ show i | i <- [0 .. length items - 1]]
+    bind (v, x) body = ELet [DBind v [Clause [] (Rhs [(Nothing, asString x)] [])]] body
+    go = \case
+      [v] | ends -> plus (EVar v) (ELit (LStr sep))
+          | otherwise -> EVar v
+      v : rest -> plus (EVar v) (plus (ELit (LStr sep)) (go rest))
+      [] -> ELit (LStr "")
+    plus a b = EApp (EApp (EVar "++") a) b
+    asString x = case x of
+      ELoc l inner -> ELoc l (EAnn inner (STCon "String" []))
+      _ -> EAnn x (STCon "String" [])
 
 -- | A use of Debug.Trace, outside it, kept for the warning that it is left
 -- in the program.
