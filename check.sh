@@ -333,6 +333,9 @@ formatted() {
   elif ! "$hago" fmt --check "$copy" >/dev/null; then
     echo "FAIL hago fmt $f is not the same when run again"
   fi
+  # a comment with no code after it stays where it is
+  printf '\n-- the end\n' >> "$copy"
+  timeout 20 "$hago" fmt --check "$copy" >/dev/null || echo "FAIL hago fmt $f with a comment at its end"
 }
 export -f formatted
 each formatted $(find examples lib prelude packages -name '*.hgo' | sort) \

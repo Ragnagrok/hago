@@ -391,7 +391,7 @@ endersOf env laid b =
 -- it if it was there, or else of the one before it if it was there, or as
 -- far as the one after it moved.
 commentIndent :: Env -> Laid -> Int -> Int -> Int
-commentIndent env laid n col = case (codeLine [n + 1 ..], codeLine [n - 1, n - 2 .. 1]) of
+commentIndent env laid n col = case (codeLine [n + 1 .. maybe n fst (M.lookupMax (eLines env))], codeLine [n - 1, n - 2 .. 1]) of
   (Just (after, c), _) | c == col -> indentOf env laid after
   (_, Just (before, c)) | c == col -> M.findWithDefault c before (lIndent laid)
   (Just (after, c), _) -> max 1 (col + indentOf env laid after - c)
