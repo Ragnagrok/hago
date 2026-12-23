@@ -167,6 +167,13 @@ listsWhatIsAdded ns = length (filter isBook (lines (run (unlines (["book " ++ sh
     isBook l = not (S.isPrefixOf "error" l)
 ```
 
+## What is fast
+
+What comes from Go, where it fits: `Data.Json` for JSON (seven times a parser of one's own); `Data.Vector`, and an
+`STVector` or `IOVector` of `Data.Vector.Mutable` changed in place, for an array (the primes up to ten million, 0.03 s as
+in Go, 2.3 s in a `Data.Map`); `Data.HashTable` in IO or ST for counting; `Data.Iter` for a long loop that keeps nothing.
+`Data.Map` is for what stays sorted, or is the state from one step to the next.
+
 ## What costs a turn
 
 - **Only what a test module exports is run, and only if it is a `Property` or a function to one.** A test of type `Bool` is not

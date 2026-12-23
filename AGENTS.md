@@ -62,6 +62,16 @@ write instead: believe its hint. Write the whole program and its tests, and then
   lines answers 140,000 commands in a second. `Data.Map` and `Data.Set` take a logarithm, `Data.String` slices without
   copying, and `unlines`, `concat`, `foldl` and `mapAccumL` take one pass. A list is linked: `xs ++ [x]`, `length xs` and
   `xs !! n` walk it, and `Data.Sequence` or a `Data.Map` keeps many in order.
+- **What comes from Go is the fast way, where it fits:**
+  - JSON: `Data.Json` (`decode`, `encode`, `deriving (FromJson, ToJson)`) is Go's `encoding/json`, seven times as fast as a
+    parser of one's own.
+  - An array read by its index: `Data.Vector` (`generate`, `!?`); one changed in place, an `STVector` in `runST` or an
+    `IOVector` (`Data.Vector.Mutable`: `replicate`, `read`, `write`, `modify`, `freeze`). The primes up to ten million take
+    0.03 s so, as in Go, and 2.3 s in a `Data.Map`.
+  - Counting, or a table that only IO or ST changes: `Data.HashTable` (`new`, `insertWith`, `lookup`, `toList`), a Go map,
+    for keys `Int`, `Char`, `String`, `Bool` and tuples of them.
+  - A long loop that keeps nothing: `Data.Iter` (`range 1 n`, `map`, `filter`, `foldl`, `sum`) makes no list.
+  - `Data.Map` and `Data.Set` are for what stays sorted, or is a value from one step to the next, as the state of a program.
 - `\case`, `LambdaCase`, tuple sections, `forall`, GADTs and existentials are on, with no pragma. There are no
   type families, no Template Haskell, no `Data.Text`: `String` is as compact.
 - `div`, `mod` and `(/)` by zero: an integer's fails the program (`divMaybe` gives a `Maybe`), and a `Double`'s is
