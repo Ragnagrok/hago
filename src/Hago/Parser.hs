@@ -6,7 +6,8 @@
 module Hago.Parser (parseModule, resolveFixity, fixityConflict, fixitiesOf) where
 
 import Control.Monad
-import Data.Data (Data, gmapQ, gmapQr)
+import Data.Char (toUpper)
+import Data.Data (Data, gmapQr)
 import Data.Typeable (cast)
 import Data.List (dropWhileEnd, groupBy, nub)
 import qualified Data.Map as M
@@ -260,9 +261,29 @@ pModule = do
     [] -> pure ()
   endOfInput
   let (name, exports, l) = maybe ("Main", Nothing, (file, 1, 1)) id header
-  pure (Module name exports [i | Left i <- items] (groupClauses (concat [d | Right d <- items])) l)
+  pure (Module name exports [i | Left i <- items] (withExports (groupClauses (concat [d | Right d <- items]))) l)
   where
     isDecl = either (const False) (const True)
+
+-- | What a module exports to Go (foreign export go), as declarations that say
+-- the same, so that they are renamed and checked as any other: a function of
+-- Go's for each, to which the Hago one is given, and a list of those calls,
+-- which is what a library runs of the module, in place of main. Code
+-- generation makes a Go function of each (see 'Hago.CodeGen.genExport').
+withExports :: [Decl] -> [Decl]
+withExports ds = case [(l, g, n, t) | DExport l g n t <- ds] of
+  [] -> ds
+  es@((l0, _, _, _) : _) -> [d | d <- ds, not (isExport d)]
+    ++ [DForeign False (exportSymbol ++ g) (called g) (STFun t action) | (_, g, _, t) <- es]
+    ++ [ DSig l0 [exportsName] [] (STCon "[]" [action])
+       , DBind exportsName [Clause [] (Rhs [(Nothing, foldr cons (ECon "[]") es)] [])] ]
+  where
+    isExport = \case
+      DExport {} -> True
+      _ -> False
+    action = STCon "IO" [STCon "()" []]
+    called g = "export " ++ g
+    cons (l, g, n, _) rest = EApp (EApp (ECon ":") (ELoc l (EApp (EVar (called g)) (ELoc l (EVar n))))) rest
 
 exportItem :: Parser Item
 exportItem = (IModule <$> (key "module" *> conId)) <|> item
@@ -567,7 +588,25 @@ lazyField = \case
 foreignDecl :: Parser Decl
 foreignDecl = do
   l <- here
-  key "foreign" >> key "import"
+  key "foreign"
+  -- foreign export go "Total" total :: ... (see withExports)
+  (exporting *> foreignExport l) <|> foreignImport l
+  where
+    exporting = tokEq (TVarId "export")
+
+foreignExport :: Loc -> Parser Decl
+foreignExport l = do
+  lang <- varId
+  unless (lang == "go") (fail "only `foreign export go` is supported")
+  sym <- optionMaybe (satisfyT (\t -> case t of TStr s -> Just s; _ -> Nothing))
+  name <- var
+  key "::"
+  let goName = fromMaybe (map toUpper (take 1 name) ++ drop 1 name) sym
+  DExport l goName name <$> pType
+
+foreignImport :: Loc -> Parser Decl
+foreignImport l = do
+  key "import"
   lang <- varId
   unless (lang == "go") (fail "only `foreign import go` is supported")
   isType <- option False (True <$ key "type")

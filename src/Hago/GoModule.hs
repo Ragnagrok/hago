@@ -222,11 +222,11 @@ goBuild root file exe flags = case root of
 --
 -- The form of hago's profile is Go's own, which another version may change:
 -- then the program is built again without it.
-goBuildFast :: Maybe FilePath -> FilePath -> B.ByteString -> FilePath -> Maybe FilePath -> IO ExitCode
-goBuildFast root file go exe given = do
+goBuildFast :: Maybe FilePath -> [String] -> FilePath -> B.ByteString -> FilePath -> Maybe FilePath -> IO ExitCode
+goBuildFast root own file go exe given = do
   goflags <- fromMaybe "" <$> lookupEnv "GOFLAGS"
   let calls = takeDirectory file </> "calls.pgo"
-      build flags = goBuild root file exe flags >>= \command ->
+      build flags = goBuild root file exe (own ++ flags) >>= \command ->
         withCreateProcess command {std_err = CreatePipe} $ \_ _ err h -> do
           told <- maybe (pure False) (echoing False) err
           (,) told <$> waitForProcess h

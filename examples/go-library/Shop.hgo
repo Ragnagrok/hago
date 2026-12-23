@@ -1,0 +1,71 @@
+-- A module whose functions are for a Go program, main.go.
+module Shop where
+
+import Control.Concurrent.Async (mapConcurrently)
+import qualified Data.ByteString as B
+import Data.ByteString (ByteString)
+import qualified Data.Map as Map
+import qualified Data.String as S
+import Data.Word (Word8)
+
+foreign export go "Total" total :: Int -> String -> Double
+foreign export go "Price" price :: String -> Maybe Int
+foreign export go "Parse" parse :: String -> Either String [Int]
+foreign export go "Check" check :: Int -> Either String ()
+foreign export go "Halves" halves :: [Int] -> ([Int], [Int])
+foreign export go "Greet" greet :: String -> IO ()
+foreign export go "Squares" squares :: [Int] -> IO [Int]
+foreign export go "Shout" shout :: ByteString -> String
+foreign export go "Sum" sum :: [Word8] -> Word8
+foreign export go "Added" added :: [Int] -> Int
+foreign export go version :: String
+foreign export go first :: [Int] -> Int
+foreign export go big :: Int -> Integer
+foreign export go initial :: String -> Char
+
+prices :: Map.Map String Int
+prices = Map.fromList [("apple", 3), ("pear", 5)]
+
+price :: String -> Maybe Int
+price what = Map.lookup what prices
+
+total :: Int -> String -> Double
+total n what = fromIntegral (n * Map.findWithDefault 0 what prices)
+
+parse :: String -> Either String [Int]
+parse line = case mapM read (words line) of
+  Nothing -> Left ("not numbers: " ++ line)
+  Just ns -> Right ns
+
+check :: Int -> Either String ()
+check n
+  | n > 0 = Right ()
+  | otherwise = Left "it must be positive"
+
+halves :: [a] -> ([a], [a])
+halves xs = splitAt (length xs `div` 2) xs
+
+greet :: String -> IO ()
+greet who = putStrLn ("Hello, " ++ who)
+
+squares :: [Int] -> IO [Int]
+squares = mapConcurrently (\x -> pure (x * x))
+
+shout :: ByteString -> String
+shout bytes = S.toUpper (B.decodeUtf8Lenient bytes)
+
+version :: String
+version = "1.0"
+
+first :: [a] -> a
+first (x : _) = x
+first [] = error "an empty list"
+
+big :: Int -> Integer
+big n = product [1 .. toInteger n]
+
+initial :: String -> Char
+initial s = maybe ' ' fst (S.uncons s)
+
+added :: [Int] -> Int
+added xs = let Sum n = foldMap Sum xs in n

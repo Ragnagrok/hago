@@ -75,6 +75,8 @@ added since, what fits a strict language compiled by specialisation.
 - `foreign import go`, and `foreign import go type` ([Calling Go](guide/12-calling-go.md)); and
   `foreign import go embed`, which puts files in the program, as Go's `//go:embed`
   ([Files inside the program](guide/12-calling-go.md#files-inside-the-program)).
+- `foreign export go`, which makes a Go package of a module, or a WebAssembly module
+  ([A Go package written in Hago](guide/12-calling-go.md#a-go-package-written-in-hago)).
 - Threads, MVars, Go's channels and `select`, `async`, and `parMap`; and cancellation through
   Go's `context`: what loses a `race` or takes longer than its `timeout` stops where it waits
   ([Concurrency](guide/14-concurrency.md)).
@@ -118,7 +120,6 @@ added since, what fits a strict language compiled by specialisation.
 
 For later ([the comparison](compare.md) says what each would take):
 
-- **Go:** `foreign export`, to use Hago as a Go library and through `go:wasmexport`.
 - **Library:** `uuid`, once the oldest Go supported has it (1.27).
 
 ## Limits of what there is

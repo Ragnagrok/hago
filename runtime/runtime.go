@@ -279,6 +279,31 @@ func rt_calledBack() {
 	panic(rt_placed(r))
 }
 
+// What a function exported to Go runs (foreign export go). A failure in it is
+// a panic, as one of Go's own library's is, with an error that says it and
+// where it was; exitWith ends the program, as os.Exit does.
+func rt_exported[T any](body func() T) T {
+	defer func() {
+		switch r := rt_placed(recover()).(type) {
+		case nil:
+		case rt_exit:
+			rt_end(r)
+		case rt_failure:
+			at := ""
+			if r.at != "" {
+				at = " (at " + r.at + ")"
+			}
+			if err, ok := r.value.(error); ok {
+				panic(rt_fmt.Errorf("%w%s", err, at))
+			}
+			panic(rt_errors.New(rt_fmt.Sprint(r.value) + at))
+		default:
+			panic(rt_errors.New(rt_fmt.Sprint(r)))
+		}
+	}()
+	return body()
+}
+
 // The failure of writing to who went away, as a server's client does when it
 // likes. It is one as any other, which try stops, but on a thread where nothing
 // does, it ends the thread and not the program: or whoever is connected could
@@ -322,11 +347,12 @@ func rt_placed(r any) any {
 // Whether this goroutine is main's or a thread's: what it started from. One
 // of net/http's is a thread while it answers a request (lib_http_server.go).
 func rt_startedByHago() bool {
-	return rt_onStack("main.main", "main.init", "main.rt_runThread", "main.rt_httpHandle")
+	return rt_onStack("main", "init", "rt_runThread", "rt_httpHandle", "rt_exported")
 }
 
-// Whether one of these functions is running below on this goroutine. Not a
-// closure made in one, as main.main.func1, which Go may call from another.
+// Whether one of these functions, of the package this is in, is running below
+// on this goroutine. Not a closure made in one, as main.main.func1, which Go
+// may call from another.
 func rt_onStack(names ...string) bool {
 	pcs := make([]uintptr, 256)
 	n := rt_runtime.Callers(0, pcs)
@@ -335,11 +361,15 @@ func rt_onStack(names ...string) bool {
 		n = rt_runtime.Callers(0, pcs)
 	}
 	frames := rt_runtime.CallersFrames(pcs[:n])
+	pkg := ""
 	for {
 		f, more := frames.Next()
+		if p, ok := rt_strings.CutSuffix(f.Function, "rt_onStack"); ok && pkg == "" {
+			pkg = p
+		}
 		// generic, or one of several init
 		name := rt_strings.TrimRight(rt_strings.TrimSuffix(f.Function, "[...]"), ".0123456789")
-		if rt_slices.Contains(names, name) {
+		if name, ok := rt_strings.CutPrefix(name, pkg); ok && pkg != "" && rt_slices.Contains(names, name) {
 			return true
 		}
 		if !more {

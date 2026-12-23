@@ -160,6 +160,12 @@ data ConDecl = ConDecl Name [(Bool, SType)] [Name]
 data Assoc = AssocL | AssocR | AssocN
   deriving (Eq, Show, Data)
 
+-- | What starts the symbol of the Go function that stands for one exported
+-- (Go's name follows), and the name of the list of a module's.
+exportSymbol, exportsName :: String
+exportSymbol = "rt_export:"
+exportsName = "foreign exports"
+
 data DataDecl = DataDecl
   { ddName :: Name
   , ddParams :: [Name]
@@ -213,6 +219,7 @@ data Decl
   | DBind Name [Clause]
   | DFixity Assoc Int [Name]
   | DForeign Bool String Name SType   -- ^ sequential (see 'Hago.Core.Foreign'), Go symbol, Hago name, type
+  | DExport Loc String Name SType     -- ^ a function of Go's made of a Hago one: Go's name, Hago's, and its type there; 'withExports' takes them away
   | DEmbed Loc String Name SType      -- ^ a file inside the program: where its path is, the path, Hago name, type
   | DDeriving (Maybe Loc) Context Name SType   -- ^ deriving instance ctx => C t (StandaloneDeriving)
   | DVia Loc (Maybe Context) Name [SType] (Maybe SType)

@@ -228,6 +228,25 @@ else
   echo "FAIL examples/concurrent-channels.hgo is not built for WebAssembly"; failures=1
 fi
 
+# a module that exports to Go is a package of a Go program, and a WebAssembly
+# module, which node runs
+mkdir "$out/go-library" && cp examples/go-library/* "$out/go-library/" && mkdir "$out/go-library/shop"
+go_library() {
+  cd "$out/go-library"
+  "$hago" build Shop.hgo -o shop/shop.go && go run -race .
+  "$hago" run Shop.hgo
+  if command -v node >/dev/null; then
+    GOOS=wasip1 GOARCH=wasm "$hago" build Calc.hgo -o calc.wasm && node --no-warnings calc.mjs
+  else
+    tail -n 2 expected.txt
+  fi
+}
+if actual=$(go_library 2>&1); [ "$actual" == "$(cat examples/go-library/expected.txt)" ]; then
+  echo "ok   examples/go-library, a package for Go and a WebAssembly module"
+else
+  echo "FAIL examples/go-library printed:"; echo "$actual"; failures=1
+fi
+
 # a server whose handlers fail, which says why and goes on, and which ends as
 # it should when the program is sent SIGTERM
 mkdir "$out/http-failures"

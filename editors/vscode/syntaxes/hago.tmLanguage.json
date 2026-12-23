@@ -108,7 +108,7 @@
       }
     },
     "foreign": {
-      "begin": "^\\s*(foreign)\\s+(import)\\s+(go)\\s+(?:(embed|sequential)\\s+)?(\\\"(?:[^\\\"\\\\]|\\\\.)*\\\")\\s+([a-z_][\\w']*|\\([!#$%&*+./<=>?@\\\\^|~:\\-]+\\))\\s*(::)?",
+      "begin": "^\\s*(foreign)\\s+(import|export)\\s+(go)\\s+(?:(embed|sequential)\\s+)?(?:(\\\"(?:[^\\\"\\\\]|\\\\.)*\\\")\\s+)?([a-z_][\\w']*|\\([!#$%&*+./<=>?@\\\\^|~:\\-]+\\))\\s*(::)?",
       "beginCaptures": {
         "1": {
           "name": "keyword.other.foreign.hago"

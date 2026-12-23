@@ -1,0 +1,14 @@
+15 1.0 ñ 15511210043330985984000000
+3 true
+0 false
+[1 2 3] <nil>
+[] not numbers: 1 x
+<nil> it must be positive
+[1 2] [3 4 5]
+BYTES 2 9
+Hello, Go
+true true
+[[0 1] [1 4] [4 9] [9 16]]
+Shop.hgo has no main, so it is a library for a Go program and not a program: hago build Shop.hgo -o Shop.go writes its Go package, and with GOOS=wasip1 GOARCH=wasm hago makes a WebAssembly module of it
+3628800n 2.5 1 0
+hello from Hago

@@ -127,9 +127,9 @@ Against: used inappropriately, it can break every semantic guarantee. Concurrenc
 
 **In Hago: its own.** `foreign import go "strings.ToUpper"` does the same for Go, and better:
 `Int`, `String` and `Bool` are Go's types, so there is no marshalling and no `Ptr`. `Foreign.*`
-makes no sense. What is missing is the equivalent of `foreign export`: giving Hago functions to
-Go as an API (a package), not only as `main`. It would let Go use Hago as a library, and serve
-`go:wasmexport`.
+makes no sense. `foreign export go "Total" total :: Int -> String -> Double` gives a function to
+Go, and makes of the module a package that a Go program imports, or a WebAssembly module
+([A Go package written in Hago](guide/12-calling-go.md#a-go-package-written-in-hago)).
 
 ### Hierarchical module names
 
@@ -422,11 +422,11 @@ release notes and from `$GOROOT/api`; the newest was tested with a program on 1.
 | --- | --- | --- |
 | `//line file:line` directives | Always; relative paths in 1.27 | **Done**: every line of the Go says which definition it comes from, and each statement of a `do` its line. A failure says `at shop.hgo:12` (an `error`, with the column), and a `pprof` profile points at the `.hgo`. |
 | `//go:embed` | 1.16 | **Done**: `foreign import go embed "logo.png" logo :: ByteString`, or a `String`, or a list of paths and contents for a directory or a pattern, with Go's rules on which files. The contents go in the generated Go, so it stays one file. |
-| WebAssembly: `js/wasm`, `wasip1`, `go:wasmexport` | 1.11; 1.21; 1.24 | **Done** for programs: web pages with Vef, in Elm's style, and Hög's games, and with TinyGo, a fifth of the size ([In a browser](guide/12-calling-go.md#in-a-browser)). Hago as a module that exports functions waits for `foreign export`. |
+| WebAssembly: `js/wasm`, `wasip1`, `go:wasmexport` | 1.11; 1.21; 1.24 | **Done** for programs: web pages with Vef, in Elm's style, and Hög's games, and with TinyGo, a fifth of the size ([In a browser](guide/12-calling-go.md#in-a-browser)). And for a module that exports functions, with `foreign export go` and `GOOS=wasip1` ([A WebAssembly module](guide/12-calling-go.md#a-webassembly-module)). |
 | 47 platforms with `GOOS`/`GOARCH` | — | Cross compiling as it is: the variables, given to `hago build`, or to `go build` on the Go it writes. A `--target` of `hago build` would add nothing (decided 2026-12-16). |
 | `go fix` with modernisers | 1.26 | Run on the generated Go, it points out old constructions (a lint of the generator). |
 | `tool` and `toolchain` directives in `go.mod` | 1.24; 1.21 | A Hago project with a `go.mod` could fix the version of Go and bring `hago` as a tool. |
-| `c-shared`, `c-archive` | — | A Hago library usable from C, if there were a `foreign export`. |
+| `c-shared`, `c-archive` | — | A Hago library usable from C: a Go program that imports the package of a `foreign export go` can have cgo's `//export` today. |
 
 ## Libraries: from Haskell to Go
 

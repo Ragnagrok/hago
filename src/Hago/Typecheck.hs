@@ -7,7 +7,7 @@
 -- where a @t@ is expected is forced. Constraints become dictionaries.
 module Hago.Typecheck (Checked (..), typecheckModule, programOf, primSchemes, pretty, instanceText, overlappingHeads) where
 
-import Data.Char (isAlphaNum, isUpper)
+import Data.Char (isAlphaNum, isAscii, isDigit, isUpper)
 import Hago.Suggest (didYouMean)
 import Data.Data (Data, cast, gmapQ)
 import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe)
@@ -17,7 +17,7 @@ import Control.Monad.Except (catchError, throwError)
 import Control.Monad.State
 import Data.Graph (SCC (..), flattenSCC, flattenSCCs, stronglyConnComp)
 import qualified Data.IntMap as IM
-import Data.List (intercalate, isPrefixOf, nub, sortOn, zip4, (\\))
+import Data.List (intercalate, isInfixOf, isPrefixOf, nub, sortOn, stripPrefix, zip4, (\\))
 import qualified Data.List as L
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -1808,6 +1808,42 @@ programOf ck = Program
   , progCopies = M.empty
   }
 
+-- | Whether Go can have a function of this name and type: its arguments and
+-- results are types that Go has too, or slices of them.
+exportable :: M.Map Name DataInfo -> String -> Type -> TC ()
+exportable datas g t = do
+  unless (goName g) $
+    throw ("Go exports a name that starts with a capital letter, with letters and digits, and " ++ show g ++ " is not one: foreign export go \"Total\" total :: ...")
+  when (g `elem` ["List", "Cons", "IO", "IOStep"] || M.member g datas && g `notElem` monoidTypes || M.member g builtinData || take 3 g == "Tup" && all isDigit (drop 3 g)) $
+    throw ("the Go that hago writes has a type " ++ g ++ " already: export the function with another name")
+  mapM_ (\p -> unless (slice p) (no "takes" p)) ps
+  unless (result r') (no "gives" r')
+  where
+    (ps, r) = splitFun (arrows t) t
+    r' = case r of
+      TCon "IO" [x] -> x
+      x -> x
+    goName = \case
+      c : cs -> isUpper c && isAscii c && all (\x -> isAlphaNum x && isAscii x) cs
+      [] -> False
+    one = \case
+      TCon c [] | c `elem` ["Int", "Integer", "Double", "Bool", "Char", "String"] -> True
+      TCon c _ | Just di <- M.lookup c datas, Just s <- diForeign di -> not ("rt_" `isInfixOf` s)
+      _ -> False
+    slice = \case
+      TCon "[]" [x] -> one x
+      x -> one x
+    result = \case
+      TCon "()" [] -> True
+      TCon "Maybe" [x] -> slice x
+      TCon "Either" [TCon "String" [], x] -> x == TCon "()" [] || slice x
+      TCon c xs | Just _ <- tupleArity c -> all slice xs
+      x -> slice x
+    no does x = throw ("Go cannot have " ++ g ++ ", which " ++ does ++ " " ++ prettyAtom x
+      ++ "\n\nWhat goes to Go and comes from it is an Int, Integer, Double, Bool, Char or String, a number of Data.Int or Data.Word, a ByteString, \
+         \another type of Go's (foreign import go type), or a list of these, which is a slice; and a result can be a tuple, several results; \
+         \a Maybe, one and a bool; or an Either String, one and an error. For anything else, a String that Data.Json writes and reads.")
+
 builtinData :: M.Map Name DataInfo
 builtinData = M.fromList [("[]", DataInfo ["a"] [0] ["[]", ":"] False Nothing), ("Bool", DataInfo [] [] ["False", "True"] False Nothing)]
 
@@ -2081,8 +2117,22 @@ tcModule interactive modName' opened before ds = do
               ++ (if isKey env0 vs field then " unless the instance says so: write instance " ++ context ++ "Key " ++ prettyAtom (TCon n args) else ""))
         _ -> pure ()
   -- foreign imports, signatures and bindings
+  -- where each foreign export is (see 'Hago.Parser.withExports')
+  let exportLocs = M.fromList [(v, l) | DBind _ cs <- ds, ELoc l (EApp (EVar v) (ELoc _ (EVar _))) <- exportCalls cs]
+      exportCalls cs = concat [spine e | Clause [] (Rhs [(_, e)] []) <- cs]
+      spine = \case
+        ELoc _ e -> spine e
+        EApp (EApp (ECon ":") e) rest -> e : spine rest
+        _ -> []
   foreigns <- forM [(q, s, n, st) | DForeign q s n st <- ds] $ \(q, s, n, st) -> withCtx n $ do
     t <- fromSType env0 (rigid st) st
+    case (stripPrefix exportSymbol s, t) of
+      (Just g, TFun what _) -> atLoc (M.lookup n exportLocs) $ do
+        when (modName' == "Main") $
+          throw "Main is a program, which nothing in Go can import: what is exported to Go goes in a module with a name of its own, which is a Go package then"
+        when (length [() | DForeign _ s' _ _ <- ds, s' == s] > 1) $ throw (g ++ " is exported twice")
+        exportable (M.union dataInfos (ckData before)) g what
+      _ -> pure ()
     pure (n, (Forall (stypeVars st) [] t, Foreign s (stypeVars st) t (arrows t) q Nothing))
   embeds <- forM [(l, p, n, st) | DEmbed l p n st <- ds] $ \(l, p, n, st) -> withLoc l $ withCtx n $ do
     t <- fromSType env0 (rigid st) st

@@ -461,7 +461,7 @@ func (s *rt_scope) stop() {
 // --- for TinyGo: goroutine_tinygo.go, in thread ---
 
 func rt_inThread() bool {
-	return !rt_calledByGo || rt_startedByHago() || rt_onStack("main.rt_under", "main.rt_together")
+	return !rt_calledByGo || rt_startedByHago() || rt_onStack("rt_under", "rt_together")
 }
 
 // --- the same for both ---

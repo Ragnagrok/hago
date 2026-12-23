@@ -1,0 +1,7 @@
+-- expects: the Go that hago writes has a type Maybe already
+module Exports where
+
+foreign export go "Maybe" f :: Int -> Int
+
+f :: Int -> Int
+f = id

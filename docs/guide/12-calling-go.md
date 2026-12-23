@@ -110,6 +110,78 @@ writes Go, building it is up to you. A [package](08-modules-and-packages.md#pack
 own, which its modules import by the package's module path (`hago.test/shapes/glue.Distance` in
 [`packages/shapes/`](https://github.com/Ragnagrok/hago/tree/main/packages/shapes)).
 
+## A Go package written in Hago
+
+A module can give functions to Go, and is then a Go package:
+
+```haskell
+module Shop where
+
+import qualified Data.Map as Map
+
+foreign export go "Total" total :: Int -> String -> Double
+foreign export go "Price" price :: String -> Maybe Int
+foreign export go "Parse" parse :: String -> Either String [Int]
+
+prices :: Map.Map String Int
+prices = Map.fromList [("apple", 3), ("pear", 5)]
+
+price :: String -> Maybe Int
+price what = Map.lookup what prices
+
+total :: Int -> String -> Double
+total n what = fromIntegral (n * Map.findWithDefault 0 what prices)
+
+parse :: String -> Either String [Int]
+parse line = case mapM read (words line) of
+  Nothing -> Left ("not numbers: " ++ line)
+  Just ns -> Right ns
+```
+
+`hago build Shop.hgo -o shop/shop.go` writes `package shop`, the module's name in small letters, with
+what it uses of Hago's library inside, and a Go program imports it as any other package of its module:
+
+```go
+fmt.Println(shop.Total(3, "pear")) // 15
+price, ok := shop.Price("fig")     // 0 false
+ns, err := shop.Parse("1 2 x")     // [] not numbers: 1 2 x
+```
+
+The function's type in Go comes from the one it is given there, which may be less general than its own:
+
+| Hago | Go |
+| --- | --- |
+| `Int`, `Double`, `Bool`, `Char`, `String` | `int`, `float64`, `bool`, `rune`, `string` |
+| `Integer`, `Word8`, `Int64`, `ByteString`… | `*big.Int`, `uint8`, `int64`, `[]byte`…; and a type of `foreign import go type` |
+| `[a]` | `[]a`, which is copied |
+| `(a, b)`, as a result | two results |
+| `Maybe a`, as a result | `(a, bool)` |
+| `Either String a`, as a result | `(a, error)`, or an `error` for `Either String ()` |
+| `IO a`, as a result | what the action gives, when it is called |
+
+Other types stay in Hago: a `String` with `Data.Json` takes a record from one side to the other.
+Without a name between quotes, it is the function's with a capital: `foreign export go total` is
+`Total`. A failure is a panic whose value is an `error`, with the place in the `.hgo`. The functions
+can be called from several goroutines, and may start threads. Two packages made so are two programs'
+worth of Hago, which share nothing: to export from several modules, import them in one that does.
+
+`//go:generate hago build Shop.hgo -o shop/shop.go` in the Go program keeps the package up to date
+with `go generate`.
+
+### A WebAssembly module
+
+The same module, compiled for `wasip1`, is a WebAssembly module whose exports are those functions
+(Go's `//go:wasmexport`), for a program in any language that runs one, as a plugin:
+
+```sh
+GOOS=wasip1 GOARCH=wasm hago build Shop.hgo -o shop.wasm
+```
+
+It is a reactor: the host calls `_initialize` once and then what it likes. WebAssembly knows only
+numbers, so a function takes and gives an `Int` (64 bits), a `Double`, a `Bool`, a `Char` or a number of
+32 or 64 bits, and can also take a `String`, which is two for the host: where it is in the memory, and
+how many bytes it has.
+
 ## Files inside the program
 
 `foreign import go embed` puts a file in the program when it is compiled, as Go's `//go:embed`

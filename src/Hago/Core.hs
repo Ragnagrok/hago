@@ -331,6 +331,11 @@ data ConInfo = ConInfo
 data DataInfo = DataInfo {diParams :: [Name], diKinds :: [Int], diCons :: [Name], diNewtype :: Bool, diForeign :: Maybe String}
   deriving (Show, Data)
 
+-- | The Prelude's types with names that a function of a Go package may well
+-- have, which are the function's then ('Hago.Driver.generateLibrary').
+monoidTypes :: [Name]
+monoidTypes = ["Sum", "Product", "All", "Any"]
+
 -- | A Go function or value. fSequential: declared @foreign import go
 -- sequential@, a promise that the Go function calls the functions it is
 -- given one at a time, never from two goroutines at once, as a game

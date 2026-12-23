@@ -23,7 +23,7 @@ import Data.Maybe (fromMaybe, listToMaybe)
 import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile, renameFile)
 import System.Environment (getArgs)
 import System.Exit
-import System.FilePath (takeBaseName, takeDirectory, takeExtension, (<.>), (</>))
+import System.FilePath (takeBaseName, takeFileName, takeDirectory, takeExtension, (<.>), (</>))
 import System.IO
 import System.IO.Error (ioeGetErrorString, ioeGetFileName)
 import System.Process (CreateProcess (..), getCurrentPid, proc, rawSystem, readCreateProcessWithExitCode, readProcessWithExitCode)
@@ -196,11 +196,18 @@ executable path file dir exe = do
   profiled <- doesFileExist profile
   let out = dir </> takeBaseName file <.> "go"
   go <- build path file out
-  case (spRoot path, importsOutside (B.unpack go)) of
+  let isLine l = any (== B.pack l) (B.lines go)
+      flags = ["-buildmode=c-shared" | any (B.pack "//go:wasmexport " `B.isPrefixOf`) (B.lines go)]
+  if not (isLine "package main") then notAProgram out else case (spRoot path, importsOutside (B.unpack go)) of
     (Nothing, pkgs@(_ : _)) -> do
       hPutStrLn stderr (needsGoMod file (takeDirectory file) pkgs)
       pure (ExitFailure 1)
-    (modRoot, _) -> goBuildFast modRoot out go exe (if profiled then Just profile else Nothing)
+    (modRoot, _) -> goBuildFast modRoot flags out go exe (if profiled then Just profile else Nothing)
+  where
+    notAProgram out = do
+      reportError (file ++ " has no main, so it is a library for a Go program and not a program: hago build "
+        ++ file ++ " -o " ++ takeFileName out ++ " writes its Go package, and with GOOS=wasip1 GOARCH=wasm hago makes a WebAssembly module of it")
+      pure (ExitFailure 1)
 
 -- | Compares the records of calls (Network.HTTP.Call) that a project has in
 -- two versions, given as 'diff's are: what stops working for a client of the

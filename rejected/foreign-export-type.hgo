@@ -1,0 +1,7 @@
+-- expects: Go cannot have F, which takes Ordering
+module Exports where
+
+foreign export go f :: Ordering -> Int
+
+f :: Ordering -> Int
+f = fromEnum

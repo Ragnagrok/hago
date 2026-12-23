@@ -1,0 +1,24 @@
+module Calc where
+
+import qualified Data.String as S
+
+foreign export go "Fact" fact :: Int -> Int
+foreign export go "Vowels" vowels :: String -> Int
+foreign export go "Half" half :: Double -> Double
+foreign export go "Even" isEven :: Int -> Bool
+foreign export go "Hello" hello :: IO ()
+
+fact :: Int -> Int
+fact n = product [1 .. n]
+
+vowels :: String -> Int
+vowels s = S.length (S.filter (\c -> S.elem c "aeiou") s)
+
+half :: Double -> Double
+half = (/ 2)
+
+isEven :: Int -> Bool
+isEven = even
+
+hello :: IO ()
+hello = putStrLn "hello from Hago"

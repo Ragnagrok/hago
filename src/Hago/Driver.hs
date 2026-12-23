@@ -16,7 +16,7 @@ import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import qualified Data.ByteString.Char8 as B
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Hago.CodeGen (Lines (..), Runtime (..), RuntimePart (..), generate, noLines, symbolPackage)
+import Hago.CodeGen (Lines (..), Runtime (..), RuntimePart (..), generate, noLines, notForWasm, symbolPackage)
 import Hago.Derive (expandDeriving)
 import Hago.Embed (embedFile)
 import Hago.Expand (expandSynonyms, synonymsOf)
@@ -34,7 +34,7 @@ import Hago.Eta (etaValues)
 import Hago.Specialize (endlessTypes, specialize)
 import Hago.Syntax
 import Hago.Typecheck (Checked (..), instanceText, overlappingHeads, programOf, typecheckModule)
-import Hago.Core (ClassInfo (..), Embed (..), everything, Foreign (..), InstInfo (..), Program, reachableFromMain, TopBind (..), Type (..))
+import Hago.Core (ClassInfo (..), ConInfo (..), Embed (..), everything, everywhere, Foreign (..), InstInfo (..), monoidTypes, Program (..), reachableFromMain, TopBind (..), Type (..))
 import Hago.TcMonad (InstHead (..), joinAnd)
 import System.Directory (canonicalizePath, doesFileExist, getCurrentDirectory, makeAbsolute)
 import System.Environment (lookupEnv)
@@ -372,14 +372,22 @@ packagesAt root = do
 -- directories given.
 compileFile :: SearchPath -> FilePath -> IO (Either String GoSource)
 compileFile dirs file = do
-  checked <- checkProgram dirs M.empty file
+  src <- readFile file
+  -- a module that is not Main and exports to Go is a library
+  let library' = case parseModule file src of
+        Right m | modName m /= "Main", or [n == exportsName | DBind n _ <- modDecls m] -> Just (modName m)
+        _ -> Nothing
+  checked <- case library' of
+    Nothing -> checkProgram dirs M.empty file
+    Just name -> checkUnits ("Prelude.hgo", preludeSource) M.empty name dirs {spDirs = moduleRoot name file : spDirs dirs} file
   either (const (pure ())) (warn dirs file) checked
   cwd <- getCurrentDirectory
   optimise <- (/= Just "0") <$> lookupEnv "HAGO_OPTIMISE"
   compiler <- goCompiler
-  wasm <- (`elem` [Just "js", Just "wasip1"]) <$> lookupEnv "GOOS"
+  goos <- lookupEnv "GOOS"
+  let wasm = goos `elem` [Just "js", Just "wasip1"]
   let target source = if wasm then source {goText = withoutExec (goText source)} else source
-  either (fmap Left . quoteSource) (pure . Right . target) (checked >>= generateProgram optimise compiler (sourceLines cwd) file)
+  either (fmap Left . quoteSource) (pure . Right . target) (checked >>= generateLibrary (fmap (\n -> (n, goos == Just "wasip1")) library') optimise compiler (sourceLines cwd) file)
 
 -- | The Go of a program for WebAssembly, which cannot start itself again:
 -- there syscall.Exec does not exist, so what calls it would not compile.
@@ -663,10 +671,35 @@ duplicateInstances file checked =
 -- loops and maps are not built in place. What makes a call at the end a
 -- loop stays, since without it a program may run out of stack.
 generateProgram :: Bool -> GoCompiler -> Lines -> FilePath -> [(Name, Checked)] -> Either String GoSource
-generateProgram optimise compiler lns file modules = do
-  prog <- specializeProgram file modules
+generateProgram = generateLibrary Nothing
+
+-- | A program, or the Go package of a module, by its name, whose functions
+-- are those it exports; for WebAssembly without a browser (wasip1), a program
+-- that does nothing but have them.
+generateLibrary :: Maybe (Name, Bool) -> Bool -> GoCompiler -> Lines -> FilePath -> [(Name, Checked)] -> Either String GoSource
+generateLibrary lib optimise compiler lns file modules = do
+  prog <- maybe id (const leaveNames) lib <$> specializeProgram file (maybe id (\(name, _) -> map (fmap (exportsFirst name))) lib modules)
+  case lib of
+    Just (_, True) -> mapM_ (\e -> Left (file ++ ": " ++ e)) (notForWasm prog)
+    _ -> pure ()
   let passes = if optimise then floatStatics . liftLocals . inlineSmall . etaValues else uniqueBinders
-  pure (uncurry GoSource (generate optimise (compiler /= Go) (runtimeFor compiler) lns (reachableFromMain (tailBools (passes (eraseNewtypes prog))))))
+  pure (uncurry GoSource (generate lib optimise (compiler /= Go) (runtimeFor compiler) lns (reachableFromMain (tailBools (passes (eraseNewtypes prog))))))
+
+-- | The types of 'monoidTypes' that a function exported has the name of, with
+-- another.
+leaveNames :: Program -> Program
+leaveNames prog = (everywhere retype prog) {progData = M.mapKeys other (progData prog), progCons = M.map (\c -> (everywhere retype c) {ciType = other (ciType c)}) (progCons prog)}
+  where
+    taken = [n | f <- M.elems (progForeign prog), Just n <- [stripPrefix exportSymbol (fSymbol f)], n `elem` monoidTypes]
+    other n = if n `elem` taken then "Monoid." ++ n else n
+    retype = \case
+      TCon c ts -> TCon (other c) ts
+      t -> t
+
+-- | The list of what a module exports in place of main, from which all that
+-- a program has is reached.
+exportsFirst :: Name -> Checked -> Checked
+exportsFirst name ck = ck {ckBinds = [if tbName b == name ++ "." ++ exportsName then b {tbName = "main"} else b | b <- ckBinds ck]}
 
 -- | What is to compile the Go: Go, where Int is its int; TinyGo
 -- (HAGO_GO=tinygo), whose int has 32 bits in WebAssembly, so Int is int64,

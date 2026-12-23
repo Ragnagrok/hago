@@ -71,7 +71,8 @@ tableOf m = Table vals types children
 -- type's internal name to its constructors or methods.
 exportsOf :: M.Map Name [Name] -> [(Import, (M.Map Name Name, M.Map Name Name))] -> Table -> Module -> Rn Table
 exportsOf children brought ownT m = case modExports m of
-  Nothing -> pure ownT
+  -- but for what stands for the foreign exports, which no one can write
+  Nothing -> pure ownT {tVals = M.filterWithKey (\n _ -> ' ' `notElem` n) (tVals ownT)}
   Just items -> do
     picked <- mapM pick items
     vals <- merge (concatMap fst picked)
@@ -360,6 +361,7 @@ topDecl sc = \case
     DVia l <$> traverse (rnContext sc') ctx <*> resolveType sc' c <*> mapM (rnType sc') ts <*> traverse (rnType sc') via
   DFixity a p ops -> pure (DFixity a p [M.findWithDefault op op (scOwnVals sc) | op <- ops])
   DForeign q s n t -> DForeign q s (own sc n) <$> rnType sc t
+  d@DExport {} -> pure d -- the parser leaves none (withExports)
   DEmbed l p n t -> DEmbed l p (own sc n) <$> rnType sc {scLoc = Just l} t
 
 rnContext :: Scope -> Context -> Rn Context

@@ -2353,6 +2353,16 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
         imported (`stOpened`; `examples/fields-of-others.hgo`).
       - Haskell's modules `Text.Read`, `Data.Function`, `Data.Functor`, `Data.Tuple`, `Data.Bifunctor`, `Data.Traversable`
         and `Control.Concurrent.MVar`.
+- [x] **`foreign export go`** (2026-12-23): `foreign export go "Total" total :: Int -> String -> Double` makes of a
+      module that is not Main a Go package, whose functions take and give Go's types: slices for lists, `(a, bool)` for
+      a `Maybe`, `(a, error)` for an `Either String`, several results for a tuple. A failure in one is a panic with an
+      `error`, and a function may be called from any goroutine. With `GOOS=wasip1` the module is a WebAssembly one that
+      exports them (`//go:wasmexport`, built as `c-shared`). The parser writes each one as a call of a function of Go's
+      with the Hago one as its argument (`withExports`), in a list that takes the place of `main`, so that every pass
+      treats them as it does a callback, and `genExport` makes the Go. What a goroutine is running is known now by the
+      name of the package it is in, which was always `main`. Types of the Prelude keep their Go names (`Maybe`,
+      `List`), so a function cannot be called so, but for `Sum`, `Product`, `All` and `Any`.
+      (`examples/go-library`: a Go program, and a WebAssembly module in node.)
 - [x] **Two habits compiled as Go would write them** (2026-12-23), found by profiling three shops that agents
       wrote (`bench/agents/long`), which all spent most of their time on what a customer owes. A fold of
       `Map.elems m`, `keys` or `toList`, a comprehension's too, is a loop over the tree, with the nodes above it
