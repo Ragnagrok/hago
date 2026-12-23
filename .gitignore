@@ -3,6 +3,7 @@ dist-newstyle/
 !runtime/*.go
 !bench/*.go
 !bench/parsec/*.go
+!examples/go-library/*.go
 !search-path/glue/*.go
 !packages/shapes/glue/*.go
 !packages/app/hago_packages.go
