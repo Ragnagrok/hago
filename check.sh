@@ -157,7 +157,7 @@ raced() {
   fi
 }
 export -f raced
-each raced examples/concurrent-*.hgo examples/parallel.hgo examples/net-http.hgo examples/http-server.hgo examples/http-tasks.hgo examples/http-chat.hgo examples/memo-weak.hgo || true
+each raced examples/concurrent-*.hgo examples/parallel.hgo examples/net-http.hgo examples/http-server.hgo examples/http-tasks.hgo examples/http-chat.hgo examples/http-compress.hgo examples/memo-weak.hgo || true
 
 # programs that compile, and then fail as their "-- expects:" line says,
 # and say where in them, at the line of an "-- at:" one if they have it

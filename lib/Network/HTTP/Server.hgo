@@ -66,7 +66,7 @@ import Network.HTTP
 -- and the headers; how long the headers may take to arrive, and then the body;
 -- how long the client may take to read each part of the answer; how long a
 -- connection is kept for its next request; how long those in progress have
--- when the server stops; and for HTTPS, the files with the certificate and its
+-- when the server stops; whether answers are compressed; and for HTTPS, the files with the certificate and its
 -- key. Times are in microseconds, as threadDelay's.
 data Settings = Settings
   { maxBody      :: Int      -- the most bytes a body may have, 10 MB
@@ -75,12 +75,13 @@ data Settings = Settings
   , writeTimeout :: Int      -- for the client to take each part of the answer, 60 s
   , idleTimeout  :: Int      -- a connection is kept for the next request, 120 s
   , stopTimeout  :: Int      -- when the server stops, for the requests in progress, 10 s
+  , compress     :: Bool     -- text, JSON, scripts and drawings, from 1 KB, for who takes them compressed (gzip)
   , certificate  :: Maybe (FilePath, FilePath) -- for HTTPS: the certificate's file, and its key's
   }
   deriving (Eq, Show)
 
 -- 10 MB for a body and 64 KB for the headers; a minute to read and to write,
--- two between requests and ten seconds to stop; and HTTP. There is no limit to
+-- two between requests and ten seconds to stop; compressed; and HTTP. There is no limit to
 -- what a handler takes: System.Timeout's timeout puts one.
 defaultSettings :: Settings
 defaultSettings = Settings
@@ -90,6 +91,7 @@ defaultSettings = Settings
   , writeTimeout = 60000000
   , idleTimeout = 120000000
   , stopTimeout = 10000000
+  , compress = True
   , certificate = Nothing
   }
 
@@ -132,14 +134,14 @@ serveOn settings l rs = serving False settings l (newMux rs)
 serving :: Bool -> Settings -> Listener -> Mux Handler -> IO ()
 serving signals s l mux = do
   let (cert, key) = fromMaybe ("", "") s.certificate
-  goServe l s.maxHeaders s.readTimeout s.writeTimeout s.idleTimeout s.stopTimeout cert key signals (handle s.maxBody mux)
+  goServe l s.maxHeaders s.readTimeout s.writeTimeout s.idleTimeout s.stopTimeout s.compress cert key signals (handle s.maxBody mux)
     >>= either (\why -> goFail ("the server stopped: " ++ why)) pure
 
 -- error, whose place is the program's.
 foreign import go "rt_httpFail" goFail :: String -> IO ()
 
 foreign import go "rt_httpServe" goServe
-  :: Listener -> Int -> Int -> Int -> Int -> Int -> String -> String -> Bool -> (Exchange -> IO ()) -> IO (Either String ())
+  :: Listener -> Int -> Int -> Int -> Int -> Int -> Bool -> String -> String -> Bool -> (Exchange -> IO ()) -> IO (Either String ())
 
 handle :: Int -> Mux Handler -> Exchange -> IO ()
 handle limit mux ex = withContext (keptContext ex) $

@@ -2353,6 +2353,11 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
         imported (`stOpened`; `examples/fields-of-others.hgo`).
       - Haskell's modules `Text.Read`, `Data.Function`, `Data.Functor`, `Data.Tuple`, `Data.Bifunctor`, `Data.Traversable`
         and `Control.Concurrent.MVar`.
+- [x] **The HTTP server compresses** (2026-12-23) with gzip what is text, for who takes it so, from 1 KB on
+      (`Settings`' `compress`, which is on): where every answer goes to the client (`rt_httpExchange`), so for files
+      and streams too. A range of a file is sent as it is, an ETag is a weak one, and an answer whose handler fails
+      in the middle is cut and has no end that seems right. Level 5 makes a JSON of orders 17 % smaller than level 1 at
+      two thirds of its speed, 300 MB/s. (`examples/http-compress.hgo`)
 - [x] **`foreign export go`** (2026-12-23): `foreign export go "Total" total :: Int -> String -> Double` makes of a
       module that is not Main a Go package, whose functions take and give Go's types: slices for lists, `(a, bool)` for
       a `Maybe`, `(a, error)` for an `Either String`, several results for a tuple. A failure in one is a panic with an

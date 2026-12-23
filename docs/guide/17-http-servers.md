@@ -316,6 +316,16 @@ created title = title /= "" ==> ioProperty $ do
 A handler that fails is a failure there, and the test says why. `send`, of `Network.HTTP`, takes the
 same `Request`, with a whole URL, to a server that is running.
 
+## Compression
+
+Text, JSON, scripts and drawings of SVG go compressed with gzip, from 1 KB on, to a client that says it
+takes them so, which every browser does: files, streams and what a handler gives. A stream is
+compressed whatever its length, which is not known when it begins, and is still sent when it is
+flushed. What is compressed already, as a picture, goes as it is, and so do `events`,
+which would keep 800 KB of memory each while a page is open. It takes 0.2 ms for the 60 KB of a list
+of orders, which become 10. `defaultSettings {compress = False}` is for who has something in front that
+does it better, and an answer with `Cache-Control: no-transform` is left alone.
+
 ## What is safe already, and what is not
 
 - A header's value cannot begin another header: a line end in it is a space.
@@ -328,7 +338,7 @@ same `Request`, with a whole URL, to a server that is running.
   `html ("<p>" ++ escapeHtml name ++ "</p>")`.
 - **A `redirect` to an address the client gave** can go to any site.
 
-What is not here: WebSockets, compression (a proxy in front does it), and HTTP/2 without HTTPS. Go's
+What is not here: WebSockets, and HTTP/2 without HTTPS. Go's
 `net/http` can still be called by hand, as
 [`examples/net-http.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/net-http.hgo) does.
 

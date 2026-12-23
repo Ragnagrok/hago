@@ -8,7 +8,7 @@ POST /backwards: 200 Content-Length=3 Content-Type=application/octet-stream "\ET
 POST /backwards: 413 Content-Length=29 Content-Type=text/plain; charset=utf-8 X-Content-Type-Options=nosniff "413 request entity too large\n"
 GET /login: 200 Content-Length=7 Content-Type=text/plain; charset=utf-8 "Nothing"
 GET /me: 200 Content-Length=12 Content-Type=text/plain; charset=utf-8 "Just \"a b;c\""
-GET /count: 200 Content-Length=10 Content-Type=text/plain "1,2,3,4,5,"
+GET /count: 200 Content-Type=text/plain Vary=Accept-Encoding "1,2,3,4,5,"
 GET /news: 200 Cache-Control=no-cache Content-Type=text/event-stream "data: one\n\ndata: two\ndata: lines\n\n"
 GET /static/style.css: 200 Accept-Ranges=bytes Content-Length=17 Content-Type=text/css; charset=utf-8 Etag="e9af44705e38a1295cca19b7e77c544b" "a { color: red }\n"
 GET /static/style.css: 206 Accept-Ranges=bytes Content-Length=4 Content-Range=bytes 0-3/17 Content-Type=text/css; charset=utf-8 Etag="e9af44705e38a1295cca19b7e77c544b" "a { "

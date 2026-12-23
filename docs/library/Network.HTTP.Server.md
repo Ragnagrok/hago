@@ -43,7 +43,7 @@ Its source is [`lib/Network/HTTP/Server.hgo`](../../lib/Network/HTTP/Server.hgo)
 
 ```haskell
 data Settings
-  = Settings { maxBody :: Int, maxHeaders :: Int, readTimeout :: Int, writeTimeout :: Int, idleTimeout :: Int, stopTimeout :: Int, certificate :: Maybe (String, String) }
+  = Settings { maxBody :: Int, maxHeaders :: Int, readTimeout :: Int, writeTimeout :: Int, idleTimeout :: Int, stopTimeout :: Int, compress :: Bool, certificate :: Maybe (String, String) }
 
 instance Eq Settings
 instance Show Settings
@@ -53,7 +53,7 @@ What a server does with every client. The most bytes that a body may have,
 and the headers; how long the headers may take to arrive, and then the body;
 how long the client may take to read each part of the answer; how long a
 connection is kept for its next request; how long those in progress have
-when the server stops; and for HTTPS, the files with the certificate and its
+when the server stops; whether answers are compressed; and for HTTPS, the files with the certificate and its
 key. Times are in microseconds, as threadDelay's.
 
 ```haskell
@@ -61,7 +61,7 @@ defaultSettings :: Settings
 ```
 
 10 MB for a body and 64 KB for the headers; a minute to read and to write,
-two between requests and ten seconds to stop; and HTTP. There is no limit to
+two between requests and ten seconds to stop; compressed; and HTTP. There is no limit to
 what a handler takes: System.Timeout's timeout puts one.
 
 ```haskell

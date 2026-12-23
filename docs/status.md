@@ -93,7 +93,7 @@ added since, what fits a strict language compiled by specialisation.
   where in the document ([JSON](guide/09-the-standard-library.md#json)), and CSV (`Data.Csv`),
   a row at a time for large files ([CSV](guide/09-the-standard-library.md#csv)).
 - HTTP: a client (`Network.HTTP`), and a server over Go's `net/http` (`Network.HTTP.Server`),
-  with the routes of Go 1.22, files, streams, limits by default, handlers that are functions and
+  with the routes of Go 1.22, files, streams, compression, limits by default, handlers that are functions and
   stop when who asked goes away, and tests without a network
   ([HTTP servers](guide/17-http-servers.md)); and calls with types between a server and its
   clients, a record of them that both import, with who may make each

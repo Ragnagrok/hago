@@ -1,0 +1,17 @@
+/numbers - gives as it is Vary: Accept-Encoding 3894 True
+/numbers "br, gzip" gives "gzip" Vary: Accept-Encoding gzip
+/numbers "gzip;q=0" gives as it is Vary: Accept-Encoding 3894 True
+/short - gives as it is Vary: - 5 False
+/short "br, gzip" gives as it is Vary: - 5 False
+/short "gzip;q=0" gives as it is Vary: - 5 False
+/image - gives as it is Vary: - 5000 False
+/image "br, gzip" gives as it is Vary: - 5000 False
+/image "gzip;q=0" gives as it is Vary: - 5000 False
+/lines - gives as it is Vary: Accept-Encoding 3893 False
+/lines "br, gzip" gives "gzip" Vary: Accept-Encoding gzip
+/lines "gzip;q=0" gives as it is Vary: Accept-Encoding 3893 False
+/events - gives as it is Vary: - 2008 False
+/events "br, gzip" gives as it is Vary: - 2008 False
+/events "gzip;q=0" gives as it is Vary: - 2008 False
+and with compress = False
+/numbers "gzip" gives as it is Vary: - 3894 True

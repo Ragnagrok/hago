@@ -5,6 +5,7 @@
 package main
 
 import (
+	rt_gzip "compress/gzip"
 	rt_context "context"
 	rt_sha256 "crypto/sha256"
 	rt_hex "encoding/hex"
@@ -21,6 +22,7 @@ import (
 	rt_os "os"
 	rt_signal "os/signal"
 	rt_filepath "path/filepath"
+	rt_slices "slices"
 	rt_strconv "strconv"
 	rt_strings "strings"
 	rt_sync "sync"
@@ -306,18 +308,99 @@ func (e *rt_httpExchange) WriteHeader(status int) {
 	}
 	e.started, e.sent = true, status
 	e.extend()
+	if e.compress && e.compressible(status) {
+		e.zip = rt_httpZips.Get().(*rt_gzip.Writer)
+		e.zip.Reset(e.w)
+	}
 	e.w.WriteHeader(status)
 }
 
 func (e *rt_httpExchange) Write(b []byte) (int, error) {
 	e.extend()
-	return e.w.Write(b)
+	return e.to().Write(b)
+}
+
+// Where the body goes: to the client, or to be compressed first.
+func (e *rt_httpExchange) to() rt_io.Writer {
+	if e.zip != nil {
+		return e.zip
+	}
+	return e.w
+}
+
+// What compresses is large (800 KB), so there are as many as answers at once.
+var rt_httpZips = rt_sync.Pool{New: func() any {
+	w, _ := rt_gzip.NewWriterLevel(nil, rt_httpZipLevel)
+	return w
+}}
+
+const rt_httpZipLevel = 5
+
+// Whether the answer that begins with this status goes compressed, whose
+// headers then say so. One of events does not: it is many small ones, for as
+// long as a page is open, and each would keep its own of the above.
+func (e *rt_httpExchange) compressible(status int) bool {
+	h := e.w.Header()
+	kind, _, _ := rt_mime.ParseMediaType(h.Get("Content-Type"))
+	switch {
+	case status < 200, status == 204, status == 206, status == 304, !e.long, h.Get("Content-Encoding") != "", rt_strings.Contains(h.Get("Cache-Control"), "no-transform"), kind == "text/event-stream":
+		return false
+	case rt_strings.HasPrefix(kind, "text/"), rt_strings.HasSuffix(kind, "+json"), rt_strings.HasSuffix(kind, "+xml"):
+	case rt_slices.Contains([]string{"application/json", "application/xml", "application/javascript", "application/wasm", "application/yaml"}, kind):
+	default:
+		return false
+	}
+	if n, err := rt_strconv.Atoi(h.Get("Content-Length")); err == nil && n < 1024 {
+		return false
+	}
+	// also for who does not take it compressed, for a cache in between
+	h.Add("Vary", "Accept-Encoding")
+	if e.r.Method == "HEAD" || !rt_httpTakesGzip(e.r.Header) {
+		return false
+	}
+	h.Set("Content-Encoding", "gzip")
+	h.Del("Content-Length")
+	h.Del("Accept-Ranges")
+	if tag := h.Get("Etag"); tag != "" && !rt_strings.HasPrefix(tag, "W/") {
+		h.Set("Etag", "W/"+tag) // the same content, in other bytes
+	}
+	return true
+}
+
+func rt_httpTakesGzip(h rt_http.Header) bool {
+	for _, line := range h["Accept-Encoding"] {
+		for part := range rt_strings.SplitSeq(line, ",") {
+			name, q, _ := rt_strings.Cut(part, ";")
+			if rt_strings.EqualFold(rt_strings.TrimSpace(name), "gzip") {
+				_, n, _ := rt_strings.Cut(q, "=")
+				weight, err := rt_strconv.ParseFloat(rt_strings.TrimSpace(n), 64)
+				return err != nil || weight > 0
+			}
+		}
+	}
+	return false
+}
+
+// The end of what is compressed, of a handler that did what it had to.
+func (e *rt_httpExchange) unzip() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.zip != nil {
+		e.extend()
+		e.zip.Close()
+		rt_httpZips.Put(e.zip)
+		e.zip = nil
+	}
 }
 
 // What sends a file calls this, for the system to copy it to the connection;
 // in pieces, each of which has the whole time.
 func (e *rt_httpExchange) ReadFrom(from rt_io.Reader) (n int64, err error) {
 	l, ok := from.(*rt_io.LimitedReader)
+	if e.zip != nil {
+		// by Write, a piece at a time
+		return rt_io.Copy(struct{ rt_io.Writer }{e}, from)
+	}
 	if !ok {
 		e.extend()
 		return rt_io.Copy(e.w, from)
@@ -356,6 +439,7 @@ func rt_httpRequest[P, R any](e *rt_httpExchange, pair func(string, string) P, m
 // after them.
 func rt_httpStart[P any](e *rt_httpExchange, status rt_Int, headers List[P], name, value func(P) string) bool {
 	rt_httpHead(e, status, headers, name, value)
+	e.long = true
 	e.WriteHeader(int(status))
 	return e.r.Method != "HEAD" && status != 204 && status != 304
 }
@@ -378,9 +462,10 @@ func rt_httpSend[P any](e *rt_httpExchange, status rt_Int, headers List[P], name
 	if len(body) >= 2048 && status != 204 && status != 304 {
 		e.w.Header()["Content-Length"] = []string{rt_strconv.Itoa(len(body))}
 	}
+	e.long = len(body) >= 1024
 	e.WriteHeader(int(status))
 	if body != "" && status != 204 && status != 304 {
-		rt_io.WriteString(e.w, body)
+		rt_io.WriteString(e.to(), body)
 	}
 }
 
@@ -414,9 +499,14 @@ func (e *rt_httpExchange) tryPut(s string, flush bool) string {
 	e.extend()
 	var err error
 	if flush {
-		err = rt_http.NewResponseController(e.w).Flush()
+		if e.zip != nil {
+			err = e.zip.Flush()
+		}
+		if err == nil {
+			err = rt_http.NewResponseController(e.w).Flush()
+		}
 	} else {
-		_, err = rt_io.WriteString(e.w, s)
+		_, err = rt_io.WriteString(e.to(), s)
 	}
 	if rt_errors.Is(err, rt_http.ErrContentLength) {
 		panic(err.Error()) // a mistake in the program
@@ -520,6 +610,7 @@ func rt_httpSendFile[P any](e *rt_httpExchange, status rt_Int, headers List[P], 
 		e.status = int(status)
 		r = &rt_http.Request{Method: r.Method, Header: rt_http.Header{}}
 	}
+	e.long = true // or its Content-Length says so
 	rt_http.ServeContent(e, r, name, modified, content)
 }
 
@@ -643,6 +734,7 @@ type rt_httpServer struct {
 	stopping   rt_context.Context
 	base       rt_context.Context // ends when the requests left at the end are cancelled
 	read, slow rt_time.Duration
+	compress   bool
 	running    rt_atomic.Int64
 }
 
@@ -652,11 +744,11 @@ var rt_httpStopping = rt_errors.New("the server is stopping")
 // SIGTERM. Then it takes no more requests, and waits for those in progress
 // so long as stop says; those left are cancelled, and have a second to clean up.
 // A second signal ends the program at once, as it does in any other.
-func rt_httpServe(l rt_net.Listener, maxHeader, read, write, idle, stop rt_Int, cert, key string, signals bool, handle func(*rt_httpExchange) IO[struct{}]) error {
+func rt_httpServe(l rt_net.Listener, maxHeader, read, write, idle, stop rt_Int, compress bool, cert, key string, signals bool, handle func(*rt_httpExchange) IO[struct{}]) error {
 	base, cancel := rt_context.WithCancel(rt_context.Background())
 	defer cancel()
 	stopping, begin := rt_context.WithCancelCause(base)
-	s := &rt_httpServer{handle: handle, stopping: stopping, base: base, read: rt_httpMicros(read), slow: rt_httpMicros(write)}
+	s := &rt_httpServer{handle: handle, stopping: stopping, base: base, read: rt_httpMicros(read), slow: rt_httpMicros(write), compress: compress}
 	server := &rt_http.Server{
 		Handler:           s,
 		ReadHeaderTimeout: s.read,
@@ -709,7 +801,7 @@ func rt_httpMicros(n rt_Int) rt_time.Duration { return rt_time.Duration(n) * rt_
 func (s *rt_httpServer) ServeHTTP(w rt_http.ResponseWriter, r *rt_http.Request) {
 	s.running.Add(1)
 	defer s.running.Add(-1)
-	rt_httpHandle(s, &rt_httpExchange{w: w, r: r, stopping: s.stopping, kept: s.base, read: s.read, slow: s.slow})
+	rt_httpHandle(s, &rt_httpExchange{w: w, r: r, stopping: s.stopping, kept: s.base, read: s.read, slow: s.slow, compress: s.compress})
 }
 
 // The goroutine is net/http's, one for each connection, and while it is here
@@ -728,6 +820,9 @@ func rt_httpEnded(e *rt_httpExchange) {
 	r := recover()
 	if _, ok := r.(rt_exit); ok {
 		rt_end(r)
+	}
+	if r == nil {
+		e.unzip()
 	}
 	e.finish()
 	if r == nil {

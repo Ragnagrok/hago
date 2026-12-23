@@ -1,0 +1,41 @@
+-- What a server sends compressed (Settings' compress), and to whom. A client
+-- that does not say how it takes an answer, as this one of Hago's, has it
+-- compressed on the way and as it was when it is given.
+import qualified Data.String as S
+import Network.HTTP (Request (..), Response (..), bodyBytes, header, request, send, withHeader)
+import qualified Data.ByteString as B
+import Control.Concurrent.Async (withAsync)
+import Data.Json (encode)
+import Network.HTTP.Server hiding (header, bodyBytes, request, withHeader)
+
+numbers :: [Int]
+numbers = [1 .. 1000]
+
+served :: [Route]
+served =
+  [ route "GET /numbers" (\_ -> pure (json numbers))
+  , route "GET /short" (\_ -> pure (text "short"))
+  , route "GET /image" (\_ -> pure (bytes "image/png" (B.replicate 5000 7)))
+  , route "GET /lines" (\_ -> pure (stream "text/csv" (\write flush -> mapM_ (\n -> write (show n ++ "\n")) numbers >> flush)))
+  , route "GET /events" (\_ -> pure (events (\tell -> tell (S.replicate 2000 "a"))))
+  ]
+
+main :: IO ()
+main = do
+  with defaultSettings $ \ask -> do
+    mapM_ (\path -> ask path Nothing >> ask path (Just "br, gzip") >> ask path (Just "gzip;q=0")) ["/numbers", "/short", "/image", "/lines", "/events"]
+  putStrLn "and with compress = False"
+  with defaultSettings {compress = False} $ \ask -> ask "/numbers" (Just "gzip")
+
+with :: Settings -> ((String -> Maybe String -> IO ()) -> IO ()) -> IO ()
+with settings use = listen "127.0.0.1:0" >>= \case
+  Left why -> putStrLn why
+  Right l -> withAsync (serveOn settings l served) $ \_ -> use $ \path takes -> do
+    let asked = request "GET" ("http://" ++ address l ++ path)
+    send (maybe asked (\t -> withHeader "Accept-Encoding" t asked) takes) >>= \case
+      Left why -> putStrLn (show why)
+      Right r -> putStrLn (unwords
+        [ path, maybe "-" show takes, "gives"
+        , maybe "as it is" show (header "Content-Encoding" r)
+        , "Vary: " ++ fromMaybe "-" (header "Vary" r)
+        , if B.take 2 (bodyBytes r) == B.pack [31, 139] then "gzip" else show (S.length r.body) ++ " " ++ show (r.body == encode numbers) ])

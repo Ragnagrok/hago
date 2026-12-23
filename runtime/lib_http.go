@@ -4,6 +4,7 @@
 package main
 
 import (
+	rt_gzip "compress/gzip"
 	rt_context "context"
 	rt_io "io"
 	rt_http "net/http"
@@ -44,6 +45,9 @@ type rt_httpExchange struct {
 	kept     rt_context.Context // ends only when the server is made to stop: what a handler runs under
 	read     rt_time.Duration   // how long a client may take to send the body
 	slow     rt_time.Duration   // and to read some of the answer
+	compress bool               // if the client takes it so
+	long     bool               // it may be worth it: the answers of this runtime's own, as a 404, are not
+	zip      *rt_gzip.Writer    // what does it
 	picked   int                // the route that takes it, from 1 on
 	status   int                // that of a file, instead of 200
 	sent     int                // the status that was sent
