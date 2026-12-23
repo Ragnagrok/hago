@@ -580,7 +580,7 @@ else
 fi
 # the skill for agents: its project passes, SKILL.md has each of its files as they are, and AGENTS.md
 # is beside it, for who installs the skill as a plugin, without the repository
-if output=$(cd .claude/skills/hago/project && "$hago" verify 2>&1) && python3 - <<'PY'
+if output=$(cd .claude/skills/hago/project && "$hago" verify 2>&1) && cmp AGENTS.md .claude/skills/hago/AGENTS.md && python3 - <<'PY'
 import re, sys
 s = open(".claude/skills/hago/SKILL.md").read()
 blocks = dict(re.findall(r"### (\S+\.hgo)\n\n```haskell\n(.*?)```", s, re.S))

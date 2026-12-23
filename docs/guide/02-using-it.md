@@ -191,6 +191,18 @@ every time a file is saved. Its TextMate grammar,
 knows Hago's own forms (`foreign import go` with its `type` and `embed`, `Lazy`, `p.name`), and
 other tools that read TextMate grammars can use it too.
 
+## Agents
+
+[`AGENTS.md`](https://github.com/Ragnagrok/hago/blob/main/AGENTS.md) is what an agent needs to
+write Hago: the commands, what is not as in Haskell, and a program with its test. For Claude Code
+there is a plugin with it and with a skill, the steps that take the fewest turns and a project of
+four modules to copy from, which it loads by itself when a task is in Hago. It is installed once,
+for every project:
+
+```
+/plugin install hago --marketplace Ragnagrok/hago
+```
+
 ## The REPL
 
 ```repl

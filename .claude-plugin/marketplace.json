@@ -1,0 +1,18 @@
+{
+  "name": "hago",
+  "description": "Hago, a language that looks like Haskell, is strict as Go is, and compiles to Go.",
+  "owner": {
+    "name": "Ragnagrok",
+    "url": "https://github.com/Ragnagrok"
+  },
+  "plugins": [
+    {
+      "name": "hago",
+      "source": "./.claude",
+      "description": "Write, change and test programs in Hago: the steps that take the fewest turns, what is not as in Haskell, and a project to copy from.",
+      "homepage": "https://hago.ragnagrok.com",
+      "license": "MIT",
+      "category": "development"
+    }
+  ]
+}

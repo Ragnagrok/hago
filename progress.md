@@ -1155,6 +1155,11 @@ Then, the language: what building real programs found missing, and what was talk
       negative as an `Integer` or a `Double`. The predicates of `Data.Char` were then compared on
       every character: what is left is a newer Unicode in Go. 1,500 more programs of the first
       three stages (seeds 100000 on) found nothing.
+- [x] **The skill for agents is a plugin of Claude Code** (2026-12-23), for a project that is not
+      this repository: `/plugin install hago --marketplace Ragnagrok/hago`. The repository is the
+      marketplace (`.claude-plugin/marketplace.json`) and `.claude` the plugin, with the skill as it
+      was and a copy of `AGENTS.md` beside it, which `check.sh` compares. It has no version: each
+      commit is one.
 - [x] **A local signature is as general as it says** (2026-12-08). Its variables were
       unification variables and its context was ignored, so `let f :: a -> a; f x = x + 1` was
       accepted. They still are while the definition is checked, and then each must be any type,

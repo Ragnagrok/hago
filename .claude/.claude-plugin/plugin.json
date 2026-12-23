@@ -1,0 +1,12 @@
+{
+  "name": "hago",
+  "description": "Write, change and test programs in Hago: the steps that take the fewest turns, what is not as in Haskell, and a project to copy from.",
+  "author": {
+    "name": "Ragnagrok",
+    "url": "https://github.com/Ragnagrok"
+  },
+  "homepage": "https://hago.ragnagrok.com",
+  "repository": "https://github.com/Ragnagrok/hago",
+  "license": "MIT",
+  "skills": ["./skills/hago"]
+}

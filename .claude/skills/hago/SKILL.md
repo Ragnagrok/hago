@@ -7,7 +7,10 @@ description: Write, change or test a program in Hago (.hgo files, hago verify). 
 
 Each turn reads again all that came before it, so what a program costs is mostly its number of turns. A program in Go is
 written in three: read, write and test, report. These steps keep Hago there. What Hago is, and how it differs from Haskell,
-is in AGENTS.md, at the root of the Hago repository: read it in the first turn, with the rest.
+is in AGENTS.md, beside this file: read it in the first turn, with the rest.
+
+If there is no `hago` command, it is built with GHC and cabal, and needs Go 1.25 or later: ask before installing it, and then
+`git clone https://github.com/Ragnagrok/hago && cd hago && cabal install exe:hago`.
 
 1. **Read everything in one command:** the task, the spec, AGENTS.md and every file of the program and of its tests. With the
    project below, that is all: do not read `examples/` or ask `hago api` for what these say.

@@ -80,6 +80,13 @@ cabal run -v0 hago -- diff v1.2.0                           # what a package's A
 [Using it](docs/guide/02-using-it.md) says what each command does, and how to set up an
 editor.
 
+For Claude Code there is a plugin, with [AGENTS.md](AGENTS.md) and a skill that says how to write
+Hago in few turns:
+
+```
+/plugin install hago --marketplace Ragnagrok/hago
+```
+
 ## Layout of the code
 
 | File | What it does |
