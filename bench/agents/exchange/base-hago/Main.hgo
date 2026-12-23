@@ -1,0 +1,12 @@
+module Main where
+
+import Network.HTTP.Server
+import Shop
+import System.Environment (getArgs)
+
+main :: IO ()
+main = getArgs >>= \case
+  [port, exchange] -> do
+     s <- newShop exchange
+     serve ("127.0.0.1:" ++ port) (routesOf s)
+  _ -> putStrLn "usage: shop PORT EXCHANGE-URL"

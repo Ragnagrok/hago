@@ -1,0 +1,11 @@
+module Shop (Shop, newShop, routesOf) where
+
+import Network.HTTP.Server
+
+data Shop = Shop {exchange :: String}
+
+newShop :: String -> IO Shop
+newShop url = pure Shop {exchange = url}
+
+routesOf :: Shop -> [Route]
+routesOf _ = [route "/" (\_ -> pure (withStatus 404 (text "not found")))]

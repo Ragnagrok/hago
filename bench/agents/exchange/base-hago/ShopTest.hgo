@@ -1,0 +1,11 @@
+module ShopTest (notFound) where
+
+import Network.HTTP.Server
+import Shop
+import Test.QuickCheck
+
+notFound :: Property
+notFound = ioProperty $ do
+  s <- newShop "http://127.0.0.1:1"
+  r <- answer (routesOf s) (request "GET" "/nothing")
+  pure ((r.status, r.body) === (404, "not found"))
