@@ -19,7 +19,7 @@
 module Hago.Test (Options (..), options, runTests, isTestFile, filesUnder) where
 
 import Control.Exception (finally)
-import Control.Monad (foldM)
+import Control.Monad (foldM, unless)
 import Data.Char (isAlphaNum, isDigit)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort, sortOn, stripPrefix)
 import qualified Data.Map as M
@@ -29,7 +29,7 @@ import GHC.Clock (getMonotonicTimeNSec)
 import Hago.Cache (Iface (..), keepProgram, keptProgram)
 import Hago.Core (Pred (..), Scheme (..), TopBind (..), Type (..), substTV)
 import Hago.Driver (Compiled (..), GoSource (..), SearchPath (..), compileTests, moduleFile, moduleRoot, quoteSource, reportError, searchPath, testInterfaces, writeGo)
-import Hago.GoModule (goBuild, goModRoot, importsOutside, needsGoMod)
+import Hago.GoModule (goBuild, goModRoot, importsOutside, needsGoMod, tellOldGo)
 import Hago.Parser (parseModule)
 import Hago.Rename (Renamed (..), Table (..))
 import Hago.Syntax (Import (..), Module (..), Name, showLoc, unqual)
@@ -254,6 +254,7 @@ buildProgram run path files units
         _ <- writeGo file go (pure ())
         goflags <- fromMaybe "" <$> lookupEnv "GOFLAGS"
         (code, out, err) <- goBuild root file exe ["-gcflags=-l" | few, not ("gcflags" `isInfixOf` goflags)] >>= (`readCreateProcessWithExitCode` "")
+        unless (code == ExitSuccess) tellOldGo
         pure $ case code of
           ExitSuccess -> Right ()
           ExitFailure _ -> Left (label ++ ": go build failed:\n" ++ strip (out ++ err))

@@ -1,6 +1,6 @@
 # Using it
 
-You need GHC (9.12 is tested) with cabal, and Go 1.25 or later (CI tests 1.25 and the newest).
+You need GHC (9.12 is tested) with cabal, and Go 1.27 or later (CI tests 1.27 and the newest).
 Nothing else: `cabal.project` builds haskeline, which edits the REPL's lines, without terminfo,
 so no C library has to be installed.
 

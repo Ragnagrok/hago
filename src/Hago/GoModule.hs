@@ -7,11 +7,12 @@
 -- under a build tag nobody sets: go mod tidy reads it, and nothing compiles
 -- it. What the tidy needs (the requirements of those packages, their
 -- checksums) Go then finds by itself.
-module Hago.GoModule (goBuild, goBuildFast, goSettings, goModRoot, goPackageIn, modulePathOf, importsOutside, needsGoMod, keepInGoMod, removedByTidy) where
+module Hago.GoModule (goBuild, goBuildFast, goSettings, tellOldGo, goModRoot, goPackageIn, modulePathOf, importsOutside, needsGoMod, keepInGoMod, removedByTidy) where
 
 import Control.Exception (IOException, try)
 import Control.Monad (filterM)
 import qualified Data.ByteString.Char8 as B
+import Data.Char (isDigit)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort, sortOn, stripPrefix)
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory, makeRelativeToCurrentDirectory, renameFile)
@@ -226,6 +227,16 @@ goSettings = do
   where
     names = ["GOMOD", "GOWORK", "GOVERSION", "GOROOT", "GOFLAGS", "GOEXPERIMENT", "GODEBUG", "GOOS", "GOARCH", "GO386", "GOAMD64", "GOARM", "GOARM64", "GOMIPS", "GOMIPS64", "GOPPC64", "GORISCV64", "GOWASM", "GOFIPS140"
       , "CGO_ENABLED", "CC", "CXX", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS"]
+
+-- | After go has refused a program: says so if it is older than what Hago
+-- needs, since then its own message is about something that it does not have.
+tellOldGo :: IO ()
+tellOldGo = do
+  r <- try (readCreateProcessWithExitCode (proc "go" ["env", "GOVERSION"]) "") :: IO (Either IOException (ExitCode, String, String))
+  case r of
+    Right (ExitSuccess, out, _) | Just v <- stripPrefix "go1." (filter (/= '\n') out), minor@(_ : _) <- takeWhile isDigit v, read minor < (27 :: Int) ->
+      hPutStrLn stderr ("hago: this is Go 1." ++ v ++ ", and Hago needs Go 1.27 or later, from go.dev/dl")
+    _ -> pure ()
 
 -- | Builds a program's Go file as 'goBuild', with Go's messages on stderr as
 -- they come, optimised for a profile: the one given, as go build's -pgo, or

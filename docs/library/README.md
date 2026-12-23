@@ -70,6 +70,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [Data.Time](Data.Time.md) | Points in time, Go's time.Time: the current time, the seconds between two, and dates written and read. |
 | [Data.Traversable](Data.Traversable.md) | Traversable and its functions, as Haskell's Data.Traversable. |
 | [Data.Tuple](Data.Tuple.md) | Functions on pairs, as Haskell's Data.Tuple. |
+| [Data.UUID](Data.UUID.md) | Identifiers that nobody has to hand out: 128 bits, different from every other wherever they are made (RFC 9562), over Go's uuid. |
 | [Data.Vector](Data.Vector.md) | Vectors: sequences of a fixed length, each element reached in constant time. |
 | [Data.Vector.Mutable](Data.Vector.Mutable.md) | Mutable vectors: a fixed number of elements, each read and written in constant time. |
 | [Data.Word](Data.Word.md) | Unsigned integers of fixed sizes, as Haskell's Data.Word: Go's uint8, uint16, uint32, uint64 and uint. |

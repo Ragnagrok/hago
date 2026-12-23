@@ -50,6 +50,7 @@ preludeSource = $(embedFile "prelude/Prelude.hgo")
 haskellModules :: M.Map Name String
 haskellModules = M.fromList
   [ ("Data.Text", "String is not a list here but Go's string, as compact as a Text: its functions are in Data.String.")
+  , ("Data.UUID.V4", "nextRandom is in Data.UUID.")
   ]
 
 -- | The standard library, compiled into hago: a program's own module of the
@@ -103,6 +104,7 @@ libraryModules = M.fromList
   , ("Data.Hashable", $(embedFile "lib/Data/Hashable.hgo"))
   , ("Data.HashMap.Strict", $(embedFile "lib/Data/HashMap/Strict.hgo"))
   , ("Crypto.Ed25519", $(embedFile "lib/Crypto/Ed25519.hgo"))
+  , ("Data.UUID", $(embedFile "lib/Data/UUID.hgo"))
   , ("Data.PQueue.Prio.Min", $(embedFile "lib/Data/PQueue/Prio/Min.hgo"))
   , ("System.Log", $(embedFile "lib/System/Log.hgo"))
   , ("Data.Encoding", $(embedFile "lib/Data/Encoding.hgo"))
@@ -174,6 +176,7 @@ runtimeFor compiler = Runtime
       [ $(embedFile "runtime/lib_codec.go")
       , $(embedFile "runtime/lib_percent.go")
       , $(embedFile "runtime/lib_sign.go")
+      , $(embedFile "runtime/lib_uuid.go")
       , $(embedFile "runtime/lib_hashmap.go")
       , $(embedFile "runtime/lib_log.go")
       , $(embedFile "runtime/lib_process.go")

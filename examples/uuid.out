@@ -1,0 +1,16 @@
+(["4"],["7"])
+(2000,True)
+True
+Just f81d4fae-7dec-11d0-a765-00a0c91e6bf6
+Just f81d4fae-7dec-11d0-a765-00a0c91e6bf6
+Just f81d4fae-7dec-11d0-a765-00a0c91e6bf6
+Just f81d4fae-7dec-11d0-a765-00a0c91e6bf6
+Just f81d4fae-7dec-11d0-a765-00a0c91e6bf6
+[Nothing,Nothing,Nothing,Nothing,Nothing]
+Just [248,29,79,174,125,236,17,208,167,101,0,160,201,30,107,246]
+(Just 00010203-0405-0607-0809-0a0b0c0d0e0f,Nothing)
+(00000000-0000-0000-0000-000000000000,True)
+(Just 2,Just 2)
+{"id":"f81d4fae-7dec-11d0-a765-00a0c91e6bf6","total":12}
+True
+Left ".id: expected a UUID like 3d813cbb-47fb-42ba-91df-831e1593ac29, not \"seventeen\""

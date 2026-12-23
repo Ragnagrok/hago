@@ -118,14 +118,15 @@ example64() {
   fi
 }
 export -f example64
-# the Go for TinyGo (HAGO_GO=tinygo) type checks, with threads and without,
+# the Go for TinyGo (HAGO_GO=tinygo) compiles, with threads and without (it
+# is not linked, since it calls a function that only TinyGo has),
 # and where there is TinyGo, what stops threads does there what it does with Go
 tinygo=${TINYGO:-tinygo}
 for name in concurrent-async concurrent-escapes concurrent-failures concurrent-shared callback-failures map-in-place; do
   dir="$out/tinygo/$name"
   mkdir -p "$dir"
   HAGO_GO=tinygo GOOS=js "$hago" build "examples/$name.hgo" -o "$dir/main.go" >/dev/null
-  if ! output=$(cd "$dir" && GOOS=js GOARCH=wasm go build -o page.wasm main.go 2>&1); then
+  if ! output=$(cd "$dir" && GOOS=js GOARCH=wasm go list -export main.go 2>&1); then
     echo "FAIL examples/$name.hgo with HAGO_GO=tinygo:"; head -5 <<<"$output"; failures=1
   elif command -v "$tinygo" >/dev/null; then
     (cd "$dir" && "$tinygo" build -target=wasm -no-debug -opt=2 -stack-size=1MB -o page.wasm main.go)
@@ -267,6 +268,16 @@ if "$hago" build examples/http-leaving.hgo -o "$out/http-leaving/main.go" && (cd
   echo "ok   examples/http-leaving.hgo, whose clients go away, under the race detector"
 else
   echo "FAIL examples/http-leaving.hgo printed:"; echo "${actual:-}"; failures=1
+fi
+
+# a Go older than what Hago needs, one that refuses everything, is told of
+mkdir "$out/old-go"
+printf '#!/bin/sh\n[ "$*" = "env GOVERSION" ] && echo go1.26.3 && exit\necho "package uuid is not in std" >&2\nexit 1\n' >"$out/old-go/go"
+chmod +x "$out/old-go/go"
+if actual=$(PATH="$out/old-go:$PATH" "$hago" run examples/uuid.hgo 2>&1) || [ "$actual" != $'package uuid is not in std\nhago: this is Go 1.26.3, and Hago needs Go 1.27 or later, from go.dev/dl' ]; then
+  echo "FAIL hago run with an older Go gave:"; echo "$actual"; failures=1
+else
+  echo "ok   hago run says that Go is older than what it needs"
 fi
 
 # separate compilation: what the cache keeps gives the same program
@@ -420,8 +431,8 @@ fi
 # does not need them once built
 files="$out/files"
 mkdir -p "$files/app" "$files/pages/Site/pages"
-printf 'module hago.test/pages\n\ngo 1.25.0\n' >"$files/pages/go.mod"
-printf 'module hago.test/app\n\ngo 1.25.0\n\nrequire hago.test/pages v0.0.0\n\nreplace hago.test/pages => ../pages\n' >"$files/app/go.mod"
+printf 'module hago.test/pages\n\ngo 1.27.0\n' >"$files/pages/go.mod"
+printf 'module hago.test/app\n\ngo 1.27.0\n\nrequire hago.test/pages v0.0.0\n\nreplace hago.test/pages => ../pages\n' >"$files/app/go.mod"
 printf 'package pages\n' >"$files/pages/doc.go"
 printf 'module Site.Pages where\n\nforeign import go embed "pages/home.txt" home :: String\nforeign import go embed "pages" pages :: [(String, String)]\n' >"$files/pages/Site/Pages.hgo"
 printf 'module Main where\n\nimport Site.Pages\n\nmain :: IO ()\nmain = print home >> print pages\n' >"$files/app/Main.hgo"
@@ -479,7 +490,7 @@ fi
 # package without a Go file (pure) it removes, which hago says then and after
 pkgs="$out/packages"
 mkdir -p "$pkgs/pure" "$pkgs/app/internal/own" && cp -R packages/app packages/shapes "$pkgs" && rm "$pkgs/app/hago_packages.go"
-printf 'module hago.test/pure\n\ngo 1.25.0\n' >"$pkgs/pure/go.mod"
+printf 'module hago.test/pure\n\ngo 1.27.0\n' >"$pkgs/pure/go.mod"
 printf 'module Pure where\n\nthree :: Int\nthree = 3\n' >"$pkgs/pure/Pure.hgo"
 printf 'package own\n\nfunc Four() int { return 4 }\n' >"$pkgs/app/internal/own/own.go"
 cat >"$pkgs/app/Own.hgo" <<'END'
@@ -522,7 +533,7 @@ chmod u+w "$pkgs/app"
 
 # two packages with the same module are an error that names both
 mkdir "$out/conflict" && cp -R packages/app packages/shapes "$out/conflict" && cp -R packages/shapes "$out/conflict/other"
-printf 'module hago.test/other\n\ngo 1.25.0\n' >"$out/conflict/other/go.mod"
+printf 'module hago.test/other\n\ngo 1.27.0\n' >"$out/conflict/other/go.mod"
 printf '\nrequire hago.test/other v0.0.0\n\nreplace hago.test/other => ../other\n' >>"$out/conflict/app/go.mod"
 if output=$(GOPROXY=off "$hago" check "$out/conflict/app/Main.hgo" 2>&1) || ! grep -qF "cannot tell which module Shapes to use" <<<"$output" \
   || ! grep -qF "hago.test/other v0.0.0, in" <<<"$output" || ! grep -qF "hago.test/shapes v0.0.0, in" <<<"$output"; then

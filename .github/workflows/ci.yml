@@ -10,7 +10,7 @@ jobs:
         # programs of fuzz/ run in a job of their own, beside the rest, and
         # on the newest Go only: they check Hago against GHC, not Go
         include:
-          - { name: 'check (1.25)', go: '1.25', fuzz: 'no' }
+          - { name: 'check (1.27)', go: '1.27', fuzz: 'no' }
           - { name: 'check (stable)', go: 'stable', fuzz: 'no' }
           - { name: 'fuzz (stable)', go: 'stable', fuzz: 'only' }
     steps:

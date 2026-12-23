@@ -1,0 +1,47 @@
+-- Data.UUID: new ones, and those of a text, of bytes and of JSON.
+module Main where
+
+import Data.ByteString (pack, unpack)
+import qualified Data.HashMap.Strict as HashMap
+import Data.Json
+import Data.List (nub, sort)
+import qualified Data.Map as Map
+import qualified Data.String as S
+import Data.UUID (UUID)
+import qualified Data.UUID as UUID
+
+data Order = Order {id :: UUID, total :: Int}
+  deriving (Eq, Show, ToJson, FromJson)
+
+-- The digit that says how it was made.
+version :: UUID -> String
+version u = S.take 1 (S.drop 14 (show u))
+
+main :: IO ()
+main = do
+  random <- mapM (const UUID.nextRandom) [1 .. 1000]
+  timed <- mapM (const UUID.nextV7) [1 .. 1000]
+  print (nub (map version random), nub (map version timed))
+  print (length (nub (sort (random ++ timed))), timed == sort timed)
+  print (all (\u -> UUID.fromString (UUID.toString u) == Just u && UUID.fromByteString (UUID.toByteString u) == Just u) random)
+  -- the forms a text may have
+  let text = "f81d4fae-7dec-11d0-a765-00a0c91e6bf6"
+      forms = [text, S.toUpper text, "{" ++ text ++ "}", "urn:uuid:" ++ text, S.filter (/= '-') text]
+  mapM_ (print . UUID.fromString) forms
+  print (map UUID.fromString ["", "f81d4fae", text ++ "0", S.replace "f" "g" text, S.replace "-" "_" text])
+  -- bytes, whose order is the text's
+  print (fmap (unpack . UUID.toByteString) (UUID.fromString text))
+  print (UUID.fromByteString (pack [0 .. 15]), UUID.fromByteString (pack [0 .. 14]))
+  print (UUID.nil, Just UUID.nil < UUID.fromString text)
+  -- the key of a map, of both kinds
+  case random of
+    one : two : _ -> do
+      print (Map.lookup two (Map.fromList [(one, 1), (two, 2)]), HashMap.lookup two (HashMap.fromList [(one, 1), (two, 2)]))
+    _ -> putStrLn "none"
+  -- JSON
+  case UUID.fromString text of
+    Just u -> do
+      putStrLn (encode (Order {id = u, total = 12}))
+      print (decode (encode (Order {id = u, total = 12})) == Right (Order {id = u, total = 12}))
+    Nothing -> putStrLn "none"
+  print (decode "{\"id\": \"seventeen\", \"total\": 12}" :: Either String Order)

@@ -2418,6 +2418,13 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       check what it did to a file when it did nothing: 0.28 s to 0.16 in fifteen files.
 - [x] **`hago fmt` ends when a file's last line is a comment** (2026-12-23): it looked for the code
       after it without an end, and `hago verify` with it.
+- [x] **The oldest Go is 1.27, and `Data.UUID`** (2026-12-23). Go keeps its last two versions, so
+      1.25 had no more fixes. 1.26 has them until 1.28 is out, but Go gets the version that a `go.mod`
+      asks for by itself, and 1.27 has `uuid`. When go refuses a program and it is older than that,
+      hago says so. `Data.UUID` keeps one as its text, whose order is that of its bytes: `nextRandom`
+      has the name of Haskell's `Data.UUID.V4`, and there is `nextV7`. (`examples/uuid.hgo`.)
+      Checked with Go 1.28rc1 too: only `check.sh` had to change, which linked with Go what is made
+      for TinyGo, and 1.28 refuses to.
 - [x] **Files through a `Handle`** (2026-12-05): `openFile` and `withFile` in `ReadMode`,
       `WriteMode` and `AppendMode` (no `ReadWriteMode`), over `*os.File` and `bufio`
       (`runtime/lib_files.go`); `hGetLine`, `hGetChar`, `hGetContents`, `hIsEOF`, `hPutStr`,

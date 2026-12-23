@@ -456,7 +456,7 @@ those.
 | HTTP | `http-client`, `warp`, `servant` | `net/http` (routes with a method and wildcards, 1.22) | **yes**: `Network.HTTP`, and `Network.HTTP.Server`, with 1.22's routes, handlers that are functions, limits by default and tests without a network; calls with types between a server and its clients (`Network.HTTP.Call`), a record of them, as tRPC's | Routes written by hand are not checked by their types, as `servant`'s are; calls are. No WebSockets. |
 | Logging | `katip`, `co-log` | `log/slog` | **yes**: `System.Log`, with fields from `Data.Json` | — |
 | Cryptography and hashes | `crypton`, `hashable` | `crypto/*`, `hash/*` | **partly**: SHA, HMAC, Ed25519, base64, hex | Encryption: AES-GCM. |
-| Identifiers | `uuid` | `uuid` (1.27) | **no** | A direct wrapper. |
+| Identifiers | `uuid` | `uuid` (1.27) | **yes**: `Data.UUID`, versions 4 and 7, with instances for `Data.Json` and `Data.HashMap` | — |
 | Databases | `postgresql-simple`, HDBC | `database/sql` (drivers outside) | **no** | Possible through `foreign import go` and a `go.mod` that requires the driver. |
 | Testing | QuickCheck, hspec, criterion | `testing`, fuzzing, `B.Loop`, `synctest` | **yes**: `Test.QuickCheck`, with shrinking, and `hago test`, which finds the properties by their type | The compiler is also tested with random programs (`fuzz/`), against itself without optimising and against GHC: they found eleven bugs. `hago test` has no benchmarks, coverage or fuzzing. |
 | Lenses | `lens`, `microlens`, `optics` | **none** | **yes**: `Control.Lens` and `#field` | Every optic by name, without operators; `Data.Functor.Const`. `Map`, `Seq` and `Vector` are `Traversable`. |

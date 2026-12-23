@@ -1,0 +1,70 @@
+-- Identifiers that nobody has to hand out: 128 bits, different from every
+-- other wherever they are made (RFC 9562), over Go's uuid. To be imported
+-- qualified:
+--
+--   do order <- UUID.nextRandom
+--      print order   -- 3d813cbb-47fb-42ba-91df-831e1593ac29
+--
+-- Its text is what show writes, what Data.Json reads and writes, and what
+-- they are ordered by, which is also the order of their bytes.
+module Data.UUID
+  ( UUID, nextRandom, nextV7, nil
+  , toString, fromString, toByteString, fromByteString
+  ) where
+
+import Data.ByteString (ByteString)
+import Data.Hashable (Hashable)
+import Data.Json (FromJson (..), ToJson (..))
+
+-- One of them, kept as its text in small letters.
+newtype UUID = UUID String
+  deriving newtype (Eq, Ord, Hashable)
+
+instance Show UUID where
+  show (UUID text) = text
+
+instance ToJson UUID where
+  toJson (UUID text) = toJson text
+
+instance FromJson UUID where
+  decoder = decoder >>= \s -> case fromString s of
+    Just u -> pure u
+    Nothing -> fail ("expected a UUID like 3d813cbb-47fb-42ba-91df-831e1593ac29, not " ++ show s)
+
+foreign import go "rt_uuidV4" goV4 :: IO String
+foreign import go "rt_uuidV7" goV7 :: IO String
+foreign import go "rt_uuidParse" goParse :: String -> Either String String
+foreign import go "rt_uuidBytes" goBytes :: String -> ByteString
+foreign import go "rt_uuidFromBytes" goFromBytes :: ByteString -> Either String String
+
+-- A new one, all of it random (version 4), from the system's source of
+-- random bytes, so that nobody can guess it.
+nextRandom :: IO UUID
+nextRandom = fmap UUID goV4
+
+-- A new one that starts with the time (version 7) and comes after those that
+-- this program made before, unless the clock is set back: what the key of a
+-- table is better as, since the new rows go at the end. Who has it knows
+-- when it was made.
+nextV7 :: IO UUID
+nextV7 = fmap UUID goV7
+
+-- 00000000-0000-0000-0000-000000000000, which no other is.
+nil :: UUID
+nil = UUID "00000000-0000-0000-0000-000000000000"
+
+toString :: UUID -> String
+toString (UUID text) = text
+
+-- The one a text says, in small letters or capitals, also without the
+-- dashes, between braces or after urn:uuid:, or Nothing.
+fromString :: String -> Maybe UUID
+fromString s = either (const Nothing) (Just . UUID) (goParse s)
+
+-- Its 16 bytes.
+toByteString :: UUID -> ByteString
+toByteString (UUID text) = goBytes text
+
+-- The one that 16 bytes are, or Nothing if they are not 16.
+fromByteString :: ByteString -> Maybe UUID
+fromByteString b = either (const Nothing) (Just . UUID) (goFromBytes b)

@@ -7,7 +7,7 @@ import Hago.Doc (documentLibrary, lookUp, signatures)
 import Hago.Cache (keepProgram, keptProgram)
 import Hago.Driver (Compiled (..), GoSource, SearchPath (..), checkFile, checkFiles, compileFile, interfacesOf, libraryInterfaces, moduleRoot, packageSearchPath, quoteSource, reportError, searchPath, writeGo)
 import Hago.Format (format)
-import Hago.GoModule (goBuildFast, goModRoot, goPackageIn, importsOutside, modulePathOf, needsGoMod)
+import Hago.GoModule (goBuildFast, goModRoot, goPackageIn, importsOutside, modulePathOf, needsGoMod, tellOldGo)
 import Hago.Parser (parseModule)
 import Hago.Repl (repl)
 import Hago.Syntax (Module (..), splitQual, unqual)
@@ -16,7 +16,7 @@ import Hago.Wire (Calls (..), Line (..), Severity (..), callsIn, compareCalls, p
 import Control.Concurrent (forkIO)
 import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (SomeException, finally, fromException, throwIO, try)
-import Control.Monad (filterM, forM, when)
+import Control.Monad (unless, filterM, forM, when)
 import qualified Data.ByteString.Char8 as B
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace, isUpper, toLower)
 import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, sort)
@@ -214,7 +214,9 @@ executable path file dir exe = do
           (Nothing, pkgs@(_ : _)) -> do
             hPutStrLn stderr (needsGoMod file (takeDirectory file) pkgs)
             pure (ExitFailure 1)
-          (modRoot, _) -> goBuildFast modRoot flags out go exe profile
+          (modRoot, _) -> do
+            code <- goBuildFast modRoot flags out go exe profile
+            code <$ unless (code == ExitSuccess) tellOldGo
       where
         isLine l = any (== B.pack l) (B.lines go)
         flags = ["-buildmode=c-shared" | any (B.pack "//go:wasmexport " `B.isPrefixOf`) (B.lines go)]

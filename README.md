@@ -61,7 +61,7 @@ here:
 
 ## Installing
 
-You need GHC (9.12 is tested) with cabal, and Go 1.25 or later. Nothing else: no C library
+You need GHC (9.12 is tested) with cabal, and Go 1.27 or later. Nothing else: no C library
 has to be installed.
 
 ```sh

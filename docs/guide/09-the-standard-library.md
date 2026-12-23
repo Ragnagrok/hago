@@ -48,6 +48,7 @@ the terminal, a line for each name (see [Using it](02-using-it.md)):
 | `Data.Time` | Go's `time.Time`: `getCurrentTime`, `diffSeconds`, `addSeconds`, `format` and `parse` with Go's layouts, `year`, `month`, `day`... |
 | `Crypto.Hash`, `Data.Encoding` | `sha1`, `sha256`, `sha512` in hexadecimal, `hmacSha256` and `hmacSha512` with a key, and `sameHash` to compare them; `base64Encode`, `base64Decode`, `hexEncode`, `hexDecode`; all of a `String`, and with `Bytes` at the end of the name (`sha256Bytes`), of a `ByteString`; `percentEncode` and `percentDecode`, for the parts of an address; and `escapeHtml` |
 | `Crypto.Ed25519` | signatures: `generateKey`, `publicKey`, `sign`, `verify`, and the keys to `ByteString` and back |
+| `Data.UUID` | identifiers, Go's `uuid`: `nextRandom` (version 4), `nextV7`, which starts with the time and sorts by it, `fromString`, `toString`, and their 16 bytes; they are read and written as JSON, and can be the key of a map; import it qualified |
 | `Data.Json` | JSON written from Hago's types and read into them, with `deriving (ToJson, FromJson)` or a decoder by hand, and errors that say where: see [JSON](#json) |
 | `Data.Csv` | CSV over Go's `encoding/csv`: `decode`, `encode`, `named` (rows by the names of their columns), other separators, and `withFile` for a file too large for memory: see [CSV](#csv); import it qualified |
 | `System.Process` | `readProcess`: runs a program with arguments and input, and gives its output |

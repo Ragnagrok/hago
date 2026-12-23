@@ -118,9 +118,8 @@ added since, what fits a strict language compiled by specialisation.
 
 ## What is next
 
-For later ([the comparison](compare.md) says what each would take):
-
-- **Library:** `uuid`, once the oldest Go supported has it (1.27).
+Nothing is decided. [The comparison](compare.md) says what is missing beside Haskell and Go, and
+what each would take.
 
 ## Limits of what there is
 
