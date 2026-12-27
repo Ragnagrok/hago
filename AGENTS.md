@@ -171,6 +171,8 @@ say = \case
 A test is a `Property`, or a function to one, which is tried with a hundred random values. Each one that the
 module exports is run, so the module has a list of what it exports, without its helpers. A test cannot import `Main`, so what is tested is in a module of its own.
 `Test.QuickCheck` is Haskell's, with `Positive`, `NonNegative`, `NonZero` and `NonEmptyList`, and without labels or coverage.
+Where what may go wrong is the order of things (threads, a protocol, the states of a purchase), `always` of `Test.Model` tries
+every one.
 
 ```haskell
 module CalcTest (calculates, saysWhatIsWrong, addsAsInt) where

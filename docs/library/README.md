@@ -89,6 +89,7 @@ above each declaration. Do not edit these files; edit the sources and run `hago 
 | [System.Process](System.Process.md) | Running other programs. |
 | [System.Random](System.Random.md) | Pseudo-random numbers. |
 | [System.Timeout](System.Timeout.md) | A limit of time for an action. |
+| [Test.Model](Test.Model.md) | Models explored whole, as TLC does with those of TLA+: a state to start in, the steps that can be taken from each, and a rule that every state must keep. |
 | [Test.QuickCheck](Test.QuickCheck.md) | Properties tested on random values, as Haskell's QuickCheck (Claessen and Hughes, "QuickCheck: a lightweight tool for random testing of Haskell programs", 2000). |
 | [Text.Parser](Text.Parser.md) | Parser combinators in the style of Parsec: a parser that fails after consuming input does not let <\|> try the next one, so a choice looks at one character and errors point at the place where the input went wrong. |
 | [Text.Pretty](Text.Pretty.md) | Wadler's pretty printer, in the form Lindig gave it for strict languages ("Strictly Pretty", 2000): a group is printed flat when it fits in what is left of the line, and the choice is made by measuring instead of by building both layouts lazily. |

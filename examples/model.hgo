@@ -1,0 +1,48 @@
+-- Test.Model outside a test: a farmer who crosses a river with a wolf, a goat
+-- and a cabbage, one at a time. The rule is that they never get across, so the
+-- way to the state that breaks it is the answer.
+module Main where
+
+import Data.List (delete, partition)
+import Test.Model
+
+data Thing = Wolf | Goat | Cabbage
+  deriving (Eq, Ord, Show)
+
+data River = River {here :: [Thing], farmerHere :: Bool}
+  deriving (Eq, Ord, Show)
+
+data Crossing = Alone | With Thing
+  deriving (Eq, Show)
+
+crossing :: Model River Crossing
+crossing = Model
+  { start = River [Wolf, Goat, Cabbage] True
+  , steps = \r -> [(c, r') | (c, r') <- moves r, safe r']
+  , holds = \r -> not (null r.here) || r.farmerHere
+  }
+
+everything :: [Thing]
+everything = [Wolf, Goat, Cabbage]
+
+moves :: River -> [(Crossing, River)]
+moves r = (Alone, River r.here (not r.farmerHere)) : [(With t, River (move t) (not r.farmerHere)) | t <- mine]
+  where
+    (on, off) = partition (`elem` r.here) everything
+    mine = if r.farmerHere then on else off
+    move t = if r.farmerHere then delete t r.here else filter (`elem` (t : r.here)) everything
+
+-- Nobody eats anybody where the farmer is not.
+safe :: River -> Bool
+safe r = not (Goat `elem` alone && (Wolf `elem` alone || Cabbage `elem` alone))
+  where
+    alone = if r.farmerHere then filter (`notElem` r.here) everything else r.here
+
+main :: IO ()
+main = do
+  case explore 1000 crossing of
+    Broken path -> mapM_ (\(c, r) -> putStrLn (show c ++ ", which leaves " ++ show r.here)) path
+    other -> print other
+  -- With a rule that always holds, every state is looked at, or as many as asked for.
+  print (explore 1000 crossing {holds = const True})
+  print (explore 5 crossing {holds = const True})

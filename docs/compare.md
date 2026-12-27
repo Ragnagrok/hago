@@ -4,7 +4,7 @@ What each of four has: Haskell 98, Haskell 2010, Hago and Go. Why Haskell 2010 c
 changed, what each thing means in a strict language compiled to Go, which parts of Go can help
 Hago, and what to take from Elm and PureScript, Hago's closest relatives.
 
-Hago as of 2026-12-16; Go 1.27.4; GHC 9.12, the one Hago is tested against. The Hago columns
+Hago as of 2026-12-27; Go 1.27.4; GHC 9.12, the one Hago is tested against. The Hago columns
 were checked by compiling test programs. What Hago has, what is next and what it leaves out on
 purpose is on the [status](status.md) page.
 
@@ -96,7 +96,7 @@ has it; **partly**: in part, or differently; **no**: it does not; **n/a**: it do
 | Exceptions | `catch` and `ioError` over `IOError` | The same, and `System.IO.Error` | **Go's way**: expected errors are values; a bug is a panic with a message that says where it happened; `bracket`, `finally`, `try`; `exitWith` cleans up | `panic`/`recover`, `error` values, `errors.AsType` (1.26) | No hierarchy of exceptions and no asynchronous exceptions, on purpose: a thread that is cancelled stops where it waits. |
 | Concurrency | No | No ("implementation-defined") | **more**: `forkIO`, MVars, Go's channels and `select`, `async`, `Concurrently`, `parMap`; `race`, `withAsync`, `cancel` and `timeout` cancel through `context` | Goroutines, channels, `select`, `sync`, `context` | No `killThread`: Go does not stop goroutines from outside. A thread is told, and stops where it waits. |
 | Mutable state | No (only an immutable `Array`) | No | **more**: `IORef`, `ST` with a pure `runST`, mutable vectors and hash tables | Everything is mutable | |
-| FFI | No (a 2003 addendum) | `foreign import ccall`, `Foreign.*` | **its own**: `foreign import go`, `go type`, `sequential`, `embed`; `Either IOError` for a Go `error`; a failure in a callback reaches the Hago outside; no `export` | cgo | Simpler than C's: types cross without marshalling. |
+| FFI | No (a 2003 addendum) | `foreign import ccall`, `Foreign.*` | **its own**: `foreign import go`, `go type`, `sequential`, `embed`; `Either IOError` for a Go `error`; a failure in a callback reaches the Hago outside; `foreign export go`, which makes a Go package of a module, or a WebAssembly module | cgo | Simpler than C's: types cross without marshalling. |
 
 ## What Haskell 2010 brought, why, and what it means in Hago
 
@@ -458,7 +458,7 @@ those.
 | Cryptography and hashes | `crypton`, `hashable` | `crypto/*`, `hash/*` | **partly**: SHA, HMAC, Ed25519, base64, hex | Encryption: AES-GCM. |
 | Identifiers | `uuid` | `uuid` (1.27) | **yes**: `Data.UUID`, versions 4 and 7, with instances for `Data.Json` and `Data.HashMap` | — |
 | Databases | `postgresql-simple`, HDBC | `database/sql` (drivers outside) | **no** | Possible through `foreign import go` and a `go.mod` that requires the driver. |
-| Testing | QuickCheck, hspec, criterion | `testing`, fuzzing, `B.Loop`, `synctest` | **yes**: `Test.QuickCheck`, with shrinking, and `hago test`, which finds the properties by their type | The compiler is also tested with random programs (`fuzz/`), against itself without optimising and against GHC: they found eleven bugs. `hago test` has no benchmarks, coverage or fuzzing. |
+| Testing | QuickCheck, hspec, criterion | `testing`, fuzzing, `B.Loop`, `synctest` | **yes**: `Test.QuickCheck`, with shrinking, `Test.Model`, which goes through every state of a model, and `hago test`, which finds the properties by their type | The compiler is also tested with random programs (`fuzz/`), against itself without optimising and against GHC: they found eleven bugs. `hago test` has no benchmarks, coverage or fuzzing. |
 | Lenses | `lens`, `microlens`, `optics` | **none** | **yes**: `Control.Lens` and `#field` | Every optic by name, without operators; `Data.Functor.Const`. `Map`, `Seq` and `Vector` are `Traversable`. |
 | Advanced concurrency | `async`, `stm` | `sync`, `context`; `errgroup` outside the standard library | **yes**: `async`, `Concurrently`, channels; cancellation with `context` | No STM. |
 

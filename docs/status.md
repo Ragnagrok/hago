@@ -1,6 +1,6 @@
 # Status
 
-What Hago has, what is next, and what it leaves out on purpose, as of 2026-12-16. This page is
+What Hago has, what is next, and what it leaves out on purpose, as of 2026-12-27. This page is
 updated in the same commit as the work it describes; [progress.md](../progress.md) is the log of
 how each piece was done.
 
@@ -108,7 +108,8 @@ added since, what fits a strict language compiled by specialisation.
   and [the reference](library/README.md)).
 - Tools: `hago build`, `run`, `check`, `test`, `repl`, `fmt`, `doc` and `diff`, and a VS Code
   extension ([Using it](guide/02-using-it.md)). `hago test` finds a project's QuickCheck
-  properties by their type and runs them. Errors quote the line, mark the place and say what to
+  properties by their type and runs them, and `Test.Model` goes through every state of a model
+  ([Models](guide/02-using-it.md#models)). Errors quote the line, mark the place and say what to
   do; a hole says what fits there; a warning says where an orphan instance is. Every line of the
   Go says which line of the source it comes
   from, so failures, traces and profiles point at the `.hgo` files.

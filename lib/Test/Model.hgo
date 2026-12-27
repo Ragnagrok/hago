@@ -1,0 +1,82 @@
+-- Models explored whole, as TLC does with those of TLA+: a
+-- state to start in, the steps that can be taken from each, and a rule that
+-- every state must keep. Where a property of Test.QuickCheck tries a hundred
+-- random cases, this goes through every state that the steps reach, so a
+-- rule that holds is proved, for that model, and one that does not is shown
+-- broken by one of the shortest ways there:
+--
+--   airlock :: Model Doors Move
+--   airlock = Model
+--     { start = Doors {inner = False, outer = False}
+--     , steps = \d ->
+--         [(Inner, d {inner = not d.inner}) | d.inner || not d.outer]
+--           ++ [(Outer, d {outer = not d.outer}) | d.outer || not d.inner]
+--     , holds = \d -> not (d.inner && d.outer)
+--     }
+--
+--   neverBothOpen :: Property
+--   neverBothOpen = always airlock
+--
+-- It is for what goes wrong in an order that nobody thought of: a protocol,
+-- a lock, orders that are paid and cancelled. A step is one of the things
+-- that may happen next, whoever does it, so two threads are a model whose
+-- steps are those of both. That a state is never stuck is a rule too:
+-- holds = \s -> finished s || not (null (...)), with the steps from s.
+--
+-- States are compared with Ord, and kept in a set: a model that counts
+-- without end has no last state, and needs a bound of its own.
+module Test.Model
+  ( Model (..), Outcome (..), explore, always
+  ) where
+
+import qualified Data.Set as Set
+import qualified Data.String as S
+import Test.QuickCheck (Property, counterexample, ioProperty, property)
+
+-- A state s to start in, what can happen in each (a says what, and the
+-- state it leaves), and what must be true of every one.
+data Model s a = Model
+  { start :: s
+  , steps :: s -> [(a, s)]
+  , holds :: s -> Bool
+  }
+
+-- What exploring a model finds. Proved: the rule holds in every state, and
+-- there are so many. Broken: a state breaks it, and these are the steps to
+-- it from the start, each with the state it leaves; there are none if it is
+-- the start, and no way there is shorter. Unknown: the rule held in that
+-- many states, and there are more.
+data Outcome s a = Proved Int | Broken [(a, s)] | Unknown Int
+  deriving (Eq, Show)
+
+-- Goes through the states of a model, the nearest to the start first, and
+-- stops at one that breaks the rule, or having looked at so many.
+explore :: Ord s => Int -> Model s a -> Outcome s a
+explore limit model = go 0 (Set.singleton model.start) [([], model.start)] []
+  where
+    -- The states looked at, those ever seen, and those to look at: the ones
+    -- as far as this, and the ones a step further, the last first.
+    go n _ [] [] = Proved n
+    go n seen [] further = go n seen (reverse further) []
+    go n seen ((path, s) : rest) further
+      | n >= limit = Unknown n
+      | not (model.holds s) = Broken (reverse path)
+      | otherwise =
+          let (seen', further') = foldl (visit path) (seen, further) (model.steps s)
+          in go (n + 1) seen' rest further'
+    visit path (seen, further) (a, s)
+      | Set.member s seen = (seen, further)
+      | otherwise = (Set.insert s seen, ((a, s) : path, s) : further)
+
+-- The rule of a model as a property, which hago test finds. One that fails
+-- shows the steps to the state that breaks it. It looks at a million states
+-- at most, and fails if there are more: explore takes another limit.
+always :: (Ord s, Show s, Show a) => Model s a -> Property
+always model = ioProperty (pure (verdict (explore 1000000 model)))
+  where
+    -- In an action, so that a test that is not run explores nothing.
+    verdict = \case
+      Proved _ -> property True
+      Broken path -> counterexample (S.intercalate "\n" (("start: " ++ show model.start) : map step path)) False
+      Unknown n -> counterexample ("the model has more than " ++ show n ++ " states") False
+    step (a, s) = show a ++ ": " ++ show s

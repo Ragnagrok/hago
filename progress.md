@@ -2425,6 +2425,13 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       has the name of Haskell's `Data.UUID.V4`, and there is `nextV7`. (`examples/uuid.hgo`.)
       Checked with Go 1.28rc1 too: only `check.sh` had to change, which linked with Go what is made
       for TinyGo, and 1.28 refuses to.
+- [x] **`Test.Model`** (2026-12-27): every state that a model reaches, the nearest first, so a rule
+      that holds is proved for the model, and one that does not is broken by one of the shortest ways
+      there. The idea is from comparing Hago with [Blood](https://blood-lang.org), whose `verify`
+      package does it; in Hago it is a breadth-first search over a `Data.Set`, and `always` makes a
+      property of it that `hago test` finds. A million states of an `Int` take 1.6 s and 290 MB, the
+      most that `always` looks at. Not there: that something ends up happening (liveness), and states
+      that are the same but for who is who. (`examples/model.hgo`, `examples/ModelTest.hgo`.)
 - [x] **Files through a `Handle`** (2026-12-05): `openFile` and `withFile` in `ReadMode`,
       `WriteMode` and `AppendMode` (no `ReadWriteMode`), over `*os.File` and `bufio`
       (`runtime/lib_files.go`); `hGetLine`, `hGetChar`, `hGetContents`, `hIsEOF`, `hPutStr`,

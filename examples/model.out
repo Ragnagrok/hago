@@ -1,0 +1,9 @@
+With Goat, which leaves [Wolf,Cabbage]
+Alone, which leaves [Wolf,Cabbage]
+With Wolf, which leaves [Cabbage]
+With Goat, which leaves [Goat,Cabbage]
+With Cabbage, which leaves [Goat]
+Alone, which leaves [Goat]
+With Goat, which leaves []
+Proved 10
+Unknown 5

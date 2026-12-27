@@ -1,0 +1,84 @@
+-- Test.Model: rules that hold in every state of a model, and one that does not.
+module ModelTest (neverBothOpen, foundBroken, lostUpdate, locked, brokenAtTheStart, noEnd, shortest) where
+
+import Test.Model
+import Test.QuickCheck
+
+data Doors = Doors {inner :: Bool, outer :: Bool}
+  deriving (Eq, Ord, Show)
+
+data Move = Inner | Outer
+  deriving (Eq, Show)
+
+-- An airlock, whose doors only open when the other is shut if there is an interlock.
+airlock :: Bool -> Model Doors Move
+airlock interlock = Model
+  { start = Doors False False
+  , steps = \d ->
+      [(Inner, d {inner = not d.inner}) | d.inner || free d.outer]
+        ++ [(Outer, d {outer = not d.outer}) | d.outer || free d.inner]
+  , holds = \d -> not (d.inner && d.outer)
+  }
+  where
+    free other = not interlock || not other
+
+neverBothOpen :: Property
+neverBothOpen = always (airlock True) .&&. explore 10 (airlock True) === Proved 3
+
+foundBroken :: Property
+foundBroken = explore 10 (airlock False) === Broken [(Inner, Doors True False), (Outer, Doors True True)]
+
+-- Two threads that add one to a counter by reading it and writing it back.
+data Thread = Ready | Holding Int | Done
+  deriving (Eq, Ord, Show)
+
+data Counter = Counter {value :: Int, threads :: (Thread, Thread)}
+  deriving (Eq, Ord, Show)
+
+data Event = Reads Int | Writes Int
+  deriving (Eq, Show)
+
+-- With a lock, a thread only reads when the other is not between its two steps.
+adding :: Bool -> Model Counter Event
+adding lock = Model
+  { start = Counter 0 (Ready, Ready)
+  , steps = \c -> case c.threads of
+      (a, b) ->
+        [(e, Counter v (a', b)) | (e, v, a') <- step 1 c.value a b]
+          ++ [(e, Counter v (a, b')) | (e, v, b') <- step 2 c.value b a]
+  , holds = \c -> c.threads /= (Done, Done) || c.value == 2
+  }
+  where
+    step who v mine other = case mine of
+      Ready | not (lock && holding other) -> [(Reads who, v, Holding v)]
+      Holding seen -> [(Writes who, seen + 1, Done)]
+      _ -> []
+    holding = \case
+      Holding _ -> True
+      _ -> False
+
+lostUpdate :: Property
+lostUpdate = case explore 100 (adding False) of
+  Broken path -> map fst path === [Reads 1, Reads 2, Writes 1, Writes 2]
+  _ -> property False
+
+locked :: Property
+locked = always (adding True)
+
+brokenAtTheStart :: Property
+brokenAtTheStart = explore 10 (Model 1 (\n -> [((), n + 1)]) even) === (Broken [] :: Outcome Int ())
+
+noEnd :: Property
+noEnd = explore 1000 (Model 0 (\n -> [((), n + 1)]) (>= 0)) === (Unknown 1000 :: Outcome Int ())
+
+-- From 0, by adding one or doubling, to any number: as short a way as a search by hand gives.
+shortest :: Positive Int -> Property
+shortest (Positive n) = case explore 100000 model of
+  Broken path -> length path === fewest n
+  _ -> property False
+  where
+    model = Model 0 (\x -> [("add", x + 1)] ++ [("double", 2 * x) | x <= n]) (/= n)
+    fewest m
+      | m <= 1 = m
+      | odd m = 1 + fewest (m - 1)
+      | otherwise = 1 + fewest (div m 2)

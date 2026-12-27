@@ -180,6 +180,65 @@ not compile, or a value at the top of a module fails when it starts, its files a
 programs, and so on, so that only the file with the fault is lost. A test that never ends is
 stopped with Ctrl-C: there is no time limit.
 
+### Models
+
+A random case seldom has the one order of things that breaks a protocol or a lock.
+[`Test.Model`](../library/Test.Model.md) goes through all of them: a model is a state to start
+in, the steps that can be taken from each state, and a rule that every state must keep. Here are
+two threads that add one to a counter, each by reading it and then writing it back:
+
+```haskell
+-- CounterTest.hgo
+module CounterTest where
+
+import Test.Model
+import Test.QuickCheck
+
+data Thread = Ready | Read Int | Done
+  deriving (Eq, Ord, Show)
+
+data Event = AReads | AWrites | BReads | BWrites
+  deriving Show
+
+-- The counter, and where each thread is.
+counter :: Model (Int, Thread, Thread) Event
+counter = Model
+  { start = (0, Ready, Ready)
+  , steps = \(n, a, b) ->
+      [(AReads, (n, Read n, b)) | a == Ready]
+        ++ [(AWrites, (seen + 1, Done, b)) | Read seen <- [a]]
+        ++ [(BReads, (n, a, Read n)) | b == Ready]
+        ++ [(BWrites, (seen + 1, a, Done)) | Read seen <- [b]]
+  , holds = \(n, a, b) -> n == 2 || a /= Done || b /= Done
+  }
+
+bothCount :: Property
+bothCount = always counter
+```
+
+```console
+$ hago test
+FAIL CounterTest.bothCount   CounterTest.hgo:26
+     *** Failed! Falsified (after 1 test):
+     start: (0,Ready,Ready)
+     AReads: (0,Read 0,Ready)
+     BReads: (0,Read 0,Read 0)
+     AWrites: (1,Done,Read 0)
+     BWrites: (1,Done,Done)
+     repeat it: hago test -seed 734950266 -run CounterTest.bothCount CounterTest.hgo
+1 of 1 failed
+```
+
+- **What it shows is one of the shortest ways to break the rule,** since it looks at the nearest
+  states first. There is nothing to shrink.
+- **A rule that holds is proved for the model,** and not only for a hundred cases. That the
+  program does what the model says is another matter: when the steps call the program's own
+  functions, as `apply order event`, it is the program that is explored.
+- **States are compared, and kept in a set,** so their type needs `Ord`. `always` looks at a
+  million at most and fails if there are more: keep a model small (two threads, three orders),
+  or give `explore` another limit. `explore` gives what it found as a value: how many states, or
+  the steps.
+
 ## Editors
 
 [`editors/vscode`](https://github.com/Ragnagrok/hago/tree/main/editors/vscode) is a VS Code
