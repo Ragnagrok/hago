@@ -65,10 +65,10 @@ thirdParty p = '.' `elem` takeWhile (/= '/') p
 
 -- | The packages a Go file that hago generated imports from outside Go's
 -- standard library.
-importsOutside :: String -> [String]
+importsOutside :: B.ByteString -> [String]
 importsOutside go = nub [p | l <- importLines, Just p <- [quoted l], thirdParty p]
   where
-    importLines = takeWhile (/= ")") (drop 1 (dropWhile (/= "import (") (map trimSpace (lines go))))
+    importLines = takeWhile (/= ")") (drop 1 (dropWhile (/= "import (") (map (trimSpace . B.unpack) (B.lines go))))
     trimSpace = reverse . dropWhile (== ' ') . reverse . dropWhile (`elem` " \t")
     quoted l = case dropWhile (/= '"') l of
       '"' : more | (p, "\"") <- break (== '"') more -> Just p

@@ -2492,6 +2492,12 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
 - [x] **An `MVar` wakes one of those that wait** (2026-12-28), and all only if some of them read it: with 64 that take from one, 2.6 times as
       fast. A server with 300 workers used more than twice the processor when it had one client, for this.
 - [x] **Whether a goroutine is Hago's is a mark on it** (2026-12-28), and not looked for in its stack at each wait: that was 4% of a server's time.
+- [x] **The Go of a big program is made in less than half the time** (2026-12-28): the backend of Líf's gift
+      cards, 10,000 lines with the libraries, took 9 s from its checked modules to its Go, and takes 3.9. The
+      passes over the whole program looked for expressions with `Data`, which asks of every node which type it
+      is, down to the characters of the names: `HasExprs`, in `Hago.Core`, goes straight to them. And the Go of
+      each definition is made apart from the others', on up to eight processors if the program is big, with a counter of its own for
+      the names it needs, and is bytes from there on. A small program takes the same.
 
 ## How to check
 

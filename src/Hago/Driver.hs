@@ -26,6 +26,7 @@ import Hago.Inline (inlineSmall)
 import Hago.Tail (endless, tailBools)
 import Hago.Lift (floatStatics, liftLocals, uniqueBinders)
 import Hago.Newtype (eraseNewtypes)
+import Hago.Parallel (manyProcessors)
 import Hago.Parser (fixityConflict, fixitiesOf, parseModule, resolveFixity)
 import Hago.Cache
 import Hago.Rename (Renamed (..), Table (..), renameModule)
@@ -425,12 +426,12 @@ executableKey dirs parts units = cacheDirectory >>= \case
 
 -- | The Go of a program for WebAssembly, which cannot start itself again:
 -- there syscall.Exec does not exist, so what calls it would not compile.
-withoutExec :: String -> String
-withoutExec = unlines . go . lines
+withoutExec :: B.ByteString -> B.ByteString
+withoutExec = B.unlines . go . B.lines
   where
-    go ls = case break (== "// --- starting again ---") ls of
+    go ls = case break (== B.pack "// --- starting again ---") ls of
       (before, []) -> before
-      (before, rest) -> before ++ drop 1 (dropWhile (/= "// --- started ---") rest)
+      (before, rest) -> before ++ drop 1 (dropWhile (/= B.pack "// --- started ---") rest)
 
 -- | What a program that compiles is warned of.
 warn :: SearchPath -> FilePath -> [(Name, Checked)] -> IO ()
@@ -755,14 +756,14 @@ goCompiler = do
 
 -- | A program in Go, without the contents of the files it embeds: the
 -- variables they go in, and where each file is.
-data GoSource = GoSource {goText :: String, goFiles :: [(String, FilePath)]}
+data GoSource = GoSource {goText :: B.ByteString, goFiles :: [(String, FilePath)]}
 
 -- | Writes a program's Go, laid out by the action given (gofmt, which would
 -- take seconds over a big file's contents) before the contents of its files
 -- go at its end, and gives it without them.
 writeGo :: FilePath -> GoSource -> IO () -> IO B.ByteString
 writeGo out go layOut = do
-  writeFile out (goText go) >> layOut
+  B.writeFile out (goText go) >> layOut
   laidOut <- B.readFile out
   appendFiles out (goFiles go)
   pure laidOut
@@ -791,7 +792,10 @@ specializeProgram file modules = do
 -- them. With each module goes its key in the cache. A module that imports one with errors is checked with what is known
 -- of it, and left out if nothing is: its errors would come from there.
 compileUnits :: [String] -> String -> Maybe FilePath -> [Unit] -> IO (Either String [(Name, String, Iface)])
-compileUnits loading stamp cache units = mapM_ trimCache cache >> go (reverse loading) M.empty M.empty [] units
+compileUnits loading stamp cache units = do
+  mapM_ trimCache cache
+  when (sum [length src | Unit _ _ src _ <- units] > 400000) manyProcessors
+  go (reverse loading) M.empty M.empty [] units
   where
     go errors _ _ done [] = pure (if null errors then Right (reverse done) else Left (intercalate errorSeparator (reverse errors)))
     go errors keys deps done (_ : _) | length errors >= 12 = go errors keys deps done []

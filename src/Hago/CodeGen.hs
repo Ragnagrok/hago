@@ -1,29 +1,28 @@
-{-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE ScopedTypeVariables #-}
-{-# LANGUAGE TypeApplications #-}
 
 -- | Typed core to Go. Output is unformatted; the driver runs gofmt on it.
 module Hago.CodeGen (generate, notForWasm, symbolPackage, Lines (..), noLines, Runtime (..), RuntimePart (..)) where
 
 import Control.Monad
 import Control.Monad.State
+import qualified Data.ByteString as B
+import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Lazy as BL
 import Data.Char
-import Data.Data (Data, gmapQr)
 import Data.Functor.Identity (runIdentity)
 import Data.Graph (SCC (..), flattenSCCs, stronglyConnComp)
 import Data.List (find, intercalate, isPrefixOf, nub, sort, stripPrefix)
 import qualified Data.IntMap as IM
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Data.Maybe (isJust, fromMaybe, isNothing, listToMaybe, mapMaybe)
+import Data.Maybe (catMaybes, isJust, fromMaybe, isNothing, listToMaybe, mapMaybe)
 import Hago.Core
 import Hago.Syntax (exportSymbol, Lit (..), Loc, Name, splitQual, tupleArity, unqual)
+import Hago.Parallel (sideBySide)
 import Hago.Specialize (instMethodName, typeTag)
 import Hago.Typecheck (primSchemes)
-import Data.Type.Equality ((:~:) (..))
-import Data.Typeable (eqT)
 import Numeric (showHex)
 
 -- | What a name refers to, and with how many arguments it is called directly.
@@ -166,32 +165,38 @@ noLines = Lines (const Nothing) Nothing
 
 -- | The Go program, but for the contents of the files it embeds: the names
 -- of the variables they go in, and where they are (see 'Hago.Files.appendFiles').
-generate :: Maybe (Name, Bool) -> Bool -> Bool -> Runtime -> Lines -> Program -> (String, [(String, FilePath)])
+generate :: Maybe (Name, Bool) -> Bool -> Bool -> Runtime -> Lines -> Program -> (B.ByteString, [(String, FilePath)])
 generate lib optimise int64 runtime lns prog = flip (,) [(v, f) | (f, v) <- M.toList fileVars] $
-  unlines (header ++ concurrentConsts ++ [rtCore runtime concurrent] ++ map rpSource parts ++ tupleDecls ++ dataDecls ++ hkDecls ++ foreignUses ++ filter (not . null) fileLists
-    ++ zipWith (\b t -> located (tbLoc b) t) topBinds tops ++ loopFns ++ initBlock ++ (if isJust lib then exported else mainFn))
+  B.concat $
+    encoded (unlines (header ++ concurrentConsts ++ [rtCore runtime concurrent] ++ map rpSource parts ++ tupleDecls ++ dataDecls ++ hkDecls ++ foreignUses ++ filter (not . null) fileLists))
+      : map fst tops ++ loopFns
+      ++ [encoded "func init() {\ndefer rt_failed()\n"] ++ map snd tops
+      ++ [located (tbLoc b) ["_ = " ++ mangle (tbName b) ++ "__cell.force()"] | b <- topBinds, S.member (tbName b) lazyValues]
+      ++ [encoded "}\n"] ++ (if isJust lib then exported else mainFn)
   where
-    -- every line of a definition's Go is at the definition in the source:
-    -- a line directive in front of each, the first with the file. Go
-    -- inlines across them, and keeps each position.
-    located loc s = intercalate "\n" (locatedLines loc (lines s))
-    locatedLines loc ls = case (loc, lineGenerated lns) of
-      _ | null ls -> ls
-      (Just (f, l, _), _) | Just p <- lineFile lns f -> directives p l ls
-      (_, Just p) -> directives p (1 :: Int) ls
-      _ -> filter (not . ("\0line " `isPrefixOf`)) (concatMap lines ls)
-    -- each line at the place before it: the definition's, then each mark's
-    directives p l ls = go p l True (concatMap lines ls)
-      where
-        go _ _ _ [] = []
-        go file line first (x : rest)
-          | Just m <- stripPrefix "\0line " x =
-              let (n, f) = break (== ' ') m
-                  file' = fromMaybe file (lineFile lns (drop 1 f))
-               in go file' (read n) (first || file' /= file) rest
-          -- a directive of Go's is one only at the start of its line
-          | "//go:" `isPrefixOf` x = x : go file line first rest
-          | otherwise = ((if first then "/*line " ++ file ++ ":" else "/*line :") ++ show line ++ ":1*/" ++ x) : go file line False rest
+    -- some statements or declarations, each line at its place in the source:
+    -- a line directive in front of each, the first with the file. Go inlines
+    -- across them, and keeps each position. The place is the one given, a
+    -- definition's, until a mark says another.
+    located :: Maybe Loc -> [String] -> B.ByteString
+    located loc ls = BL.toStrict . BB.toLazyByteString $ case (loc, lineGenerated lns) of
+      (Just (f, l, _), _) | Just p <- lineFile lns f -> directives p l True text
+      (_, Just p) -> directives p (1 :: Int) True text
+      _ -> mconcat [BB.stringUtf8 l <> BB.char7 '\n' | l <- lines text, not ("\0line " `isPrefixOf` l)]
+      where text = unlines ls
+    directives _ _ _ [] = mempty
+    directives file line first text
+      | Just m <- stripPrefix "\0line " x =
+          let (n, f) = break (== ' ') m
+              file' = fromMaybe file (lineFile lns (drop 1 f))
+           in directives file' (read n) (first || file' /= file) rest
+      | null x = directives file line first rest
+      -- a directive of Go's is one only at the start of its line
+      | "//go:" `isPrefixOf` x = BB.stringUtf8 x <> BB.char7 '\n' <> directives file line first rest
+      | otherwise = BB.string7 "/*line " <> (if first then BB.stringUtf8 file else mempty) <> BB.char7 ':' <> BB.intDec line <> BB.string7 ":1*/"
+          <> BB.stringUtf8 x <> BB.char7 '\n' <> directives file line False rest
+      where (x, rest) = drop 1 <$> break (== '\n') text
+    encoded = BL.toStrict . BB.toLazyByteString . BB.stringUtf8
     usedForeign = S.fromList (concatMap (coreRefs . tbBody) (progBinds prog))
     used = [f | (n, f) <- M.toList (progForeign prog), S.member n usedForeign]
     concurrent = any (\f -> fSymbol f `elem` rtConcurrentSymbols runtime || startsGoroutines f) used || cancels
@@ -204,7 +209,9 @@ generate lib optimise int64 runtime lns prog = flip (,) [(v, f) | (f, v) <- M.to
     -- not every type of the modules it imports: a page that imports a module
     -- of calls, whose Response holds what a server writes to, does not get
     -- Go's server
-    written = grow (S.fromList (concatMap (typeCons . zonk (progSubst prog)) (typesIn (progBinds prog) ++ map fType used)))
+    written = grow (S.fromList (concatMap (typeCons . zonk (progSubst prog)) (codeTypes (map fType used))))
+    -- the types of the definitions, and then others
+    codeTypes others = foldr (\b rest -> tbType b : typesIn True (tbBody b) rest) others (progBinds prog)
     grow found =
       let more = S.fromList [c | n <- S.toList found, Just di <- [M.lookup n (progData prog)], k <- diCons di
                                 , Just ci <- [M.lookup k (progCons prog)], (_, t) <- ciFields ci, c <- typeCons (zonk (progSubst prog) t)]
@@ -313,7 +320,10 @@ generate lib optimise int64 runtime lns prog = flip (,) [(v, f) | (f, v) <- M.to
     tupleDecls =
       [ "type Tup" ++ show n ++ "[" ++ commas ["T" ++ show i | i <- [1 .. n]] ++ " any] struct{ "
           ++ intercalate "; " ["F" ++ show (i - 1) ++ " T" ++ show i | i <- [1 .. n]] ++ " }"
-      | n <- sort (nub (concatMap tupleSizes (typesIn prog {progCons = M.filterWithKey (\k _ -> tupleArity k == Nothing) (progCons prog)}))) ]
+      | n <- sort (nub (concatMap tupleSizes (codeTypes (map fType (M.elems (progForeign prog))
+        ++ concat [cpType c : cpTypes c ++ typesIn True (cpArg c) [] | c <- M.elems (progCopies prog)]
+        ++ [t | ci <- M.elems (progClasses prog), (_, Forall _ _ t) <- clsMethods ci]
+        ++ [t | (k, ci) <- M.toList (progCons prog), tupleArity k == Nothing, (_, t) <- ciFields ci])))) ]
     tupleSizes = \case
       TCon c ts -> maybe [] pure (tupleArity c) ++ concatMap tupleSizes ts
       TFun a b -> tupleSizes a ++ tupleSizes b
@@ -327,38 +337,40 @@ generate lib optimise int64 runtime lns prog = flip (,) [(v, f) | (f, v) <- M.to
       , '.' `notElem` n || S.member n written ]
     hkDecls = concatMap (genHkData int64 prog) (hkInstances prog)
     -- the functions of a library, from the list that is its main
-    exported = flip evalState (GS 0 False [] [] []) $ do
-      fns <- forM (zip [0 :: Int ..] [(g, f, a) | Just b <- [mainBind], CApp (CVar x _ _) [a] <- everything (tbBody b), Just (VKForeign f) <- [M.lookup x (cxVars ctx0)], Just g <- [stripPrefix exportSymbol (fSymbol f)]]) $ \(i, (g, f, a)) -> do
+    exported = made $ do
+      fns <- forM (zip [0 :: Int ..] [(g, f, a) | Just b <- [mainBind], CApp (CVar x _ _) [a] <- exprsIn (tbBody b), Just (VKForeign f) <- [M.lookup x (cxVars ctx0)], Just g <- [stripPrefix exportSymbol (fSymbol f)]]) $ \(i, (g, f, a)) -> do
         (fn, hs) <- withHoisted ("hgexport" ++ show i) (genExport ctx0 {cxLine = lineOf (mainBind >>= tbLoc)} (maybe False snd lib) g (fType f) a)
         pure (concatMap lines hs ++ lines fn)
-      pure (concatMap (locatedLines (mainBind >>= tbLoc)) fns ++ ["func main() {}" | Just (_, True) <- [lib]])
-    (loopFns, tops, inits, mainRun) = flip evalState (GS 0 False [] [] []) $ do
-      loops <- forM topLoops $ \bs -> case bs of
-        [] -> pure Nothing
-        b0 : _ -> do
-          let name = "hgloop_" ++ mangle (tbName b0)
-              ctx = ctx0 {cxGroup = groupOf (tbName b0), cxTParams = tbParams b0, cxLine = lineOf (tbLoc b0)}
-          (r, hs) <- withHoisted name (genRunLoop False ctx name [(tbName b, ps, inner) | b <- bs, CLam ps _ inner <- [tbBody b]] (runResult b0))
-          pure (fmap (\(fn, entries) -> (located (tbLoc b0) ("func " ++ name ++ tparamList (tbParams b0) ++ fn ++ after hs), entries)) r)
-      ploops <- forM pureLoops $ \bs -> case bs of
-        [] -> pure Nothing
-        b0 : _ -> do
-          let name = "hgloop_" ++ mangle (tbName b0)
-              ctx = ctx0 {cxGroup = groupOf (tbName b0), cxTParams = tbParams b0, cxLine = lineOf (tbLoc b0)}
-          (r, hs) <- withHoisted name (genRunLoop True ctx name [(tbName b, ps, inner) | b <- bs, CLam ps _ inner <- [tbBody b]] (pureResult b0))
-          pure (fmap (\(fn, es) -> (located (tbLoc b0) ("func " ++ name ++ tparamList (tbParams b0) ++ fn ++ after hs), es)) r)
-      let entries = M.fromList (concat [es | Just (_, es) <- loops])
-          pentries = M.fromList (concat [es | Just (_, es) <- ploops])
-      -- the functions a definition hoists, its value's included, are
-      -- written after it, at its place in the source
-      (ts, is) <- unzip <$> mapM (\b -> do
-        ((t, i), hs) <- withHoisted (tbName b) (genTop ctx0 {cxGroup = groupOf (tbName b)} (S.member (tbName b) deferred) (M.lookup (tbName b) pentries) (M.lookup (tbName b) entries) b)
-        pure (t ++ after hs, i)) topBinds
-      (ms, mhs) <- withHoisted "main" $ case mainBind of
-        Just b | isNothing lib, isMainRun b -> Just <$> genRun ctx0 {cxGroup = groupOf "main", cxLine = lineOf (tbLoc b)} RDiscard (tbBody b)
-        _ -> pure Nothing
-      pure ([fn | Just (fn, _) <- loops ++ ploops] ++ [located (mainBind >>= tbLoc) h | h <- mhs], ts, is, ms)
-    after = concatMap ("\n\n" ++)
+      pure (map (located (mainBind >>= tbLoc)) fns ++ [encoded "func main() {}\n" | Just (_, True) <- [lib]])
+    -- each definition is made apart from the others, with names of its own
+    -- for what it needs: so they are made side by side, and the Go of one
+    -- does not change with the others'
+    made g = evalState g (GS 0 False [] [] [])
+    loops = catMaybes (sideBySide (map (loopOf False runResult) topLoops))
+    ploops = catMaybes (sideBySide (map (loopOf True pureResult) pureLoops))
+    loopOf pureOnes result bs = case bs of
+      [] -> Nothing
+      b0 : _ ->
+        let name = "hgloop_" ++ mangle (tbName b0)
+            ctx = ctx0 {cxGroup = groupOf (tbName b0), cxTParams = tbParams b0, cxLine = lineOf (tbLoc b0)}
+            (r, hs) = made (withHoisted name (genRunLoop pureOnes ctx name [(tbName b, ps, inner) | b <- bs, CLam ps _ inner <- [tbBody b]] (result b0)))
+         in case r of
+              Just (fn, es) -> let code = located (tbLoc b0) (("func " ++ name ++ tparamList (tbParams b0) ++ fn) : hs) in code `seq` Just (code, es)
+              Nothing -> Nothing
+    entries = M.fromList (concatMap snd loops)
+    pentries = M.fromList (concatMap snd ploops)
+    loopFns = map fst (loops ++ ploops) ++ map (located (mainBind >>= tbLoc) . pure) mainHoisted
+    -- the functions a definition hoists, its value's included, are
+    -- written after it, at its place in the source
+    tops = sideBySide
+      [ code `seq` start `seq` (code, start)
+      | b <- topBinds
+      , let ((t, i), hs) = made (withHoisted (tbName b) (genTop ctx0 {cxGroup = groupOf (tbName b)} (S.member (tbName b) deferred) (M.lookup (tbName b) pentries) (M.lookup (tbName b) entries) b))
+            code = located (tbLoc b) (t : hs)
+            start = located (tbLoc b) i ]
+    (mainRun, mainHoisted) = made . withHoisted "main" $ case mainBind of
+      Just b | isNothing lib, isMainRun b -> Just <$> genRun ctx0 {cxGroup = groupOf "main", cxLine = lineOf (tbLoc b)} RDiscard (tbBody b)
+      _ -> pure Nothing
     -- main, when nothing refers to it, is not an action made and then run:
     -- its body is run (see 'genRun'), so that a loop it calls is its run form
     mainBind = find ((== "main") . tbName) (progBinds prog)
@@ -382,8 +394,6 @@ generate lib optimise int64 runtime lns prog = flip (,) [(v, f) | (f, v) <- M.to
     groupOf n = M.findWithDefault (S.singleton n) n groups
     groups = M.fromList [(tbName b, S.fromList (map tbName bs)) | CyclicSCC bs <- sccs, b <- bs]
     topBinds = filter (not . isMainRun) initOrder
-    initBlock = ["func init() {", "defer rt_failed()"] ++ concat (zipWith (locatedLines . tbLoc) topBinds inits)
-      ++ concat [locatedLines (tbLoc b) ["_ = " ++ mangle (tbName b) ++ "__cell.force()"] | b <- topBinds, S.member (tbName b) lazyValues] ++ ["}"]
     -- values are initialised in order, so each comes after everything its
     -- computation reaches, functions included; copies made by specialisation
     -- would otherwise come after their users
@@ -427,8 +437,9 @@ generate lib optimise int64 runtime lns prog = flip (,) [(v, f) | (f, v) <- M.to
     -- drop the global reference first, so actions already run can be collected
     -- The garbage collector's settings (see rt_startGC).
     mainFn =
-      [ "func main() {", "defer rt_failed()", "rt_startGC()"
-      ] ++ maybe ["m := " ++ mangle "main", mangle "main" ++ " = nil", "rt_run(m)"] (locatedLines (mainBind >>= tbLoc)) mainRun ++ ["}"]
+      [ encoded "func main() {\ndefer rt_failed()\nrt_startGC()\n"
+      , maybe (encoded (unlines ["m := " ++ mangle "main", mangle "main" ++ " = nil", "rt_run(m)"])) (located (mainBind >>= tbLoc)) mainRun
+      , encoded "}\n" ]
 
 -- Names -------------------------------------------------------------------------
 
@@ -858,7 +869,7 @@ ownedLoop ctx self ar ps body = if not (cxOptimise ctx) then Nothing else case [
     -- the names the parameter goes by: itself, and what patterns call it
     aliases i = grow (S.singleton (fst (ps !! i)))
     grow as =
-      let more = S.fromList [x | CMatch ss rows _ <- everything body, (CVar a _ _, j) <- zip ss [0 :: Int ..], S.member a as
+      let more = S.fromList [x | CMatch ss rows _ <- exprsIn body, (CVar a _ _, j) <- zip ss [0 :: Int ..], S.member a as
                              , CRow pats _ _ <- rows, Just (CPVar x _) <- [nth j pats]]
        in if more `S.isSubsetOf` as then as else grow (S.union as more)
     nth j xs = if j < length xs then Just (xs !! j) else Nothing
@@ -907,7 +918,7 @@ ownedLoop ctx self ar ps body = if not (cxOptimise ctx) then Nothing else case [
       TApp a b -> tyCons a ++ tyCons b
       _ -> []
     -- worth it only if some round changes the map
-    worth i e = or [any changes (take 1 (drop i args)) | x <- everything e, Just args <- [selfCall x]]
+    worth i e = or [any changes (take 1 (drop i args)) | x <- exprsIn e, Just args <- [selfCall x]]
       where
         changes = \case
           CApp (CVar _ _ _) (CVar o _ _ : _) | Just "rt_noOwner" <- foreignSym ctx o -> True
@@ -1082,7 +1093,7 @@ genRow tl ctx0 binds0 guards = go ctx0 binds0 guards
       (CMatch [s] [CRow [p] [] [(Nothing, c')], CRow [CPWild] [] [(Nothing, CCon "False" _ _)]] _, CMatch [s2] (CRow [p2] [] [(Nothing, b0)] : _) _)
         | show s == show s2, Just ren <- samePat p p2 -> Just $ \c -> do
             -- the body's copy of the pattern names its variables apart
-            let b' = everywhere (\case
+            let b' = overExprs (\case
                        CVar x ref t | Just y <- M.lookup x ren -> CVar y ref t
                        e' -> e') b0
             inner <- fusedOr c' b'
@@ -1506,7 +1517,7 @@ tailFrom ctx ty inner = case (zonk' ty, inner) of
     forcesNothing = \case
       CLam {} -> True
       CDelay {} -> True
-      a -> totalExpr ctx a && null [() | CForce _ <- everything a]
+      a -> totalExpr ctx a && null [() | CForce _ <- exprsIn a]
 
 -- | What a suspended computation uses of the variables around it, with their
 -- types in Go, when it can be kept after its thunk, in one object with it
@@ -1520,7 +1531,7 @@ ownEnv ctx inner
   | otherwise = mapM kept locals
   where
     locals = [x | x <- S.toList (freeVars inner), Just (VKLocal _) <- [M.lookup x (cxVars ctx)]]
-    types = M.fromList [(x, (ref, t)) | CVar x ref t <- everything inner]
+    types = M.fromList [(x, (ref, t)) | CVar x ref t <- exprsIn inner]
     kept x = case (M.lookup x (cxVars ctx), M.lookup x types) of
       (Just (VKLocal 0), Just (Inst [] [], t)) | S.notMember x (cxPending ctx), Just pointers <- word (zonk (progSubst (cxProg ctx)) t) -> Just (x, goTy ctx t, pointers)
       _ -> Nothing
@@ -3277,7 +3288,7 @@ fuseFoldlWith prodFor ctx0 t g0 z xs0 = do
 -- be under a let or a case of a pair, as fromList's step is.
 ownedStep :: Ctx -> CExpr -> Bool
 ownedStep ctx g = cxOptimise ctx && case lam2 g of
-  Just (acc, _, body) -> length [() | CVar v _ _ <- everything body, v == acc] == 1 && go acc body
+  Just (acc, _, body) -> length [() | CVar v _ _ <- exprsIn body, v == acc] == 1 && go acc body
   Nothing -> False
   where
     go acc = \case
@@ -3492,7 +3503,7 @@ strictStepOf ctx k = case lam2 k of
   where
     -- a case of the rest whose every row has a pattern that forces it, as one
     -- of the rest forced
-    forced r = everywhere $ \case
+    forced r = overExprs $ \case
       CMatch scs rows t
         | j : _ <- [j | (j, CVar v _ (TCon "Lazy" [_])) <- zip [0 :: Int ..] scs, v == r]
         , Just rows' <- mapM (\(CRow ps bs gs) -> (\ps' -> CRow ps' bs gs) <$> unforced j ps) rows ->
@@ -3501,8 +3512,8 @@ strictStepOf ctx k = case lam2 k of
     unforced j ps = case splitAt j ps of
       (before, CPForce p : after) -> Just (before ++ p : after)
       _ -> Nothing
-    uses r body = length [() | CVar v _ _ <- everything body, v == r]
-    forces r body = length [() | CForce (CVar v _ _) <- everything body, v == r]
+    uses r body = length [() | CVar v _ _ <- exprsIn body, v == r]
+    forces r body = length [() | CForce (CVar v _ _) <- exprsIn body, v == r]
     mentions r e = r `elem` coreRefs e
     split x r n e = case e of
       CForce (CVar v _ _) | v == r -> Just (n, [], e)
@@ -3634,7 +3645,7 @@ fuseFoldrBack ctx0 t k0 z xs0 = do
       acc <- freshName "acc"
       rv <- freshName "rest"
       z' <- genExpr ctx z
-      let restIsVar = everywhere (\case
+      let restIsVar = overExprs (\case
             CForce (CVar v _ _) | v == r -> CVar rv (Inst [] []) resTy
             other -> other)
           start = ["func() " ++ b ++ " {", "var " ++ mangle acc ++ " " ++ b ++ " = " ++ z']
@@ -3887,14 +3898,3 @@ genLit = \case
       | ord c < 0x10000 = "\\u" ++ pad 4 (showHex (ord c) "")
       | otherwise = "\\U" ++ pad 8 (showHex (ord c) "")
     pad n s = replicate (n - length s) '0' ++ s
-
--- | Every outermost type inside a value.
-typesIn :: forall a. Data a => a -> [Type]
-typesIn x0 = go x0 []
-  where
-    -- with what comes after, so that nothing is appended
-    go :: forall b. Data b => b -> [Type] -> [Type]
-    go x acc = case eqT @b @Type of
-      Just Refl -> x : acc
-      Nothing | Just Refl <- eqT @b @String -> acc
-              | otherwise -> gmapQr (\f rest -> f rest) acc go x

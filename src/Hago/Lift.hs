@@ -132,7 +132,7 @@ binds tb bs0 scope0 = foldM one (bs0, scope0) groups
             CLam ps _ _ -> length ps == ar
             _ -> False
           used = nub [x | CBind _ _ _ b <- members, x <- S.toList (freeVars b), x `notElem` g, not (S.member x globals)]
-          typeOf x = case [t | CBind _ _ _ b <- members, CVar y _ t <- everything @CExpr b, y == x] of
+          typeOf x = case [t | CBind _ _ _ b <- members, CVar y _ t <- exprsIn b, y == x] of
             t : _ -> Just t
             [] -> Nothing
           typed = [(x, t) | x <- used, Just t <- [typeOf x]]
@@ -151,7 +151,7 @@ binds tb bs0 scope0 = foldM one (bs0, scope0) groups
           let liftedOf = M.fromList lifted
               targs = map TVar (tbParams tb)
               passed = [CVar x (Inst [] []) t | (x, t) <- typed]
-              call = everywhere $ \case
+              call = overExprs $ \case
                 CApp (CVar f _ ft) as | Just f' <- M.lookup f liftedOf, length as >= arities M.! f ->
                   CApp (CVar f' (Inst targs []) (foldr (TFun . snd) ft typed)) (passed ++ as)
                 e -> e
@@ -165,8 +165,8 @@ binds tb bs0 scope0 = foldM one (bs0, scope0) groups
     -- every occurrence of a function of the group is the head of a call
     -- with all its arguments
     saturated arities e =
-      let occurrences = length [() | CVar x _ _ <- everything @CExpr e, M.member x arities]
-          calls = length [() | CApp (CVar x _ _) as <- everything @CExpr e, Just ar <- [M.lookup x arities], length as >= ar]
+      let occurrences = length [() | CVar x _ _ <- exprsIn e, M.member x arities]
+          calls = length [() | CApp (CVar x _ _) as <- exprsIn e, Just ar <- [M.lookup x arities], length as >= ar]
        in occurrences == calls
 
 -- | A function whose body makes local functions and cheap values and gives
@@ -203,8 +203,8 @@ widenWith prog tb takes = case tbBody tb of
         | all irrefutable pats, all cheap bs -> (\(qs, b, body') -> (qs, b, CMatch ss [CRow pats bs [(Nothing, body')]] b)) <$> push found body
       e -> found e
     locals =
-      [n | CLet bs _ _ <- everything @CExpr (tbBody tb), CBind n _ ar _ <- bs, ar > 0]
-        ++ [n | CRow _ bs _ <- everything @CRow (tbBody tb), CBind n _ ar _ <- bs, ar > 0]
+      [n | CLet bs _ _ <- exprsIn (tbBody tb), CBind n _ ar _ <- bs, ar > 0]
+        ++ [n | CMatch _ rows _ <- exprsIn (tbBody tb), CRow _ bs _ <- rows, CBind n _ ar _ <- bs, ar > 0]
     cheap (CBind _ _ ar x) = ar > 0 || cheapValue x
     cheapValue = \case
       CVar {} -> True
@@ -288,4 +288,4 @@ floatStatics prog = prog {progBinds = reverse new ++ binds'}
       _ -> False
     concrete t = null [() | TVar _ <- everything @Type t] && null [() | TMeta _ <- everything @Type t]
     -- worth a top-level value: more than one constructor with fields
-    sized e = length [() | CApp (CCon {}) _ <- everything @CExpr e] > 1
+    sized e = length [() | CApp (CCon {}) _ <- exprsIn e] > 1

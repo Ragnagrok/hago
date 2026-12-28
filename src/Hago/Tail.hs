@@ -34,7 +34,7 @@ tailBools prog = prog {progBinds = map top (progBinds prog)}
       | not (any (`elem` ["&&", "||"]) (coreRefs (tbBody tb))) = tb
       -- a variable of the function's own by the operator's name
       | any (`elem` ["&&", "||"]) (coreBinders (tbBody tb)) = tb
-      | otherwise = tb {tbBody = function (M.findWithDefault S.empty (tbName tb) circles) (everywhere local (tbBody tb))}
+      | otherwise = tb {tbBody = function (M.findWithDefault S.empty (tbName tb) circles) (overExprs local (tbBody tb))}
     -- local functions that are still local: closures that call themselves
     local = \case
       CLet bs b t -> CLet (map (binding bs) bs) b t
@@ -82,7 +82,7 @@ endless prog = case [hit | CyclicSCC ps <- circles, Just hit <- [growing (S.from
       | (f, tb) <- M.toList binds
       -- only a function some function calls back can be in a circle
       , S.member f recursive
-      , CVar g ref _ <- everything (tbBody tb)
+      , CVar g ref _ <- exprsIn (tbBody tb)
       , S.member g recursive
       , Just callee <- [M.lookup g binds]
       , (j, t) <- zip [0 :: Int ..] (given ref callee)

@@ -17,13 +17,14 @@
 -- (see genRow in Hago.CodeGen), after the guards before it have failed.
 module Hago.Sink (sinkLocals) where
 
-import Data.Data (Data)
 import qualified Data.Set as S
 import Hago.Core
 import Hago.Syntax (Name)
 
 sinkLocals :: Program -> Program
-sinkLocals = everywhere step
+sinkLocals prog = prog
+  { progBinds = [b {tbBody = overExprs step (tbBody b)} | b <- progBinds prog]
+  , progInsts = [i {instMethods = [(m, fmap (overExprs step) e) | (m, e) <- instMethods i]} | i <- progInsts prog] }
   where
     step = \case
       -- the mark of a line stays where it is (see 'markedAt')
@@ -52,7 +53,7 @@ letIn bs body t = case body of
   where
     -- a row that binds a name the bindings use, or define, would see its own
     captures moving row =
-      let bound = S.fromList (coreBinders row ++ patternVars row)
+      let bound = S.fromList (rowBinders row ++ coreBinders row)
           used = foldMap refsIn moving `S.union` S.fromList (map bindName moving)
        in not (S.null (S.intersection bound used))
 
@@ -83,8 +84,5 @@ wrap bs e t = CLet bs e t
 bindName :: CBind -> Name
 bindName (CBind n _ _ _) = n
 
-refsIn :: Data a => a -> S.Set Name
-refsIn e = S.fromList [x | CVar x _ _ <- everything e]
-
-patternVars :: CRow -> [Name]
-patternVars row = [x | CPVar x _ <- everything row] ++ [x | CPAs x _ _ <- everything row]
+refsIn :: HasExprs a => a -> S.Set Name
+refsIn e = S.fromList [x | CVar x _ _ <- exprsIn e]

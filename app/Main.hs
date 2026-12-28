@@ -210,7 +210,7 @@ executable path file dir exe = do
     out = dir </> takeBaseName file <.> "go"
     make go profile
       | not (isLine "package main") = notAProgram
-      | otherwise = case (spRoot path, importsOutside (B.unpack go)) of
+      | otherwise = case (spRoot path, importsOutside go) of
           (Nothing, pkgs@(_ : _)) -> do
             hPutStrLn stderr (needsGoMod file (takeDirectory file) pkgs)
             pure (ExitFailure 1)

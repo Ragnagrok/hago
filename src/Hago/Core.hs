@@ -497,6 +497,173 @@ everywhere f = go
       | cannotHold @t @b = x
       | otherwise = gmapT go x
 
+-- | What has expressions inside. 'everything' and 'everywhere' find them by
+-- asking of each node which type it is; these go straight to them, ten times
+-- as fast, and the passes over a whole program do little else.
+class HasExprs a where
+  -- | The outermost expressions inside, from left to right.
+  foldExprs :: (CExpr -> r -> r) -> a -> r -> r
+  mapExprs :: (CExpr -> CExpr) -> a -> a
+
+instance HasExprs CExpr where
+  foldExprs f = f
+  mapExprs f = f
+
+instance HasExprs a => HasExprs [a] where
+  foldExprs f xs r = foldr (foldExprs f) r xs
+  mapExprs f = map (mapExprs f)
+
+instance HasExprs CBind where
+  foldExprs f (CBind _ _ _ e) = f e
+  mapExprs f (CBind n t ar e) = CBind n t ar (f e)
+
+instance HasExprs CRow where
+  foldExprs f (CRow ps bs gs) r = foldExprs f ps (foldExprs f bs (foldr (\(g, e) -> maybe id f g . f e) r gs))
+  mapExprs f (CRow ps bs gs) = CRow (mapExprs f ps) (mapExprs f bs) [(fmap f g, f e) | (g, e) <- gs]
+
+instance HasExprs CPat where
+  foldExprs f = \case
+    CPEq a b -> f a . f b
+    CPCon _ _ ps -> foldExprs f ps
+    CPForce p -> foldExprs f p
+    CPAs _ _ p -> foldExprs f p
+    _ -> id
+  mapExprs f = \case
+    CPEq a b -> CPEq (f a) (f b)
+    CPCon k ts ps -> CPCon k ts (mapExprs f ps)
+    CPForce p -> CPForce (mapExprs f p)
+    CPAs x t p -> CPAs x t (mapExprs f p)
+    p -> p
+
+instance HasExprs CStmt where
+  foldExprs f = \case
+    CSBind _ _ e -> f e
+    CSExpr _ e -> f e
+    CSLet bs -> foldExprs f bs
+  mapExprs f = \case
+    CSBind x t e -> CSBind x t (f e)
+    CSExpr t e -> CSExpr t (f e)
+    CSLet bs -> CSLet (mapExprs f bs)
+
+-- | The expressions right inside one.
+foldParts :: (CExpr -> r -> r) -> CExpr -> r -> r
+foldParts f = \case
+  CApp g as -> f g . foldExprs f as
+  CLam _ _ b -> f b
+  CLet bs b _ -> foldExprs f bs . f b
+  CMatch ss rows _ -> foldExprs f ss . foldExprs f rows
+  CIf a b c _ -> f a . f b . f c
+  CDelay _ e -> f e
+  CForce e -> f e
+  CDo _ _ _ ss -> foldExprs f ss
+  _ -> id
+
+mapParts :: (CExpr -> CExpr) -> CExpr -> CExpr
+mapParts f = \case
+  CApp g as -> CApp (f g) (map f as)
+  CLam ps r b -> CLam ps r (f b)
+  CLet bs b t -> CLet (mapExprs f bs) (f b) t
+  CMatch ss rows t -> CMatch (map f ss) (mapExprs f rows) t
+  CIf a b c t -> CIf (f a) (f b) (f c) t
+  CDelay t e -> CDelay t (f e)
+  CForce e -> CForce (f e)
+  CDo m d r ss -> CDo m d r (mapExprs f ss)
+  e -> e
+
+-- | Every expression inside, outermost first, looking inside each one too.
+exprsIn :: HasExprs a => a -> [CExpr]
+exprsIn x = foldExprs visit x []
+  where
+    visit e rest = e : foldParts visit e rest
+
+-- | Applies f to every expression, innermost first.
+overExprs :: HasExprs a => (CExpr -> CExpr) -> a -> a
+overExprs f = mapExprs go
+  where
+    go e = f (mapParts go e)
+
+-- | Applies f to every outermost type of a definition's code, those inside
+-- its dictionaries too.
+overTypes :: (Type -> Type) -> CExpr -> CExpr
+overTypes f = go
+  where
+    go = \case
+      CVar x ref t -> CVar x (vref ref) (f t)
+      CCon k ts t -> CCon k (map f ts) (f t)
+      CNum n t d -> CNum n (f t) (dict d)
+      CFrac x t d -> CFrac x (f t) (dict d)
+      CLam ps r b -> CLam [(p, f t) | (p, t) <- ps] (f r) (go b)
+      CLet bs b t -> CLet (map bind bs) (go b) (f t)
+      CMatch ss rows t -> CMatch (map go ss) (map row rows) (f t)
+      CIf a b c t -> CIf (go a) (go b) (go c) (f t)
+      CDelay t e -> CDelay (f t) (go e)
+      CDo m d r ss -> CDo (f m) (dict d) (f r) (map stmt ss)
+      e -> mapParts go e
+    vref = \case
+      Inst ts ds -> Inst (map f ts) (map dict ds)
+      SelfGroup -> SelfGroup
+    dict = \case
+      DInst i ts ds -> DInst i (map f ts) (map dict ds)
+      DSuper d s -> DSuper (dict d) s
+      d -> d
+    bind (CBind n t ar e) = CBind n (f t) ar (go e)
+    row (CRow ps bs gs) = CRow (map pat ps) (map bind bs) [(fmap go g, go e) | (g, e) <- gs]
+    pat = \case
+      CPVar x t -> CPVar x (f t)
+      CPNum n t a b -> CPNum n (f t) (dict a) (dict b)
+      CPFrac x t a b -> CPFrac x (f t) (dict a) (dict b)
+      CPCon k ts ps -> CPCon k (map f ts) (map pat ps)
+      CPForce p -> CPForce (pat p)
+      CPEq a b -> CPEq (go a) (go b)
+      CPAs x t p -> CPAs x (f t) (pat p)
+      p -> p
+    stmt = \case
+      CSBind x t e -> CSBind x (f t) (go e)
+      CSExpr t e -> CSExpr (f t) (go e)
+      CSLet bs -> CSLet (map bind bs)
+
+-- | Every outermost type of a definition's code, before those given: with
+-- those inside its dictionaries, or without.
+typesIn :: Bool -> CExpr -> [Type] -> [Type]
+typesIn dicts = go
+  where
+    go = \case
+      CVar _ ref t -> vref ref . (t :)
+      CCon _ ts t -> (ts ++) . (t :)
+      CNum _ t d -> (t :) . dict d
+      CFrac _ t d -> (t :) . dict d
+      CLam ps r b -> (map snd ps ++) . (r :) . go b
+      CLet bs b t -> each bind bs . go b . (t :)
+      CMatch ss rows t -> each go ss . each row rows . (t :)
+      CIf a b c t -> go a . go b . go c . (t :)
+      CDelay t e -> (t :) . go e
+      CDo m d r ss -> (m :) . dict d . (r :) . each stmt ss
+      e -> foldParts go e
+    each f xs rest = foldr f rest xs
+    vref = \case
+      Inst ts ds -> (ts ++) . each dict ds
+      SelfGroup -> id
+    dict d = if dicts then inDict d else id
+    inDict = \case
+      DInst _ ts ds -> (ts ++) . each inDict ds
+      DSuper d _ -> inDict d
+      _ -> id
+    bind (CBind _ t _ e) = (t :) . go e
+    row (CRow ps bs gs) = each pat ps . each bind bs . each (\(g, e) -> maybe id go g . go e) gs
+    pat = \case
+      CPVar _ t -> (t :)
+      CPNum _ t a b -> (t :) . dict a . dict b
+      CPFrac _ t a b -> (t :) . dict a . dict b
+      CPCon _ ts ps -> (ts ++) . each pat ps
+      CPForce p -> pat p
+      CPEq a b -> go a . go b
+      CPAs _ t p -> (t :) . pat p
+      _ -> id
+    stmt = \case
+      CSBind _ t e -> (t :) . go e
+      CSExpr t e -> (t :) . go e
+      CSLet bs -> each bind bs
+
 -- | Whether a b cannot have a t inside: a type is made of types, names and
 -- numbers, and a dictionary of those and dictionaries. Every expression of
 -- the core has its type, so a traversal for anything else that goes into
@@ -511,23 +678,25 @@ cannotHold
     small = isJust (eqT @t @Int) || isJust (eqT @t @Char) || isJust (eqT @t @String)
 
 -- | Every name bound inside: parameters, pattern variables, local bindings.
-coreBinders :: forall a. Data a => a -> [Name]
-coreBinders x0 = go x0 []
+coreBinders :: HasExprs a => a -> [Name]
+coreBinders x0 = foldExprs visit x0 []
   where
-    -- one pass, where five took a pass each
-    go :: forall b. Data b => b -> [Name] -> [Name]
-    go x acc
-      | Just Refl <- eqT @b @String = acc
-      | Just Refl <- eqT @b @Type = acc
-      | otherwise = here x (gmapQr (\f rest -> f rest) acc go x)
-    here :: forall b. Data b => b -> [Name] -> [Name]
-    here x rest
-      | Just Refl <- eqT @b @CExpr, CLam ps _ _ <- x = map fst ps ++ rest
-      | Just Refl <- eqT @b @CBind, CBind n _ _ _ <- x = n : rest
-      | Just Refl <- eqT @b @CPat, CPVar n _ <- x = n : rest
-      | Just Refl <- eqT @b @CPat, CPAs n _ _ <- x = n : rest
-      | Just Refl <- eqT @b @CStmt, CSBind n _ _ <- x = n : rest
-      | otherwise = rest
+    visit e = here e . foldParts visit e
+    here = \case
+      CLam ps _ _ -> (map fst ps ++)
+      CLet bs _ _ -> (map bound bs ++)
+      CMatch _ rows _ -> (concatMap rowBinders rows ++)
+      CDo _ _ _ ss -> (concatMap stmt ss ++)
+      _ -> id
+    bound (CBind n _ _ _) = n
+    stmt = \case
+      CSBind x _ _ -> [x]
+      CSLet bs -> map bound bs
+      _ -> []
+
+-- | The names a row binds: its patterns' and its bindings'.
+rowBinders :: CRow -> [Name]
+rowBinders (CRow ps bs _) = concatMap patBinders ps ++ [n | CBind n _ _ _ <- bs]
 
 -- | The variables an expression uses that it does not bind.
 freeVars :: CExpr -> S.Set Name
@@ -549,7 +718,7 @@ freeVars = go S.empty
     row bound (CRow pats bs gs) =
       let bound' = S.unions [bound, S.fromList (concatMap patBinders pats), S.fromList [n | CBind n _ _ _ <- bs]]
        in S.unions ([go bound' x | CBind _ _ _ x <- bs] ++ concat [maybe [] (pure . go bound') g ++ [go bound' e] | (g, e) <- gs]
-                     ++ [go bound e | CPEq f v <- concatMap (everything @CPat) pats, e <- [f, v]])
+                     ++ map (go bound) (foldExprs (:) pats []))
     stmts _ [] = S.empty
     stmts bound (st : rest) = case st of
       CSBind x _ e -> S.union (go bound e) (stmts (S.insert x bound) rest)

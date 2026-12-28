@@ -1488,7 +1488,7 @@ localBinds env0 ds = do
         -- inside with the name of one is given another, since the group's
         -- calls to itself pass the one outside
         let free = S.unions (map freeVars bodies0)
-            used = nub [x | CVar x _ _ <- everything bodies0, S.member x free, S.member x (envLocal env), x `notElem` ns]
+            used = nub [x | CVar x _ _ <- exprsIn bodies0, S.member x free, S.member x (envLocal env), x `notElem` ns]
         bodies <- if any (`elem` used) (coreBinders bodies0)
           then mapM (renameBinders (\x -> if x `elem` used then uniq x else pure x)) bodies0
           else pure bodies0
@@ -1525,7 +1525,7 @@ localBinds env0 ds = do
                 let f = CVar ln (Inst (map TVar vs) dicts) (foldr (TFun . snd) t passed)
                  in if null passed then f else CApp f [CVar x (Inst [] []) xt | (x, xt) <- passed]
               Nothing -> CVar n (Inst [] []) t
-            rewrite = everywhere $ \case
+            rewrite = overExprs $ \case
               CVar n (Inst [] []) t | n `elem` ns -> selfCall n t
               e -> e
         forM_ (zip4 lifted zts' bodies members) $ \(ln, t, body, (_, cs)) -> do
@@ -2465,7 +2465,7 @@ withLifted classes lifted prog = everywhere passExtras prog {progBinds = progBin
       [ (tbName b, nub (tyVarsOf (zonk sub (tbType b)) ++ concatMap (tyVarsOf . zonk sub) (everything (tbBody b) :: [Type])
             ++ concat [tyVarsOf t | IsIn _ ts <- map snd (tbDicts b) ++ dictExtras M.! tbName b, t <- ts]))
       | (b, _) <- lifted ]
-    calls = M.fromList [(tbName b, nub [x | CVar x _ _ <- everything (tbBody b), M.member x own]) | (b, _) <- lifted]
+    calls = M.fromList [(tbName b, nub [x | CVar x _ _ <- exprsIn (tbBody b), M.member x own]) | (b, _) <- lifted]
     -- the state of a runST around is not one: it becomes () (see eraseSkolems)
     extras = fixpoint (\n vs -> filter ('#' `notElem`) vs \\ (own M.! n)) direct
     -- what each needs of its own, or the functions it calls need

@@ -196,14 +196,14 @@ specializeWith seed prog = do
       hidden :: S.Set (Name, Name)
       hidden
         | all (null . ciExists) (progCons prog) = S.empty
-        | otherwise = grow (S.fromList [(eName e, v) | e <- M.elems ents, CCon k ts _ <- everything (eBody e), Just ci <- [M.lookup k (progCons prog)], not (null (ciExists ci))
+        | otherwise = grow (S.fromList [(eName e, v) | e <- M.elems ents, CCon k ts _ <- exprsIn (eBody e), Just ci <- [M.lookup k (progCons prog)], not (null (ciExists ci))
                                                      , t <- drop (length (ciParams ci)) ts, v <- tyVarsOf (zonk sub t)])
         where
           grow found =
             let found' = S.union found (S.fromList [(f, v) | (f, v, to) <- flows, to `S.member` found])
              in if S.size found' == S.size found then found else grow found'
           -- each type parameter a function gives to another's
-          flows = [(eName e, v, to) | e <- M.elems ents, CVar x ref _ <- everything (eBody e), (t, to) <- given e x ref, v <- tyVarsOf (zonk sub t)]
+          flows = [(eName e, v, to) | e <- M.elems ents, CVar x ref _ <- exprsIn (eBody e), (t, to) <- given e x ref, v <- tyVarsOf (zonk sub t)]
           given e x = \case
             Inst ts _
               | Just g <- M.lookup x ents -> zip ts (map ((,) x) (eTParams g))

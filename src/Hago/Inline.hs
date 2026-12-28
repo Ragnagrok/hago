@@ -123,8 +123,8 @@ candidate datas tb = case tbBody tb of
         && null (tbDicts tb)
         && tbName tb `notElem` ["&&", "||"]
         && tbName tb `notElem` coreRefs b
-        && null [() | CVar _ SelfGroup _ <- everything b]
-        && (size b <= 16 || isFold b && size b <= 64 || isLam b && size b <= 32) ->
+        && null [() | CVar _ SelfGroup _ <- exprsIn b]
+        && (small 16 b || isFold b && small 64 b || isLam b && small 32 b) ->
         Just (not (isIO r || foreignType r) && branches b)
   _ -> Nothing
   where
@@ -154,12 +154,14 @@ candidate datas tb = case tbBody tb of
       CLet {} -> True
       _ -> False
 
-size :: CExpr -> Int
-size e =
-  let es = everything @CExpr e
-      -- a mark of a line is a let and its (), and counts for nothing
-      marks = length [() | CLet bs _ _ <- es, Just _ <- [lineOfMark bs]]
-   in length es - 2 * marks + length (everything @CStmt e)
+-- | Whether an expression has at most so many expressions and statements
+-- inside; a mark of a line is a let and its (), and counts for nothing.
+small :: Int -> CExpr -> Bool
+small n e = null (drop n (exprsIn (withoutMarks e) >>= weight))
+  where
+    weight = \case
+      CDo _ _ _ ss -> () : map (const ()) ss
+      _ -> [()]
 
 -- Simplification ------------------------------------------------------------------
 
@@ -296,7 +298,7 @@ staticParam tb = case tbBody tb of
   CLam ps _ inner0
     -- another parameter too: the copy of a function of only this one would
     -- be a value (arr f = SF (\a -> (f a, arr f)))
-    | length ps == tbArity tb, tbArity tb > 1, size inner <= 300, not (null calls), saturatedOnly
+    | length ps == tbArity tb, tbArity tb > 1, small 300 inner, not (null calls), saturatedOnly
     , tbName tb `notElem` folds ->
         case [j | (j, (_, t)) <- zip [0 ..] ps, isFun t, all (\args -> passed j (args !! j)) calls] of
           j : _ -> Just j
@@ -306,8 +308,8 @@ staticParam tb = case tbBody tb of
       -- names (_arg0): made distinct, they are not taken for this one's
       inner = uniqueBinders inner0
       self = tbName tb
-      calls = [args | CApp (CVar g _ _) args <- everything inner, g == self, length args == tbArity tb]
-      saturatedOnly = length [() | CVar g _ _ <- everything inner, g == self] == length calls
+      calls = [args | CApp (CVar g _ _) args <- exprsIn inner, g == self, length args == tbArity tb]
+      saturatedOnly = length [() | CVar g _ _ <- exprsIn inner, g == self] == length calls
       passed j = \case
         CVar a _ _ -> S.member a (aliasesOf (fst (ps !! j)) inner)
         _ -> False
@@ -346,7 +348,7 @@ aliasesOf :: Name -> CExpr -> S.Set Name
 aliasesOf p body = grow (S.singleton p)
   where
     grow as =
-      let more = S.fromList [x | CMatch ss rows _ <- everything body, (CVar a _ _, j) <- zip ss [0 :: Int ..], S.member a as
+      let more = S.fromList [x | CMatch ss rows _ <- exprsIn body, (CVar a _ _, j) <- zip ss [0 :: Int ..], S.member a as
                              , CRow pats _ _ <- rows, j < length pats, CPVar x _ <- [pats !! j]]
        in if more `S.isSubsetOf` as then as else grow (S.union as more)
 
@@ -362,7 +364,7 @@ concrete = \case
 -- or a top-level function.
 known :: S.Set Name -> CExpr -> Bool
 known globals = \case
-  e@CLam {} -> freeVars e `S.isSubsetOf` globals && null [() | CVar _ SelfGroup _ <- everything e] && all concrete (everything @Type e)
+  e@CLam {} -> freeVars e `S.isSubsetOf` globals && null [() | CVar _ SelfGroup _ <- exprsIn e] && all concrete (everything @Type e)
   CVar g (Inst ts _) _ -> S.member g globals && all concrete ts
   _ -> False
 
@@ -395,7 +397,7 @@ specialiseOn tb ts j a = do
               -- its calls to itself, which pass the parameter as it is, call
               -- the copy; this before the function is put in, whose own calls
               -- to the original are not these
-              selfCalls = everywhere (\case
+              selfCalls = overExprs (\case
                 CApp (CVar g _ _) args
                   | g == tbName tb, length args == tbArity tb, CVar x _ _ <- args !! j, S.member x as ->
                       CApp (CVar name (Inst [] []) t') [y | (i, y) <- zip [0 :: Int ..] args, i /= j]
@@ -414,7 +416,7 @@ specialiseOn tb ts j a = do
 -- | The body without the parameter among the scrutinees of its cases: where
 -- a case looks at it, each row names it, or ignores it.
 dropScrutinee :: Name -> CExpr -> CExpr
-dropScrutinee p = everywhere $ \case
+dropScrutinee p = overExprs $ \case
   CMatch ss rows t
     | Just j <- lookup p [(a, i) | (CVar a _ _, i) <- zip ss [0 :: Int ..]]
     , all (\(CRow pats _ _) -> j < length pats && plain (pats !! j)) rows ->
@@ -443,8 +445,8 @@ bindArgs pas0 body0 = bindArgs' pas body
     -- forced now. It is computed when the tail is, or never: less, never
     -- more, as fusion leaves out the element after the last one taken.
     resuspended = [(p, v) | ((p, _), CForce v@(CVar _ _ _)) <- pas0, onlySuspended p]
-    onlySuspended p = uses p body0 >= 1 && uses p body0 == length [() | CDelay _ (CVar x _ _) <- everything body0, x == p]
-    body = foldr (\(p, v) -> everywhere (\case
+    onlySuspended p = uses p body0 >= 1 && uses p body0 == length [() | CDelay _ (CVar x _ _) <- exprsIn body0, x == p]
+    body = foldr (\(p, v) -> overExprs (\case
       CDelay _ (CVar x _ _) | x == p -> v
       e -> e)) body0 resuspended
     pas = [pa | pa@((p, _), _) <- pas0, p `notElem` map fst resuspended]
@@ -505,16 +507,16 @@ value = \case
   e -> atomic e
 
 uses :: Name -> CExpr -> Int
-uses p e = length [() | CVar x _ _ <- everything e, x == p]
+uses p e = length [() | CVar x _ _ <- exprsIn e, x == p]
 
 -- | Whether the variable is used inside a lambda in the expression.
 underLam :: Name -> CExpr -> Bool
-underLam p e = or [uses p b > 0 | CLam _ _ b <- everything e]
+underLam p e = or [uses p b > 0 | CLam _ _ b <- exprsIn e]
 
 -- | Whether the variable is used inside a do block, whose statements run
 -- after the actions before them.
 inDo :: Name -> CExpr -> Bool
-inDo p e = or [p `elem` coreRefs d | d@CDo {} <- everything e]
+inDo p e = or [p `elem` coreRefs d | d@CDo {} <- exprsIn e]
 
 -- | A @case@ without the functions and suspensions among its scrutinees
 -- that its rows only name, each put where it is used: what is left of maybe
@@ -534,20 +536,21 @@ applied ss rows = case [(j, s) | (j, s) <- zip [0 ..] ss, length ss > 1, movable
       _ -> False
     nth j ps = take 1 (drop j ps)
     names j s row@(CRow ps _ _) = case nth j ps of
-      [CPVar x _] -> S.disjoint (S.fromList (x : coreBinders (rest j row) ++ concatMap patBinders (dropAt j ps))) (S.fromList (coreRefs s))
-        && x `notElem` coreBinders (rest j row)
+      [CPVar x _] -> S.disjoint (S.fromList (x : rowNames (rest j row) ++ concatMap patBinders (dropAt j ps))) (S.fromList (coreRefs s))
+        && x `notElem` rowNames (rest j row)
       [CPWild] -> True
       _ -> False
     used j row@(CRow ps _ _) = case nth j ps of
-      [CPVar x _] -> length [() | CVar y _ _ <- everything (rest j row), y == x]
+      [CPVar x _] -> length [() | CVar y _ _ <- exprsIn (rest j row), y == x]
       _ -> 0
     placed j s row@(CRow ps _ _) = case (s, nth j ps) of
-      (CDelay {}, [CPVar x _]) -> not (or [uses x b > 0 | CLam _ _ b <- everything (rest j row)])
+      (CDelay {}, [CPVar x _]) -> not (or [uses x b > 0 | CLam _ _ b <- exprsIn (rest j row)])
       _ -> True
     put' j s row@(CRow ps _ _) = case nth j ps of
-      [CPVar x _] -> everywhere (\case { CVar y _ _ | y == x -> s; e -> e }) (rest j row)
+      [CPVar x _] -> overExprs (\case { CVar y _ _ | y == x -> s; e -> e }) (rest j row)
       _ -> rest j row
     rest j (CRow ps bs gs) = CRow (dropAt j ps) bs gs
+    rowNames row = rowBinders row ++ coreBinders row
     dropAt j xs = take j xs ++ drop (j + 1) xs
 
 -- | A @case@ whose one row only names its scrutinees, which are variables,
@@ -570,7 +573,7 @@ match ss rows t = case rows of
 -- | Replaces free variables. Every binder the expression has is assumed not
 -- to be one of them (the caller renamed them, or checked).
 substVars :: M.Map Name CExpr -> CExpr -> CExpr
-substVars s = everywhere $ \case
+substVars s = overExprs $ \case
   CVar x _ _ | Just e <- M.lookup x s -> e
   e -> e
 
