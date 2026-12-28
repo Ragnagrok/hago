@@ -1,6 +1,7 @@
 3
 (True,True)
 3
+(7,True,False)
 ["minus","zero","plus"]
 (-3,-2,-4,9)
 (1,True)

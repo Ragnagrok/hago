@@ -644,7 +644,8 @@ decl = fixity <|> sig <|> (optional (key "!") *> (patBinding <|> (pure <$> bindi
       pure [DFixity assoc prec ops]
 
 -- | (a, b) = e, or Just x = e: one hidden binding for the value, and one per
--- variable that takes it out with a case.
+-- variable that takes it out with a case. (<>) = e and (x) = e have the look
+-- of a pattern, and define a name as any other: a method of an instance is.
 patBinding :: Parser [Decl]
 patBinding = do
   (_, line, col) <- here
@@ -656,7 +657,13 @@ patBinding = do
   r <- rhs (key "=")
   let n = "_pb" ++ show line ++ "_" ++ show col
       takeOut v = Rhs [(Nothing, ECase (EVar n) [Alt p (Rhs [(Nothing, EVar v)] [])])] []
-  pure (DBind n [Clause [] r] : [DBind v [Clause [] (takeOut v)] | v <- patVars p])
+      only = \case
+        PLoc _ q -> only q
+        PVar v -> Just v
+        _ -> Nothing
+  pure $ case only p of
+    Just v -> [DBind v [Clause [] r]]
+    Nothing -> DBind n [Clause [] r] : [DBind v [Clause [] (takeOut v)] | v <- patVars p]
 
 patVars :: Pat -> [Name]
 patVars = \case

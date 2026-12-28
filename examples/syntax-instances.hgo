@@ -13,6 +13,14 @@ newtype Box = Box Int
 instance Container Box where
   Box a <+> Box b = Box (a + b)
 
+-- a method given with no arguments, by the operator's name
+instance Semigroup Box where
+  (<>) = (<+>)
+
+-- and an operator of the program, which keeps its general type
+(<&&>) :: (a -> Bool) -> (a -> Bool) -> a -> Bool
+(<&&>) = \p q x -> p x && q x
+
 unbox :: Box -> Int
 unbox (Box n) = n
 
@@ -30,6 +38,7 @@ main = do
   print (twice step 5)
   print (P 1 2 == P 1 2, P 1 2 /= P 2 1)
   print (unbox (Box 1 <+> Box 2))
+  print (unbox (Box 3 <> Box 4), ((> 1) <&&> even) (4 :: Int), (not <&&> not) True)
   print (map sign [-1, 0, 3])
   print (negate 3, -3 + 1, (\x -> -x) 4, subtract 1 10)
   mapM_ print $ zip [1 :: Int ..] [True, False]

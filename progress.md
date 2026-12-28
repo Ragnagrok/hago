@@ -2447,6 +2447,8 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       a time. (`examples/file-handles.hgo`.)
 - [x] **Data.Complex** (2026-12-05), with Haskell's formulas (`examples/complex.hgo`);
       `magnitude` is scaled since 2026-12-23.
+- [x] **`(<>) = f` in an instance** (2026-12-28): it was read as a pattern between parentheses, and was
+      no method of the class. A pattern that is only a name defines it (`examples/syntax-instances.hgo`).
 
 ## How to check
 
