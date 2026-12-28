@@ -516,7 +516,12 @@ Methods with a default definition: `(<*>)`, `liftA2`, `(*>)`, `(<*)`.
 ```haskell
 class Applicative m => Monad m where
   (>>=) :: m a -> (a -> m b) -> m b
+  -- A monad that can do better when nobody reads what the first one gives says
+  -- so here, and then a line of do with no name for it, or with _, is this too.
+  (>>) :: m a -> Lazy (m b) -> m b
 ```
+
+Methods with a default definition: `(>>)`.
 
 ```haskell
 class Monad m => MonadFail m where
@@ -531,8 +536,6 @@ class Applicative f => Alternative f where
 
 ```haskell
 return :: Monad m => a -> m a
-infixl 1 >>
-(>>) :: Monad m => m a -> Lazy (m b) -> m b
 infixr 1 =<<
 (=<<) :: Monad m => (a -> m b) -> m a -> m b
 join :: Monad m => m (m a) -> m a

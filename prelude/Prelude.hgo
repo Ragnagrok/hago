@@ -796,6 +796,10 @@ class Functor f => Applicative f where
 
 class Applicative m => Monad m where
   (>>=) :: m a -> (a -> m b) -> m b
+  -- A monad that can do better when nobody reads what the first one gives says
+  -- so here, and then a line of do with no name for it, or with _, is this too.
+  (>>) :: m a -> Lazy (m b) -> m b
+  m >> k = m >>= \_ -> k
 
 class Monad m => MonadFail m where
   fail :: String -> m a
@@ -806,9 +810,6 @@ class Applicative f => Alternative f where
 
 return :: Monad m => a -> m a
 return x = pure x
-
-(>>) :: Monad m => m a -> Lazy (m b) -> m b
-(>>) m k = m >>= \_ -> k
 
 (=<<) :: Monad m => (a -> m b) -> m a -> m b
 (=<<) k m = m >>= k

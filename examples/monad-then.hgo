@@ -1,0 +1,37 @@
+module Main where
+import Control.Monad
+
+-- A monad that has a (>>) of its own knows which results nobody reads: also those of
+-- the lines of a do that give them no name. This one counts the ones that are read.
+newtype T a = T (Bool -> (Int, a))
+instance Functor T where
+  fmap f (T g) = T (\b -> let (n, a) = g b in (n, f a))
+instance Applicative T where
+  pure a = T (\_ -> (0, a))
+  T f <*> T g = T (\b -> let { (n, h) = f b; (m, a) = g b } in (n + m, h a))
+instance Monad T where
+  T g >>= f = T (\b -> let { (n, a) = g True; T h = f a; (m, c) = h b } in (n + m, c))
+  T g >> k = T (\b -> let { (n, _) = g False; T h = k; (m, c) = h b } in (n + m, c))
+
+ask :: Int -> T Int
+ask x = T (\b -> (if b then 1 else 0, x))
+
+two :: T Int
+two = do
+  _ <- ask 1
+  ask 2
+  x <- ask 3
+  forM_ [1, 2, 3] ask
+  when (x > 2) (() <$ ask 9)
+  y <- ask 4
+  pure (x + y)
+
+loop :: Monad m => (Int -> m Int) -> m ()
+loop f = f 1 >> f 2 >> mapM_ f [3, 4]
+
+main :: IO ()
+main = do
+  let T g = two
+      T h = loop ask
+  print (g True, h True)
+  print (Just 1 >> Just 2, [1, 2] >> [3])

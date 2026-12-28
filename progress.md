@@ -2467,6 +2467,13 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       which were always text. `Settings` has a function now, and so no `Eq` or `Show`.
 - [x] **What a module exports, when an import asks for what it does not** (2026-12-28): the closest name, or
       all of them if they are few. And `atomicModifyIORef`, which is `atomicModifyIORef'`. Agents reached for both.
+- [x] **`>>` is a method of `Monad`** (2026-12-28), as in Haskell. A monad that has one of its own is told so
+      when nobody reads a result: also by a line of `do` with no name, or `_`, and by `mapM_`, `when` and the rest
+      (`examples/monad-then.hgo`). Líf sends those statements with the next one, and does not wait for them. The
+      Go of who has none is the same.
+- [x] **Whether a goroutine is a thread, without naming its stack** (2026-12-28): `currentContext`, `timeout` and
+      the rest looked at the name of each function that was running, a tenth of the time of a server that asks
+      a database. The places where it was found are kept, and they are few: a third of that.
 
 ## How to check
 

@@ -346,36 +346,64 @@ func rt_placed(r any) any {
 
 // Whether this goroutine is main's or a thread's: what it started from. One
 // of net/http's is a thread while it answers a request (lib_http_server.go).
-func rt_startedByHago() bool {
-	return rt_onStack("main", "init", "rt_runThread", "rt_httpHandle", "rt_exported")
+func rt_startedByHago() bool { return rt_startsThread.running() }
+
+var rt_startsThread = rt_functions{names: []string{"main", "init", "rt_runThread", "rt_httpHandle", "rt_exported"}}
+
+// Some functions of the package this is in, and the places in them where one that is
+// running was seen to be. A name for each place of a stack takes long, and this is asked
+// each time that something waits; the places are few, and always the same.
+type rt_functions struct {
+	names []string
+	seen  rt_atomic.Pointer[map[uintptr]bool]
 }
 
-// Whether one of these functions, of the package this is in, is running below
-// on this goroutine. Not a closure made in one, as main.main.func1, which Go
-// may call from another.
-func rt_onStack(names ...string) bool {
-	pcs := make([]uintptr, 256)
+// Whether one of them is running below on this goroutine. Not a closure
+// made in one, as main.main.func1, which Go may call from another.
+func (fs *rt_functions) running() bool {
+	var few [128]uintptr
+	pcs := few[:]
 	n := rt_runtime.Callers(0, pcs)
 	for n == len(pcs) && len(pcs) < 1<<20 {
 		pcs = make([]uintptr, 2*len(pcs))
 		n = rt_runtime.Callers(0, pcs)
 	}
-	frames := rt_runtime.CallersFrames(pcs[:n])
-	pkg := ""
-	for {
-		f, more := frames.Next()
-		if p, ok := rt_strings.CutSuffix(f.Function, "rt_onStack"); ok && pkg == "" {
-			pkg = p
-		}
-		// generic, or one of several init
-		name := rt_strings.TrimRight(rt_strings.TrimSuffix(f.Function, "[...]"), ".0123456789")
-		if name, ok := rt_strings.CutPrefix(name, pkg); ok && pkg != "" && rt_slices.Contains(names, name) {
-			return true
-		}
-		if !more {
-			return false
+	seen := fs.seen.Load()
+	if seen != nil {
+		// what a goroutine starts from is the last
+		for i := n - 1; i >= 0; i-- {
+			if (*seen)[pcs[i]] {
+				return true
+			}
 		}
 	}
+	here, _ := rt_runtime.CallersFrames(pcs[1:2]).Next()
+	pkg := rt_strings.TrimSuffix(here.Function, "(*rt_functions).running")
+	for i := n - 1; i >= 0; i-- {
+		frames := rt_runtime.CallersFrames(pcs[i : i+1])
+		for more := true; more; {
+			var f rt_runtime.Frame
+			f, more = frames.Next()
+			// generic, or one of several init
+			name := rt_strings.TrimRight(rt_strings.TrimSuffix(f.Function, "[...]"), ".0123456789")
+			if name, ok := rt_strings.CutPrefix(name, pkg); !ok || !rt_slices.Contains(fs.names, name) {
+				continue
+			}
+			for {
+				now := map[uintptr]bool{pcs[i]: true}
+				if seen != nil {
+					for pc := range *seen {
+						now[pc] = true
+					}
+				}
+				if fs.seen.CompareAndSwap(seen, &now) {
+					return true
+				}
+				seen = fs.seen.Load()
+			}
+		}
+	}
+	return false
 }
 
 // --- the same for both ---

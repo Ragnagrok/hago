@@ -315,6 +315,11 @@ specializeWith seed prog = do
         CFrac x t d -> case ty rc t of
           t'@(TCon c []) | c `elem` ["Double", "Float"] -> pure (CFrac x t' (dict rc d))
           _ -> rw rc (CApp (CVar "fromDouble" (Inst [t] [d]) (TFun tDouble t)) [CLit (LDouble x)])
+        -- where nobody reads the first one's result, the (>>) of a monad
+        -- that has one of its own
+        CApp (CVar ">>=" (Inst [m, a, b] [d]) t) [x, f]
+          | Just (r, k) <- constant f, hasThen (dict rc d), TFun mx (TFun _ mr) <- t ->
+              rw rc (CApp (CVar ">>" (Inst [m, a, b] [d]) (TFun mx (TFun (TCon "Lazy" [r]) mr))) [x, CDelay r k])
         CApp f as -> CApp <$> rw rc f <*> mapM (rw rc) as
         CLam ps r b -> CLam [(p, ty rc pt) | (p, pt) <- ps] (ty rc r) <$> rw (locals rc (map fst ps)) b
         CLet bs b t -> do
@@ -327,6 +332,17 @@ specializeWith seed prog = do
         CDo m d r ss -> case ty rc m of
           m'@(TCon "IO" []) -> CDo m' (dict rc d) (ty rc r) <$> rwStmts rc ss
           _ -> rw rc (desugarDo m d r ss)
+
+      -- a function that does not look at its argument: what it gives
+      constant = \case
+        CLam [(v, _)] r k | v `elem` ["_", "_unused"] -> Just (r, k)
+        CLam [(v, _)] r (CMatch [CVar v' _ _] [CRow [CPWild] [] [(Nothing, k)]] _) | v == v' -> Just (r, k)
+        _ -> Nothing
+      hasThen = \case
+        DInst i _ _ | Just inst <- M.lookup i instMap, Just (Just own) <- lookup ">>" (instMethods inst) -> case own of
+          CLam _ _ (CApp (CVar f _ _) _) -> f /= "_dm_Monad_>>"
+          _ -> True
+        _ -> False
 
       rwBind rc (CBind n t ar b) = CBind n (ty rc t) ar <$> rw rc b
 
