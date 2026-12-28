@@ -2486,6 +2486,9 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       (`examples/local-names.hgo`).
 - [x] **`randomRIO` and `newStdGen` are seeded by the system** (2026-12-28), and not by the clock: two pages opened in the same
       millisecond had the same numbers. `HAGO_RANDOM_SEED` makes a run repeatable, as before.
+- [x] **An `MVar` wakes one of those that wait** (2026-12-28), and all only if some of them read it: with 64 that take from one, 2.6 times as
+      fast. A server with 300 workers used more than twice the processor when it had one client, for this.
+- [x] **Whether a goroutine is Hago's is a mark on it** (2026-12-28), and not looked for in its stack at each wait: that was 4% of a server's time.
 
 ## How to check
 

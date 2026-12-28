@@ -190,6 +190,7 @@ func rt_runThread(body func()) {
 		}
 	}()
 	rt_shield()
+	rt_inHago(true)
 	body()
 }
 
@@ -461,10 +462,15 @@ func (s *rt_scope) stop() {
 // --- for TinyGo: goroutine_tinygo.go, in thread ---
 
 func rt_inThread() bool {
-	return !rt_calledByGo || rt_isThread.running()
+	if !rt_calledByGo {
+		return true
+	}
+	thread := rt_inHago(true)
+	if !thread {
+		rt_inHago(false)
+	}
+	return thread
 }
-
-var rt_isThread = rt_functions{names: append([]string{"rt_under", "rt_together"}, rt_startsThread.names...)}
 
 // --- the same for both ---
 
@@ -527,9 +533,11 @@ func rt_stopUnder(ctx rt_context.Context) {
 // what s is under ended too, the thread stops.
 func rt_under[A any](s *rt_scope, m *rt_thunk[IO[A]]) (a A, stopped bool) {
 	s.enter()
+	was := rt_inHago(true)
 	defer func() {
 		s.end()
 		s.outer.enter()
+		rt_inHago(was)
 		if r := recover(); r != nil {
 			if _, ok := r.(rt_cancelled); !ok || s.outer != nil && s.outer.ended.Load() {
 				panic(r)
@@ -671,6 +679,7 @@ func rt_together(race bool, n int, act func(int)) int {
 		return -1
 	}
 	outer := rt_outer()
+	defer rt_inHago(rt_inHago(true))
 	g := &rt_group{race: race, act: act, winner: -1}
 	g.s.under(outer)
 	g.ended.L = &g.mu
@@ -794,14 +803,16 @@ func rt_numCapabilities() rt_Int { return rt_Int(rt_runtime.GOMAXPROCS(0)) }
 // one, or putting into a full one, waits.
 type rt_MVar[T any] struct {
 	mu      rt_sync.Mutex
-	changed rt_sync.Cond
+	filled  rt_sync.Cond // for who waits for a value: one is woken by each, or all if some of them only read it
+	emptied rt_sync.Cond // for who waits to put one
+	readers int
 	full    bool
 	v       T
 }
 
 func rt_newEmptyMVar[T any]() *rt_MVar[T] {
 	m := &rt_MVar[T]{}
-	m.changed.L = &m.mu
+	m.filled.L, m.emptied.L = &m.mu, &m.mu
 	return m
 }
 
@@ -814,15 +825,20 @@ func rt_newMVar[T any](v T) *rt_MVar[T] {
 // Waits until the box changes, holding its lock; under a context, until it is
 // full, or is not.
 func (m *rt_MVar[T]) wait(full bool) {
+	c := &m.emptied
+	if full {
+		c = &m.filled
+	}
 	if !rt_cancels || rt_current() == nil {
-		m.changed.Wait()
+		c.Wait()
 		return
 	}
-	m.waitUnder(full)
+	m.waitUnder(full, c)
 }
 
-// The end of the context wakes the box too.
-func (m *rt_MVar[T]) waitUnder(full bool) {
+// The end of the context wakes the box too. Who leaves for that was not
+// the one to be woken by a change: if there was one, it stays.
+func (m *rt_MVar[T]) waitUnder(full bool, c *rt_sync.Cond) {
 	s := rt_listen()
 	if s == nil {
 		return
@@ -832,14 +848,15 @@ func (m *rt_MVar[T]) waitUnder(full bool) {
 	defer s.drop(n)
 	// if it ended before it had the box, nothing would wake it
 	for m.full != full && !s.ended.Load() {
-		m.changed.Wait()
+		c.Wait()
 	}
 }
 
 func (m *rt_MVar[T]) tell() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.changed.Broadcast()
+	m.filled.Broadcast()
+	m.emptied.Broadcast()
 }
 
 // Taking and reading stop a cancelled thread though there is a value, so
@@ -860,8 +877,18 @@ func (m *rt_MVar[T]) empty() T {
 	v := m.v
 	var zero T
 	m.v, m.full = zero, false
-	m.changed.Broadcast()
+	m.emptied.Signal()
 	return v
+}
+
+// Fills an empty one, holding its lock.
+func (m *rt_MVar[T]) fill(v T) {
+	m.v, m.full = v, true
+	if m.readers > 0 {
+		m.filled.Broadcast()
+	} else {
+		m.filled.Signal()
+	}
 }
 
 func rt_putMVar[T any](m *rt_MVar[T], v T) {
@@ -870,14 +897,15 @@ func rt_putMVar[T any](m *rt_MVar[T], v T) {
 	for m.full {
 		m.wait(false)
 	}
-	m.v, m.full = v, true
-	m.changed.Broadcast()
+	m.fill(v)
 }
 
 func rt_readMVar[T any](m *rt_MVar[T]) T {
 	rt_listen()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.readers++
+	defer func() { m.readers-- }()
 	for !m.full {
 		m.wait(true)
 	}
@@ -927,8 +955,7 @@ func rt_tryPutMVar[T any](m *rt_MVar[T], v T) bool {
 	if m.full {
 		return false
 	}
-	m.v, m.full = v, true
-	m.changed.Broadcast()
+	m.fill(v)
 	return true
 }
 

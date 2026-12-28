@@ -284,6 +284,7 @@ func rt_calledBack() {
 // a panic, as one of Go's own library's is, with an error that says it and
 // where it was; exitWith ends the program, as os.Exit does.
 func rt_exported[T any](body func() T) T {
+	defer rt_inHago(rt_inHago(true))
 	defer func() {
 		switch r := rt_placed(recover()).(type) {
 		case nil:
@@ -351,9 +352,15 @@ func rt_startedByHago() bool { return rt_startsThread.running() }
 
 var rt_startsThread = rt_functions{names: []string{"main", "init", "rt_runThread", "rt_httpHandle", "rt_exported"}}
 
+// Marks this goroutine as one that runs Hago, or as one that does not, and says what it
+// was. Unlike the labels, the one that it starts does not have it. What Go keeps of a goroutine
+// alone, with no name for it, is whether an address that is not there is a panic, and it is asked at each
+// wait, where to look for a function in the stack was a twentieth of a server's time.
+func rt_inHago(is bool) (was bool) { return rt_debug.SetPanicOnFault(is) }
+
 // Some functions of the package this is in, and the places in them where one that is
-// running was seen to be. A name for each place of a stack takes long, and this is asked
-// each time that something waits; the places are few, and always the same.
+// running was seen to be. A name for each place of a stack takes long, and the places are
+// few, and always the same.
 type rt_functions struct {
 	names []string
 	seen  rt_atomic.Pointer[map[uintptr]bool]

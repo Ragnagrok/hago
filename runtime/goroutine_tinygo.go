@@ -107,6 +107,9 @@ func rt_startedByHago() bool {
 	return rt_goroutine() == rt_mainGoroutine || rt_isThread != nil && rt_isThread()
 }
 
+// It is asked only of what Go starts.
+func rt_inHago(bool) bool { return true }
+
 // --- thread ---
 
 // What is known of a goroutine: whether Hago started it, as a thread, and what
