@@ -1,0 +1,30 @@
+module Main where
+
+-- Types kept by a pointer that contain themselves inside a list, alone or one through the other: their Go refers to itself.
+data Asks who = Asks {pattern, title, about, tag :: String, inputs :: [Input], act :: who -> Int}
+
+data Input = Input {name, says, kind, example, other :: String, inside :: [Input]}
+
+data Left' = Left' {a1, a2, a3, a4, a5 :: String, rights :: [Right']}
+
+data Right' = Right' {b1, b2, b3, b4, b5 :: String, lefts :: Maybe [Left']}
+
+data Asks2 a = Asks2 {c1, c2, c3, c4, c5 :: String, both :: [(a, Left')]}
+
+input :: String -> [Input] -> Input
+input name inside = Input {name, says = "", kind = "", example = "", other = "", inside}
+
+names :: Input -> [String]
+names i = i.name : concatMap names i.inside
+
+depth :: Left' -> Int
+depth l = 1 + sum [maybe 0 (sum . map depth) r.lefts | r <- l.rights]
+
+main :: IO ()
+main = do
+  let e = Asks {pattern = "p", title = "", about = "", tag = "", inputs = [input "a" [input "b" [], input "c" []]], act = \() -> 3}
+      l rights = Left' {a1 = "", a2 = "", a3 = "", a4 = "", a5 = "", rights}
+      r lefts = Right' {b1 = "", b2 = "", b3 = "", b4 = "", b5 = "", lefts}
+      two = Asks2 {c1 = "", c2 = "", c3 = "", c4 = "", c5 = "", both = [(True, l [r Nothing, r (Just [l []])])]}
+  print (concatMap names e.inputs, e.act ())
+  print [(yes, depth x) | (yes, x) <- two.both]

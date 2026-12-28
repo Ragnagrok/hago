@@ -451,6 +451,9 @@ Then, more of Go's library (decided 2026-11-18), the easy ones first:
       the struct now takes the type's name, and the constructor's is the alias. CI runs on Go
       1.25 and on the newest. The README asked for Go 1.21; iterators and generic aliases need
       1.24, and 1.25 is what is tested.
+      The same panic came back (2026-12-28) with a type kept by a pointer that has a list of itself
+      and is inside another, and with two that have each other: no declaration of a type names
+      such an alias now, but the pointer it stands for (`examples/incomplete-alias.hgo`).
 
 Then, performance (decided 2026-11-25): first the distance to Go, which was ten to seventy
 times on the programs that use IO, ST or small library functions in loops, and only then

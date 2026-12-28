@@ -320,7 +320,7 @@ generate lib optimise int64 runtime lns prog = flip (,) [(v, f) | (f, v) <- M.to
       TApp f x -> tupleSizes f ++ tupleSizes x
       _ -> []
     unboxed = dataReprs prog
-    dataDecls = concatMap (genData int64 prog unboxed)
+    dataDecls = concatMap (genData int64 prog (pointerAliases prog unboxed) unboxed)
       [ (n, d) | (n, d) <- M.toList (progData prog), n `notElem` ["[]", "Bool"], null (hkPositions prog n), diForeign d == Nothing
       -- the Prelude's, which the runtime may name, and those of the
       -- library and the program that the program has
@@ -720,28 +720,24 @@ dataReprs prog = M.unions [byValueReprs, pointers, onePointers]
       TFun _ _ -> 1
       _ -> 2
 
-genData :: Bool -> Program -> M.Map Name Repr -> (Name, DataInfo) -> [String]
-genData int64 prog unboxed (n, DataInfo ps _ ks _ _)
+-- | aliases: 'pointerAliases'.
+genData :: Bool -> Program -> M.Map String String -> M.Map Name Repr -> (Name, DataInfo) -> [String]
+genData int64 prog aliases unboxed (n, DataInfo ps _ ks _ _)
   | n == "()" || tupleArity n /= Nothing = []
   | Just Pointer <- M.lookup n unboxed, [k] <- [k | k <- ks, not (null (ciFields (progCons prog M.! k)))] =
       let ci = progCons prog M.! k
-          -- the type itself, in its struct, is the pointer the alias stands
-          -- for: Go 1.27 fails with "incomplete alias" (go.dev/issue/78296)
-          -- on a generic struct that refers to itself through its alias at
-          -- other types (data D a = K (D Int))
-          direct = if null ps then id else replace (typeName n ++ "[") ("*" ++ conStruct prog k ++ "[")
-          fields = [ "F" ++ show i ++ " " ++ direct (goTy ctx (if lz then tLazy t else t)) | (i, (lz, t)) <- zip [0 :: Int ..] (ciFields ci)]
+          fields = [ "F" ++ show i ++ " " ++ fieldTy (if lz then tLazy t else t) | (i, (lz, t)) <- zip [0 :: Int ..] (ciFields ci)]
        in [ "type " ++ conStruct prog k ++ tparamList ps ++ " struct{ " ++ intercalate "; " fields ++ " }"
           , "type " ++ typeName n ++ tparamList ps ++ " = *" ++ conStruct prog k ++ (if null ps then "" else "[" ++ commas (map tyVar ps) ++ "]") ]
   | Just Tagged <- M.lookup n unboxed =
       let fields =
             "tag uint8"
-              : [ taggedField (progCons prog M.! k) i ++ " " ++ goTy ctx (if lz then tLazy t else t)
+              : [ taggedField (progCons prog M.! k) i ++ " " ++ fieldTy (if lz then tLazy t else t)
                 | k <- ks, (i, (lz, t)) <- zip [0 :: Int ..] (ciFields (progCons prog M.! k)) ]
        in ["type " ++ typeName n ++ tparamList ps ++ " struct{ " ++ intercalate "; " fields ++ " }"]
   | Just Plain <- M.lookup n unboxed, [k] <- ks =
       let ci = progCons prog M.! k
-          fields = [ "F" ++ show i ++ " " ++ goTy ctx (if lz then tLazy t else t) | (i, (lz, t)) <- zip [0 :: Int ..] (ciFields ci)]
+          fields = [ "F" ++ show i ++ " " ++ fieldTy (if lz then tLazy t else t) | (i, (lz, t)) <- zip [0 :: Int ..] (ciFields ci)]
        -- the struct is the type itself and the constructor's name an alias
        -- of it: a struct that refers to itself through an alias (a list of
        -- itself) makes Go 1.27 fail with "incomplete alias" (go.dev/issue/78296)
@@ -752,20 +748,30 @@ genData int64 prog unboxed (n, DataInfo ps _ ks _ _)
         ++ concatMap con ks
   where
     marker = "is" ++ typeName n
-    -- old, where it is a whole name, as new
-    replace old new = go ' '
-      where
-        go _ [] = []
-        go before str@(ch : rest)
-          | old `isPrefixOf` str, not (isAlphaNum before || before == '_') = new ++ go '[' (drop (length old) str)
-          | otherwise = ch : go ch rest
+    -- a type that is a pointer is written as that pointer, and not as the
+    -- alias that stands for it: Go 1.27 fails with "incomplete alias"
+    -- (go.dev/issue/78296) on a struct that refers to itself through one, in a
+    -- list, at other types, or by way of another struct
+    fieldTy = direct . goTy ctx
+    direct str = case span isName str of
+      ("", "") -> ""
+      ("", ch : rest) -> ch : direct rest
+      (word, rest) -> M.findWithDefault word word aliases ++ direct rest
+    isName ch = isAlphaNum ch || ch == '_'
     recv k = conStruct prog k ++ (if null ps then "" else "[" ++ commas (map tyVar ps) ++ "]")
     ctx = Ctx M.empty Nothing [] ps prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty True int64 Nothing M.empty
     con k =
       let ci = progCons prog M.! k
-          fields = [ "F" ++ show i ++ " " ++ goTy ctx (if lz then tLazy t else t) | (i, (lz, t)) <- zip [0 :: Int ..] (ciFields ci)]
+          fields = [ "F" ++ show i ++ " " ++ fieldTy (if lz then tLazy t else t) | (i, (lz, t)) <- zip [0 :: Int ..] (ciFields ci)]
        in [ "type " ++ conStruct prog k ++ tparamList ps ++ " struct{ " ++ intercalate "; " fields ++ " }"
           , "func (" ++ recv k ++ ") " ++ marker ++ "() {}" ]
+
+-- | The names in Go of the types that are pointers, and what each is.
+pointerAliases :: Program -> M.Map Name Repr -> M.Map String String
+pointerAliases prog unboxed = M.fromList
+  [ (typeName n, "*" ++ conStruct prog k)
+  | (n, Pointer) <- M.toList unboxed, Just di <- [M.lookup n (progData prog)]
+  , k <- take 1 [k | k <- diCons di, not (null (ciFields (progCons prog M.! k)))] ]
 
 -- Top-level bindings ----------------------------------------------------------------
 
