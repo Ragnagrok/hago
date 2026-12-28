@@ -46,3 +46,10 @@ main = do
   print (3 `op` 1, (`op` 1) 5, (10 `op`) 4)
   print [if even x then x else -x | x <- [1 .. 4]]
   print (let xs = [1, 2, 3] in sum xs, let in 7)
+  -- the commas of a guard, in a block that a bracket closes
+  print (map (\case
+    [a, b] | Just x <- read a, Just y <- read b, x < y -> y - x :: Int
+    _ -> 0) [["1", "3"], ["3", "1"], []], "end")
+  print [case 4 of
+    n | even n, n > 2 -> "even"
+    _ -> "other", "last"]

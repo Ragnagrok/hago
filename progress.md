@@ -2457,6 +2457,8 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       its calls to itself passed them by name, so under a pattern that binds the same name they passed
       that one: a wrong result, with no error. What hides one is renamed now
       (`examples/local-shadowing.hgo`).
+- [x] **The commas of a guard inside brackets** (2026-12-28): in `map (\case [a] | Just x <- read a, x > 0 -> ...)`
+      the first comma ended the block, as one of the brackets would (`examples/syntax-layout.hgo`).
 
 ## How to check
 

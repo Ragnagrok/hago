@@ -452,7 +452,8 @@ markers (t : ts) = case tokVal t of
 -- @else@s, and how many @in@s, of the @if@s and @let@s inside it are
 -- still to come; whether a guard is open in it (a @|@ whose @=@ or @->@
 -- has not come), and whether it is a @let@ opened in a guard, which a
--- comma ends: @| let n = length k, n > 3 = ...@.
+-- comma ends: @| let n = length k, n > 3 = ...@. A comma of the guard itself
+-- ends no block.
 data Ctx = Ctx {cCol :: Int, cDepth :: Int, cKey :: String, cIfs :: Int, cLets :: Int, cInGuard :: Bool, cGuardLet :: Bool}
 
 newCtx :: Int -> Int -> String -> Ctx
@@ -498,7 +499,7 @@ resolve (t : ts) ctx depth = case (tokVal t, ctx) of
   (TKey k, c : ms) | k `elem` ["=", "->"], cInGuard c, depth == cDepth c -> t : resolve ts (c {cInGuard = False} : ms) depth
   (TSpecial s, c : ms)
     | cCol c /= 0, s `elem` [")", "]"], depth <= cDepth c -> sym "}" : resolve (t : ts) ms depth
-    | cCol c /= 0, s == ",", cDepth c > 0 || cGuardLet c, depth <= cDepth c -> sym "}" : resolve (t : ts) ms depth
+    | cCol c /= 0, s == ",", not (cInGuard c), cDepth c > 0 || cGuardLet c, depth <= cDepth c -> sym "}" : resolve (t : ts) ms depth
   (TSpecial s, _)
     | s `elem` ["(", "["] -> t : resolve ts ctx (depth + 1)
     | s `elem` [")", "]"] -> t : resolve ts ctx (depth - 1)
