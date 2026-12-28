@@ -2498,6 +2498,10 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       is, down to the characters of the names: `HasExprs`, in `Hago.Core`, goes straight to them. And the Go of
       each definition is made apart from the others', on up to eight processors if the program is big, with a counter of its own for
       the names it needs, and is bytes from there on. A small program takes the same.
+- [x] **The modules of a program are checked side by side** (2026-12-28), each as soon as those that it imports
+      are, and the errors are said in the order of before. Líf's gift cards, from nothing: 1.8 s and not 2.5.
+      Two processors are used until the sources are of more than 400,000 characters, and then up to eight: with
+      eight from the start `hago check` of a small program took 0.1 s more, as each has a memory of its own.
 
 ## How to check
 

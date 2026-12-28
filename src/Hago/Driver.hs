@@ -7,8 +7,9 @@
 module Hago.Driver (Virtual, SearchPath (..), Package (..), GoSource (..), GoCompiler (..), Compiled (..), writeGo, compileFile, checkFile, checkFiles, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, testInterfaces, compileTests, moduleFile, moduleRoot, searchPath, packageSearchPath) where
 
 import Control.Applicative ((<|>))
-import Control.Exception (IOException, try)
-import Control.Monad (filterM, foldM, forM, when)
+import Control.Concurrent (forkIO, newEmptyMVar, putMVar, readMVar)
+import Control.Exception (IOException, SomeException, throwIO, try)
+import Control.Monad (filterM, foldM, forM, forM_, when)
 import Data.Char (isAlphaNum, isDigit, isSpace, isUpper)
 import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, sortOn, stripPrefix)
 import Data.IORef (newIORef, readIORef, writeIORef)
@@ -784,9 +785,10 @@ specializeProgram file modules = do
       Just (tb, t) -> Left (endlessTypes (tbName tb) (tbLoc tb) (Just t))
       Nothing -> pure prog
 
--- | Compiles each module, dependencies first, reusing what the cache keeps
--- for a module whose source and imports have not changed. Each module is
--- checked with what its imports give, directly or not, and nothing else.
+-- | Compiles each module, reusing what the cache keeps for a module whose
+-- source and imports have not changed. Each module is checked with what its
+-- imports give, directly or not, and nothing else, as soon as they are: so
+-- several are at once.
 --
 -- The errors are those of every module, with the ones given, of loading
 -- them. With each module goes its key in the cache. A module that imports one with errors is checked with what is known
@@ -795,34 +797,53 @@ compileUnits :: [String] -> String -> Maybe FilePath -> [Unit] -> IO (Either Str
 compileUnits loading stamp cache units = do
   mapM_ trimCache cache
   when (sum [length src | Unit _ _ src _ <- units] > 400000) manyProcessors
-  go (reverse loading) M.empty M.empty [] units
+  results <- M.fromList <$> mapM (\(Unit _ name _ _) -> (,) name <$> newEmptyMVar) units
+  forM_ units $ \unit@(Unit _ name _ _) -> forkIO (try (compile results unit) >>= putMVar (results M.! name))
+  collect (reverse loading) [] [results M.! name | Unit _ name _ _ <- units]
+    -- none is left writing in the cache
+    <* mapM_ readMVar results
   where
-    go errors _ _ done [] = pure (if null errors then Right (reverse done) else Left (intercalate errorSeparator (reverse errors)))
-    go errors keys deps done (_ : _) | length errors >= 12 = go errors keys deps done []
-    go errors keys deps done (Unit _ name _ parsed : rest)
-      | name /= "Prelude", any ((`M.notMember` keys) . impModule) (maybe [] modImports parsed) = go errors keys deps done rest
-    go errors keys deps done (Unit path name src parsed : rest) = do
-      let direct = [i | name /= "Prelude", i <- "Prelude" : maybe [] (map impModule . modImports) parsed]
-          below = S.unions (S.fromList direct : [M.findWithDefault S.empty i deps | i <- direct])
+    collect errors done = \case
+      slot : rest | length errors < 12 -> readMVar slot >>= \case
+        Left e -> throwIO (e :: SomeException)
+        Right r -> collect (maybe errors (: errors) (unError r)) (maybe done (: done) (unKnown r)) rest
+      _ -> pure (if null errors then Right (reverse done) else Left (intercalate errorSeparator (reverse errors)))
+    order = [name | Unit _ name _ _ <- units]
+    nothing = Checking Nothing Nothing M.empty False
+    compile results (Unit path name src parsed) = do
+      let imports = maybe [] (map impModule . modImports) parsed
+          direct = [i | name /= "Prelude", i <- "Prelude" : imports]
+      -- what fails in one of them is said when it is its turn
+      given <- mapM (\i -> maybe (pure nothing) (fmap (either (const nothing) id) . readMVar) (M.lookup i results)) direct
+      let keys = M.fromList [(i, key) | (i, r) <- zip direct given, Just (_, key, _) <- [unKnown r]]
+          below = M.unions (map unBelow given)
           -- the path too: what is kept says where each definition is written
-          key = moduleKey stamp (path ++ "\0" ++ src) [M.findWithDefault "" i keys | i <- direct]
-          before = mconcat [iface | (n, _, iface) <- reverse done, S.member n below]
-      kept <- if "<" `isPrefixOf` path then pure Nothing else maybe (pure Nothing) (\dir -> readIface dir name key) cache
-      r <- case kept of
-        Just iface -> pure (Nothing, Just iface)
-        Nothing -> case maybe (parseModule path src) Right (parsed >>= \m -> if null (modDecls m) then Nothing else Just m) of
-          Left e -> pure (Just e, Nothing)
-          Right m -> do
-            let (wrong, known) = compileWhatCan before (path, m {modName = name})
-            -- the prompt's module changes with every line, and one checked
-            -- with another that has errors may have more than it seems
-            when (null errors && null wrong && not ("<" `isPrefixOf` path)) $
-              sequence_ [writeIface dir name key iface | Just dir <- [cache], Just iface <- [known]]
-            pure (wrong, known)
-      let errors' = maybe errors (: errors) (fst r)
-      case snd r of
-        Nothing -> go errors' keys deps done rest
-        Just iface -> go errors' (M.insert name key keys) (M.insert name below deps) ((name, key, iface) : done) rest
+          key' = moduleKey stamp (path ++ "\0" ++ src) [M.findWithDefault "" i keys | i <- direct]
+          before = mconcat [iface | n <- order, Just iface <- [M.lookup n below]]
+          with iface = M.insert name iface below
+          clean = null loading && all unClean given
+      if name /= "Prelude" && any (`M.notMember` keys) imports then pure nothing else do
+        kept <- if "<" `isPrefixOf` path then pure Nothing else maybe (pure Nothing) (\dir -> readIface dir name key') cache
+        case kept of
+          Just iface -> pure (Checking Nothing (Just (name, key', iface)) (with iface) clean)
+          Nothing -> case maybe (parseModule path src) Right (parsed >>= \m -> if null (modDecls m) then Nothing else Just m) of
+            Left e -> pure (Checking (Just e) Nothing M.empty False)
+            Right m -> do
+              let (wrong, known) = compileWhatCan before (path, m {modName = name})
+              -- the prompt's module changes with every line, and one checked
+              -- with another that has errors may have more than it seems
+              when (null wrong && clean && not ("<" `isPrefixOf` path)) $
+                sequence_ [writeIface dir name key' iface | Just dir <- [cache], Just iface <- [known]]
+              pure (Checking wrong (fmap ((,,) name key') known) (maybe below with known) (null wrong && clean))
+
+-- | What came of a module: its error, what is known of it with its key, that
+-- of it and of all that it imports, and whether nothing is wrong in them.
+data Checking = Checking
+  { unError :: Maybe String
+  , unKnown :: Maybe (Name, String, Iface)
+  , unBelow :: M.Map Name Iface
+  , unClean :: Bool
+  }
 
 -- | Follows an error that starts with file:line:column with that line of the
 -- source and a mark under the place:
