@@ -1,0 +1,17 @@
+hago> :{
+hago| -- hago fmt would move these lines, so they are tried here
+hago| steps :: Int -> IO String
+hago| steps x = case x of
+hago|   n | n < 9 -> do
+hago|     putStrLn "small"
+hago|     pure "a"
+hago|     | n < 99 -> do
+hago|     putStrLn "middling"
+hago|     pure "b"
+hago|     | otherwise -> pure "c"
+hago| :}
+hago> mapM steps [1, 10, 100]
+small
+middling
+["a","b","c"]
+hago> -- nothing

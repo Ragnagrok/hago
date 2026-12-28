@@ -463,15 +463,15 @@ newCtx col depth k = Ctx col depth k 0 0 False False
 -- block when the next token cannot continue it; that is approximated by
 -- the tokens that cannot: a closing bracket or a comma of an enclosing
 -- bracket, an @in@ whose @let@ is outside the block, a @then@ or @else@
--- whose @if@ is outside the block, and a @where@ after do or in the block's
--- column.
+-- whose @if@ is outside the block, a @where@ after do or in the block's
+-- column, and a @|@ in it.
 resolve :: [Token] -> [Ctx] -> Int -> [Token]
 resolve [] ctx _ = [Token 0 0 TVClose | c <- ctx, cCol c /= 0]
 resolve (t : ts) ctx depth = case (tokVal t, ctx) of
   (TEnd, _) -> [t {tokVal = TEndBlock} | c <- ctx, cCol c /= 0] ++ [t]
   (TLineN n, c : ms)
-    -- no item of a block starts with where, so a where in its column ends it
-    | cCol c == n, (w : _) <- ts, tokVal w == TKey "where" -> sym "}" : resolve ts ms depth
+    -- no item of a block starts with where or a bar, so one in its column ends it
+    | cCol c == n, (w : _) <- ts, tokVal w `elem` [TKey "where", TKey "|"] -> sym "}" : resolve ts ms depth
     | cCol c == n -> sym ";" : resolve ts ctx depth
     | n < cCol c -> sym "}" : resolve (t : ts) ms depth
   (TLineN _, _) -> resolve ts ctx depth

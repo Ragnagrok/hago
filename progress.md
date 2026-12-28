@@ -2459,6 +2459,9 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       (`examples/local-shadowing.hgo`).
 - [x] **The commas of a guard inside brackets** (2026-12-28): in `map (\case [a] | Just x <- read a, x > 0 -> ...)`
       the first comma ended the block, as one of the brackets would (`examples/syntax-layout.hgo`).
+- [x] **A guard in the column of the block before it** (2026-12-28): `| n < 99` under the statements of
+      `n | n < 9 -> do` was an error, and now ends the block, as `where` did (`repl/layout.txt`). At the
+      prompt, what follows a comment inside `:{` and `:}` is kept: it was all taken for the comment.
 
 ## How to check
 

@@ -188,7 +188,7 @@ namesInScope s = do
 step :: Session -> String -> IO (Maybe Session)
 step s input = case words input of
   [] -> pure (Just s)
-  _ | comment (trim input) -> pure (Just s)
+  _ | all (\l -> null l || comment l) (map trim (lines input)) -> pure (Just s)
   (cmd : args)
     | cmd `elem` [":q", ":quit"] -> pure Nothing
     | cmd `elem` [":t", ":type"] -> Just s <$ typeOf s (dropCommand input)
