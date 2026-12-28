@@ -18,3 +18,9 @@ exitWith :: ExitCode -> IO a
 exitSuccess :: IO a
 exitFailure :: IO a
 ```
+
+```haskell
+die :: String -> IO a
+```
+
+Says why to standard error, and ends with status 1.

@@ -24,4 +24,6 @@ main = do
   runConcurrently (Concurrently (slowly 300 "slow") <|> Concurrently (slowly 1 "fast")) >>= putStrLn
   runConcurrently (Concurrently (slowly 1 "alone") <|> empty) >>= putStrLn
   runConcurrently (Concurrently (slowly 20 "ab") <> Concurrently (slowly 5 "cd") <> mempty) >>= putStrLn
+  concurrently_ (slowly 20 'x') (slowly 1 () >> putStrLn "first")
+  race_ (slowly 1 'x') (slowly 300 () >> putStrLn "never")
   putStrLn "all finished"

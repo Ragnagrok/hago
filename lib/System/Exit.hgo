@@ -1,7 +1,9 @@
 -- Ending the program with a status: 0 for success, anything else for a
 -- failure, which the shell sees in $?. The cleanups of Control.Exception's
 -- bracket and finally around the call run first, and try does not stop it.
-module System.Exit (ExitCode (..), exitWith, exitSuccess, exitFailure) where
+module System.Exit (ExitCode (..), exitWith, exitSuccess, exitFailure, die) where
+
+import System.IO (hPutStrLn, stderr)
 
 data ExitCode = ExitSuccess | ExitFailure Int
   deriving (Eq, Show)
@@ -19,3 +21,7 @@ exitSuccess = exitWith ExitSuccess
 
 exitFailure :: IO a
 exitFailure = exitWith (ExitFailure 1)
+
+-- Says why to standard error, and ends with status 1.
+die :: String -> IO a
+die why = hPutStrLn stderr why >> exitFailure

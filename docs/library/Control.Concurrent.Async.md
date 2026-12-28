@@ -78,11 +78,19 @@ Both actions at the same time; both results. If one fails, the other is
 cancelled.
 
 ```haskell
+concurrently_ :: IO a -> IO b -> IO ()
+```
+
+```haskell
 race :: IO a -> IO b -> IO (Either a b)
 ```
 
 Both actions at the same time; the result of the first to finish, or its
 failure. The other is cancelled, and has stopped when race ends.
+
+```haskell
+race_ :: IO a -> IO b -> IO ()
+```
 
 ```haskell
 mapConcurrently :: (a -> IO b) -> [a] -> IO [b]

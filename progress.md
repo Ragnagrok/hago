@@ -2462,6 +2462,7 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
 - [x] **A guard in the column of the block before it** (2026-12-28): `| n < 99` under the statements of
       `n | n < 9 -> do` was an error, and now ends the block, as `where` did (`repl/layout.txt`). At the
       prompt, what follows a comment inside `:{` and `:}` is kept: it was all taken for the comment.
+- [x] **`die`, `concurrently_` and `race_`** (2026-12-28), as `base` and `async` have them.
 
 ## How to check
 

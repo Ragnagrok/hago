@@ -22,7 +22,7 @@
 --   a <- async (evaluate (slow n))
 --   timeout 1000000 (wait a)
 module Control.Concurrent.Async
-  ( Async, async, withAsync, wait, poll, cancel, concurrently, race
+  ( Async, async, withAsync, wait, poll, cancel, concurrently, concurrently_, race, race_
   , mapConcurrently, mapConcurrently_, forConcurrently, forConcurrently_
   , Concurrently (..), runConcurrently
   ) where
@@ -92,12 +92,18 @@ foreign import go "rt_rethrow" failAs :: Why -> IO a
 concurrently :: IO a -> IO b -> IO (a, b)
 concurrently a b = both a b (,)
 
+concurrently_ :: IO a -> IO b -> IO ()
+concurrently_ a b = both a b (\_ _ -> ())
+
 foreign import go "rt_concurrently" both :: IO a -> IO b -> (a -> b -> c) -> IO c
 
 -- Both actions at the same time; the result of the first to finish, or its
 -- failure. The other is cancelled, and has stopped when race ends.
 race :: IO a -> IO b -> IO (Either a b)
 race a b = first a b Left Right
+
+race_ :: IO a -> IO b -> IO ()
+race_ a b = first a b (\_ -> ()) (\_ -> ())
 
 foreign import go "rt_race" first :: IO a -> IO b -> (a -> c) -> (b -> c) -> IO c
 

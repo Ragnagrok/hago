@@ -1,0 +1,7 @@
+-- expects: there is no PORT
+import System.Exit (die)
+
+main :: IO ()
+main = do
+  _ <- die "there is no PORT"
+  putStrLn "it went on"
