@@ -63,10 +63,11 @@ liftLocals prog = prog {progBinds = concat (evalState (mapM top (progBinds prog)
     top tb0 = do
       let tb = etaExpand prog tb0
       body <- renameBinders fresh (tbBody tb)
+      let tb' = widen prog tb {tbBody = body}
       modify (\s -> s {sNew = []})
-      body' <- expr tb body
+      body' <- expr tb' (tbBody tb')
       new <- gets sNew
-      pure (reverse new ++ [tb {tbBody = body'}])
+      pure (reverse new ++ [tb' {tbBody = body'}])
     fresh :: Name -> M Name
     fresh x = do
       n <- gets sNext
@@ -171,22 +172,36 @@ binds tb bs0 scope0 = foldM one (bs0, scope0) groups
 -- | A function whose body makes local functions and cheap values and gives
 -- one of the functions takes that function's argument too.
 etaExpand :: Program -> TopBind -> TopBind
-etaExpand prog tb = case tbBody tb of
+etaExpand prog tb = widenWith prog tb $ \locals (ps, r) inner -> case inner of
+  CVar f ref t | f `elem` locals, TFun a b <- zonk (progSubst prog) r ->
+    let q = "eta#" ++ show (length ps) in Just ([(q, a)], b, CApp (CVar f ref t) [CVar q (Inst [] []) a])
+  _ -> Nothing
+
+-- | A function that gives a lambda, as @eval names = \\case ...@, takes the
+-- lambda's arguments too: a call with all of them makes no closure, and
+-- one with less makes the one it made. The names of its binders are
+-- unique already, so the arguments keep theirs.
+widen :: Program -> TopBind -> TopBind
+widen prog tb = widenWith prog tb $ \_ _ inner -> case inner of
+  CLam ps r b -> Just (ps, r, b)
+  _ -> Nothing
+
+-- | Gives a function the parameters that what is under its cheap bindings
+-- takes, as long as there is something that takes them.
+widenWith :: Program -> TopBind -> ([Name] -> ([(Name, Type)], Type) -> CExpr -> Maybe ([(Name, Type)], Type, CExpr)) -> TopBind
+widenWith prog tb takes = case tbBody tb of
   CLam ps r inner
     | tbArity tb > 0, not (tbShared tb), length ps == tbArity tb
-    , TFun a b <- zonk (progSubst prog) r
-    , Just inner' <- push a b inner ->
-        etaExpand prog tb {tbArity = tbArity tb + 1, tbBody = CLam (ps ++ [(q, a)]) b inner'}
+    , Just (qs, b, inner') <- push (takes locals (ps, r)) inner ->
+        widenWith prog tb {tbArity = tbArity tb + length qs, tbBody = CLam (ps ++ qs) b inner'} takes
   _ -> tb
   where
-    q = "eta#" ++ show (tbArity tb)
-    push a b = \case
-      CLet bs body _ | all cheap bs -> (\body' -> CLet bs body' b) <$> push a b body
+    push found = \case
+      CLet bs body _ | all cheap bs -> (\(qs, b, body') -> (qs, b, CLet bs body' b)) <$> push found body
       -- a clause's patterns and its where
       CMatch ss [CRow pats bs [(Nothing, body)]] _
-        | all irrefutable pats, all cheap bs -> (\body' -> CMatch ss [CRow pats bs [(Nothing, body')]] b) <$> push a b body
-      CVar f ref t | f `elem` locals -> Just (CApp (CVar f ref t) [CVar q (Inst [] []) a])
-      _ -> Nothing
+        | all irrefutable pats, all cheap bs -> (\(qs, b, body') -> (qs, b, CMatch ss [CRow pats bs [(Nothing, body')]] b)) <$> push found body
+      e -> found e
     locals =
       [n | CLet bs _ _ <- everything @CExpr (tbBody tb), CBind n _ ar _ <- bs, ar > 0]
         ++ [n | CRow _ bs _ <- everything @CRow (tbBody tb), CBind n _ ar _ <- bs, ar > 0]

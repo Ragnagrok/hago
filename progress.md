@@ -2476,6 +2476,9 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
 - [x] **Whether a goroutine is a thread, without naming its stack** (2026-12-28): `currentContext`, `timeout` and
       the rest looked at the name of each function that was running, a tenth of the time of a server that asks
       a database. The places where it was found are kept, and they are few: a third of that.
+- [x] **`f a = \case ...` takes both arguments** (2026-12-28), also when what it gives is an action: a call with both makes no
+      closure, and one in `IO` has a run form. A walk of a tree in `IO` takes less than half the time (`examples/lambda-arguments.hgo`).
+      What is computed before the lambda, if it costs, is still computed once.
 
 ## How to check
 
