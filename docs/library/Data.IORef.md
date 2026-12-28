@@ -6,7 +6,8 @@ sees half of what another is writing, and modifyIORef' and
 atomicModifyIORef' never lose a change.
 
 Hago is strict, so a value is computed before it is written:
-modifyIORef' and modifyIORef are the same function.
+modifyIORef' and modifyIORef are the same function, and so are
+atomicModifyIORef' and atomicModifyIORef.
 
 Its source is [`lib/Data/IORef.hgo`](../../lib/Data/IORef.hgo).
 
@@ -29,6 +30,7 @@ in between, the function runs again on the new value.
 
 ```haskell
 modifyIORef :: IORef a -> (a -> a) -> IO ()
+atomicModifyIORef :: IORef a -> (a -> (a, b)) -> IO b
 ```
 
 ```haskell

@@ -14,7 +14,7 @@
 module Hago.Rename (Table (..), Renamed (..), builtins, renameModule, moduleQualify) where
 
 import Control.Monad
-import Data.Char (isAlphaNum)
+import Data.Char (isAlphaNum, isUpper)
 import Data.List (intercalate, nub, sort)
 import Hago.Suggest (didYouMean)
 import qualified Data.Map as M
@@ -208,9 +208,18 @@ importsOf exportTables m = do
     Just t -> case missing t (fromMaybe [] (impOnly imp)) of
       -- as GHC: a name the module does not export is an error in an import
       -- list, and not in a hiding clause
-      x : _ -> Left (showLoc (impLoc imp) ++ ": module " ++ impModule imp ++ " does not export " ++ x)
+      x : _ -> Left (showLoc (impLoc imp) ++ ": module " ++ impModule imp ++ " does not export " ++ x ++ instead t x)
       [] -> pure (imp, imported imp t)
   where
+    -- one close to it, or all there are, which are what to look at next
+    instead t x
+      | near@(_ : _) <- didYouMean x names = near
+      | null names || length listed > 600 = ""
+      | otherwise = "\n\nHint: it exports " ++ listed
+      where
+        -- a constructor is imported with its type
+        names = M.keys (tTypes t) ++ [n | n <- M.keys (tVals t), not (any isUpper (take 1 n))]
+        listed = intercalate ", " names
     missing t = concatMap $ \case
       IVar x -> [x | not (M.member x (tVals t))]
       IType x sub

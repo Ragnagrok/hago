@@ -1,0 +1,5 @@
+-- expects: Hint: it exports Time, addSeconds, day, diffSeconds
+import Data.Time (diffUTCTime, getCurrentTime)
+
+main :: IO ()
+main = getCurrentTime >>= print

@@ -2465,6 +2465,8 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
 - [x] **`die`, `concurrently_` and `race_`** (2026-12-28), as `base` and `async` have them.
 - [x] **`refuse`, in the settings of a server** (2026-12-28): how its own answers look, a 404, 405, 413 or 500,
       which were always text. `Settings` has a function now, and so no `Eq` or `Show`.
+- [x] **What a module exports, when an import asks for what it does not** (2026-12-28): the closest name, or
+      all of them if they are few. And `atomicModifyIORef`, which is `atomicModifyIORef'`. Agents reached for both.
 
 ## How to check
 

@@ -4,10 +4,11 @@
 -- atomicModifyIORef' never lose a change.
 --
 -- Hago is strict, so a value is computed before it is written:
--- modifyIORef' and modifyIORef are the same function.
+-- modifyIORef' and modifyIORef are the same function, and so are
+-- atomicModifyIORef' and atomicModifyIORef.
 module Data.IORef
   ( IORef, newIORef, readIORef, writeIORef, modifyIORef, modifyIORef'
-  , atomicModifyIORef', atomicWriteIORef
+  , atomicModifyIORef, atomicModifyIORef', atomicWriteIORef
   ) where
 
 foreign import go type "*rt_IORef" IORef a
@@ -24,6 +25,9 @@ modifyIORef :: IORef a -> (a -> a) -> IO ()
 modifyIORef r f = modifyIORef' r f
 
 foreign import go "rt_atomicModifyIORef" atomicModify :: IORef a -> (a -> t) -> (t -> a) -> (t -> b) -> IO b
+
+atomicModifyIORef :: IORef a -> (a -> (a, b)) -> IO b
+atomicModifyIORef r f = atomicModifyIORef' r f
 
 -- Replaces the value with the first of the pair the function gives, and
 -- gives the second, atomically.

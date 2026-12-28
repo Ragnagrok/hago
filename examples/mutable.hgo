@@ -76,7 +76,7 @@ main = do
   counter <- newIORef (0 :: Int)
   forM_ [1 .. 10] (\i -> modifyIORef' counter (+ i))
   readIORef counter >>= print
-  previous <- atomicModifyIORef' counter (\n -> (n * 2, n))
+  previous <- atomicModifyIORef counter (\n -> (n * 2, n))
   print previous
   readIORef counter >>= print
   writeIORef counter 7
