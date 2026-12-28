@@ -130,7 +130,8 @@ what each would take.
 - **A class with several parameters needs one functional dependency,** from one of them to all
   the others, which chooses the instance ([Type classes](guide/03-type-classes.md)).
 - **Some local definitions stay monomorphic:** values (as with Haskell's monomorphism
-  restriction, so they are computed once), and functions without a signature that have
+  restriction, so they are computed once; `f = \case ...` is a function, unless it has
+  constraints), and functions without a signature that have
   constraints on the types of the function around them: with a signature they are as general as
   it says, unless one constraint is on a type of each (`MonadState a m`, with the `a` around).
   And a local function calls itself at one type, even with a signature: one that takes a `b` and

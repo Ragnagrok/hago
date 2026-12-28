@@ -3,3 +3,4 @@
 (('x',1),(True,"s"))
 <"[1,2]"><1>
 ((1,True),(Just 1,Just True),(Nothing,Nothing),("3!","True!"))
+(Just 4,Just True,Just "a")

@@ -2449,6 +2449,9 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       `magnitude` is scaled since 2026-12-23.
 - [x] **`(<>) = f` in an instance** (2026-12-28): it was read as a pattern between parentheses, and was
       no method of the class. A pattern that is only a name defines it (`examples/syntax-instances.hgo`).
+- [x] **A local `f = \case ...` is used at several types** (2026-12-28), as `f x = case x of ...` was:
+      it was taken for a value, which stays at one. With a constraint and no signature it still does,
+      as in Haskell (`examples/locals.hgo`).
 
 ## How to check
 

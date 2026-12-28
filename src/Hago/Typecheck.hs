@@ -1309,7 +1309,8 @@ marked e cs = maybe cs (\l -> lineMark l : cs) (firstLoc e)
 -- each use passes them. Constraints on its own type variables become its
 -- constraints; those on the types of the function around it are left to that
 -- function, whose dictionaries each use passes too, if the group has
--- signatures. It stays local and monomorphic when it is a value, when one
+-- signatures. It stays local and monomorphic when it is a value (a lambda or
+-- a \case with no constraint is a function), when one
 -- constraint is on both, when it has constraints on the types around it and
 -- no signature (it may be a loop that uses others, which as parameters would
 -- be calls through closures, and be used at one type), or when it binds its
@@ -1472,12 +1473,14 @@ localBinds env0 ds = do
           ownOnly among p@(IsIn _ ts) = all (`elem` among) (predMetas p) && all (null . tyVarsOf) ts
           hasSignature = all (`M.member` sigs) ns
           -- a value without parameters is generalised only if its signature
-          -- asks for it, as Haskell's monomorphism restriction says
+          -- asks for it, as Haskell's monomorphism restriction says; but
+          -- first = \case ..., with no constraint, is a function
+          lambda = \case { CLam {} -> True; _ -> False }
           -- inside a match of a constructor that hides types, a function that
           -- mentions them stays where it is: its copies are made with the
           -- match's (see Hago.Specialize)
           hiddenHere = any (any isHiddenVar . tyVarsOf) (zts ++ envTs)
-          liftable = not (null gen) && and [ar > 0 || M.member n sigs | ((n, _), (ar, _)) <- zip members results] && (if hasSignature then all (ownOnly grown . snd) ownNew else all (ownOnly gen) newPreds)
+          liftable = not (null gen) && and [ar > 0 || M.member n sigs || lambda body && null newPreds | ((n, _), (ar, body)) <- zip members results] && (if hasSignature then all (ownOnly grown . snd) ownNew else all (ownOnly gen) newPreds)
             && not (any (`elem` ns) (coreBinders bodies)) && not hiddenHere
           local = (envG, acc ++ [CBind n t ar body | ((n, t), (ar, body)) <- zip (zip ns tys) results])
       if not liftable then pure local else do

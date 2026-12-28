@@ -38,6 +38,16 @@ shown k = (sh k, sh (k > 0))
     sh :: Show a => a -> String
     sh = \x -> show x ++ "!"
 
+-- A \case, or a lambda, is a function as one with arguments is: at any type,
+-- with no signature, also for what is defined next to it.
+firsts :: Int -> (Maybe Int, Maybe Bool, Maybe String)
+firsts n = (next, first [n > 2], first ["a"])
+  where
+    next = first [n + 1]
+    first = \case
+      x : _ -> Just x
+      [] -> Nothing
+
 main :: IO ()
 main = do
   print (pairs 3)
@@ -46,3 +56,4 @@ main = do
   print (swap (1, 'x'), swap ("s", True))
   putStrLn (describe [1, 2])
   print (both 0, pairWith 1, pairWith 0, shown 3)
+  print (firsts 3)
