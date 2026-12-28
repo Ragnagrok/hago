@@ -46,9 +46,9 @@ type rt_httpExchange struct {
 	read     rt_time.Duration   // how long a client may take to send the body
 	slow     rt_time.Duration   // and to read some of the answer
 	compress bool               // if the client takes it so
-	long     bool               // it may be worth it: the answers of this runtime's own, as a 404, are not
+	long     bool               // it may be worth it: a file that is not there is not
 	zip      *rt_gzip.Writer    // what does it
-	picked   int                // the route that takes it, from 1 on
+	refused  int                // the status of what no handler is given
 	status   int                // that of a file, instead of 200
 	sent     int                // the status that was sent
 	started  bool

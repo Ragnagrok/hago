@@ -34,6 +34,11 @@ client, are cancelled then, as what loses a race of Control.Concurrent.Async
 is: they stop where they wait, and their cleanups run; and so is a handler
 wrapped in stopsWhenGone.
 
+What the server answers by itself, those 404, 405, 413 and 500, is a line of
+text, and what an API wants if the settings say it:
+
+  defaultSettings {refuse = \status why -> withStatus status (json (object ["error" .= why]))}
+
 Request, Response, request, withBody, header, withHeader and bodyBytes are
 Network.HTTP's, and come with this module too.
 
@@ -43,18 +48,16 @@ Its source is [`lib/Network/HTTP/Server.hgo`](../../lib/Network/HTTP/Server.hgo)
 
 ```haskell
 data Settings
-  = Settings { maxBody :: Int, maxHeaders :: Int, readTimeout :: Int, writeTimeout :: Int, idleTimeout :: Int, stopTimeout :: Int, compress :: Bool, certificate :: Maybe (String, String) }
-
-instance Eq Settings
-instance Show Settings
+  = Settings { maxBody :: Int, maxHeaders :: Int, readTimeout :: Int, writeTimeout :: Int, idleTimeout :: Int, stopTimeout :: Int, compress :: Bool, certificate :: Maybe (String, String), refuse :: Int -> String -> Response }
 ```
 
 What a server does with every client. The most bytes that a body may have,
 and the headers; how long the headers may take to arrive, and then the body;
 how long the client may take to read each part of the answer; how long a
 connection is kept for its next request; how long those in progress have
-when the server stops; whether answers are compressed; and for HTTPS, the files with the certificate and its
-key. Times are in microseconds, as threadDelay's.
+when the server stops; whether answers are compressed; for HTTPS, the files with the certificate and its
+key; and what is answered to a request that has no handler, or whose handler failed, with its status and what
+that is called ("page not found", "internal server error"). Times are in microseconds, as threadDelay's.
 
 ```haskell
 defaultSettings :: Settings

@@ -140,6 +140,14 @@ main = serve ":8080" [route "/" (logged (routes pages))]
   ```
 
   `exitWith` in a handler still ends the program.
+- **What the server answers by itself,** a 404, a 405, a 413 or that 500, is a line of text. An API
+  that has its errors in JSON says so in the settings (below):
+
+  ```haskell
+  serveWith (defaultSettings {refuse = \status why -> withStatus status (json (object ["error" .= why]))}) ":8080" api
+  ```
+
+  `why` is the name of the status, as `"page not found"`, and never what the handler failed with.
 - **A client that goes away does not stop its handler,** as in Go: what the handler does may be for
   others too, as a call to another service that other requests wait for, and the answer is
   thrown away. What is only for that client stops: a `stream` or `events` is cancelled, as a
@@ -159,8 +167,8 @@ main = serve ":8080" [route "/" (logged (routes pages))]
     withAsync (serveOn defaultSettings l pages) (\_ -> work ("http://" ++ address l)))
   ```
 
-`serveWith` takes `Settings`: the limits, which Go's server does not have unless it is told, and the
-certificate, for HTTPS (`defaultSettings {certificate = Just ("cert.pem", "key.pem")}`).
+`serveWith` takes `Settings`: the limits, which Go's server does not have unless it is told, the
+server's own answers, and the certificate, for HTTPS (`defaultSettings {certificate = Just ("cert.pem", "key.pem")}`).
 
 | | By default |
 | --- | --- |

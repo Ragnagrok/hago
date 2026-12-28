@@ -18,7 +18,7 @@ GET /app/tasks/3: 200 Accept-Ranges=bytes Content-Length=3 Content-Type=text/pla
 GET /app/style.css: 200 Accept-Ranges=bytes Content-Length=17 Content-Type=text/css; charset=utf-8 Etag="e9af44705e38a1295cca19b7e77c544b" "a { color: red }\n"
 GET /app/logo.png: 404 Content-Length=19 Content-Type=text/plain; charset=utf-8 X-Content-Type-Options=nosniff "404 page not found\n"
 GET /nowhere: 404 Content-Length=19 Content-Type=text/plain; charset=utf-8 X-Content-Type-Options=nosniff "404 page not found\n"
-DELETE /search: 405 Allow=GET, HEAD Content-Length=19 Content-Type=text/plain; charset=utf-8 X-Content-Type-Options=nosniff "Method Not Allowed\n"
+DELETE /search: 405 Allow=GET, HEAD Content-Length=23 Content-Type=text/plain; charset=utf-8 X-Content-Type-Options=nosniff "405 method not allowed\n"
 GET /race: 200 Content-Length=11 Content-Type=text/plain; charset=utf-8 "Right \"won\""
 slow began
 slow was cancelled

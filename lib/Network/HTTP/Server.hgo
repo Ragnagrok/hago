@@ -32,6 +32,11 @@
 -- is: they stop where they wait, and their cleanups run; and so is a handler
 -- wrapped in stopsWhenGone.
 --
+-- What the server answers by itself, those 404, 405, 413 and 500, is a line of
+-- text, and what an API wants if the settings say it:
+--
+--   defaultSettings {refuse = \status why -> withStatus status (json (object ["error" .= why]))}
+--
 -- Request, Response, request, withBody, header, withHeader and bodyBytes are
 -- Network.HTTP's, and come with this module too.
 module Network.HTTP.Server
@@ -66,8 +71,9 @@ import Network.HTTP
 -- and the headers; how long the headers may take to arrive, and then the body;
 -- how long the client may take to read each part of the answer; how long a
 -- connection is kept for its next request; how long those in progress have
--- when the server stops; whether answers are compressed; and for HTTPS, the files with the certificate and its
--- key. Times are in microseconds, as threadDelay's.
+-- when the server stops; whether answers are compressed; for HTTPS, the files with the certificate and its
+-- key; and what is answered to a request that has no handler, or whose handler failed, with its status and what
+-- that is called ("page not found", "internal server error"). Times are in microseconds, as threadDelay's.
 data Settings = Settings
   { maxBody      :: Int      -- the most bytes a body may have, 10 MB
   , maxHeaders   :: Int      -- and the headers, 64 KB
@@ -77,8 +83,8 @@ data Settings = Settings
   , stopTimeout  :: Int      -- when the server stops, for the requests in progress, 10 s
   , compress     :: Bool     -- text, JSON, scripts and drawings, from 1 KB, for who takes them compressed (gzip)
   , certificate  :: Maybe (FilePath, FilePath) -- for HTTPS: the certificate's file, and its key's
+  , refuse       :: Int -> String -> Response -- the server's own answers: 404, 405, 413, 500
   }
-  deriving (Eq, Show)
 
 -- 10 MB for a body and 64 KB for the headers; a minute to read and to write,
 -- two between requests and ten seconds to stop; compressed; and HTTP. There is no limit to
@@ -93,6 +99,7 @@ defaultSettings = Settings
   , stopTimeout = 10000000
   , compress = True
   , certificate = Nothing
+  , refuse = \status why -> withStatus status (withHeader "X-Content-Type-Options" "nosniff" (text (show status ++ " " ++ why ++ "\n")))
   }
 
 -- serve address routes. ":8080" is that port on every address the computer
@@ -134,19 +141,20 @@ serveOn settings l rs = serving False settings l (newMux rs)
 serving :: Bool -> Settings -> Listener -> Mux Handler -> IO ()
 serving signals s l mux = do
   let (cert, key) = fromMaybe ("", "") s.certificate
-  goServe l s.maxHeaders s.readTimeout s.writeTimeout s.idleTimeout s.stopTimeout s.compress cert key signals (handle s.maxBody mux)
+  goServe l s.maxHeaders s.readTimeout s.writeTimeout s.idleTimeout s.stopTimeout s.compress cert key signals (handle s mux) (\ex -> sendTo ex (s.refuse 500 "internal server error"))
     >>= either (\why -> goFail ("the server stopped: " ++ why)) pure
 
 -- error, whose place is the program's.
 foreign import go "rt_httpFail" goFail :: String -> IO ()
 
 foreign import go "rt_httpServe" goServe
-  :: Listener -> Int -> Int -> Int -> Int -> Int -> Bool -> String -> String -> Bool -> (Exchange -> IO ()) -> IO (Either String ())
+  :: Listener -> Int -> Int -> Int -> Int -> Int -> Bool -> String -> String -> Bool -> (Exchange -> IO ()) -> (Exchange -> IO ()) -> IO (Either String ())
 
-handle :: Int -> Mux Handler -> Exchange -> IO ()
-handle limit mux ex = withContext (keptContext ex) $
-  goTake mux ex limit >>= \case
-    Left _ -> pure ()
+handle :: Settings -> Mux Handler -> Exchange -> IO ()
+handle s mux ex = withContext (keptContext ex) $
+  goTake mux ex s.maxBody >>= \case
+    Left "" -> pure () -- answered already
+    Left why -> refused ex >>= \status -> sendTo ex (s.refuse status why)
     Right handler -> handler (goRequest ex (,) asked) >>= sendTo ex
   where
     -- the signature keeps the headers from being computed before they are read
@@ -163,6 +171,7 @@ foreign import go "rt_httpOriginContext" originContext :: Origin -> Context
 stopsWhenGone :: Handler -> Handler
 stopsWhenGone h r = withContext (originContext r.origin) (h r)
 foreign import go ".stopping" stopping :: Exchange -> Context
+foreign import go ".refused" refused :: Exchange -> IO Int
 foreign import go "rt_httpTake" goTake :: Mux h -> Exchange -> Int -> IO (Either String h)
 foreign import go "rt_httpRequest" goRequest
   :: Exchange -> (String -> String -> (String, String)) -> (String -> String -> Lazy [(String, String)] -> String -> Origin -> Request) -> Request

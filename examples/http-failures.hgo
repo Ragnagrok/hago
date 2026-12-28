@@ -1,10 +1,13 @@
 -- A handler that fails answers 500, and why goes to standard error: the
 -- server goes on, until the program is asked to end. Then it lets the request
--- in progress end too, and serve returns.
+-- in progress end too, and serve returns. What the server answers by itself is
+-- JSON, if the settings say so.
 import Control.Concurrent
 import Control.Concurrent.Async
 import Control.Exception
-import Network.HTTP (get)
+import Data.Json (object, (.=))
+import qualified Data.String as S
+import Network.HTTP (get, send)
 import Network.HTTP.Server
 
 foreign import go "strings.Map" mapRunes :: (Char -> Char) -> String -> String
@@ -23,6 +26,7 @@ pages began =
   -- with part of the answer sent, the connection is cut
   , route "GET /half" (\_ -> pure (stream "text/plain" (\write flush -> write "half" >> flush >> error "no other half")))
   , route "GET /several" (\_ -> fmap (text . show) (mapConcurrently (pure . price) ["tea", "pie"]) `finally` putStrLn "cleaned up")
+  , route "PUT /price/{what}" (\r -> pure (text r.body))
   , route "GET /last" (\_ -> putMVar began () >> threadDelay 20000 >> pure (text "the last one"))
   ]
 
@@ -46,6 +50,19 @@ main = do
   wait asked
   -- two servers cannot have one port; the second says so
   listen host >>= either putStrLn (\l -> try (serve (address l) []) >>= putStrLn . either (const "the port is in use") (const "served"))
+  inJson <- listen "127.0.0.1:0" >>= either error pure
+  let settings = defaultSettings {maxBody = 1000, refuse = \status why -> withStatus status (json (object ["error" .= why]))}
+      ask method p content = do
+        r <- send ((request method ("http://" ++ address inJson ++ p)) {body = content})
+        putStrLn (either id (\a -> unwords [method, p, show a.status, fromMaybe "" (header' "Content-Type" a), a.body]) r)
+      header' name a = lookup name a.headers
+  withAsync (serveOn settings inJson (pages began)) $ \_ -> do
+    ask "GET" "/price/tea" ""
+    ask "GET" "/price/pie" ""
+    ask "GET" "/nowhere" ""
+    ask "GET" "//price/tea" ""
+    ask "DELETE" "/price/tea" ""
+    ask "PUT" "/price/tea" (S.replicate 1001 "x")
 
 asks :: MVar () -> String -> IO ()
 asks began url = do

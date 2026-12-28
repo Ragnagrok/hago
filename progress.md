@@ -2463,6 +2463,8 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       `n | n < 9 -> do` was an error, and now ends the block, as `where` did (`repl/layout.txt`). At the
       prompt, what follows a comment inside `:{` and `:}` is kept: it was all taken for the comment.
 - [x] **`die`, `concurrently_` and `race_`** (2026-12-28), as `base` and `async` have them.
+- [x] **`refuse`, in the settings of a server** (2026-12-28): how its own answers look, a 404, 405, 413 or 500,
+      which were always text. `Settings` has a function now, and so no `Eq` or `Show`.
 
 ## How to check
 

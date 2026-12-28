@@ -42,8 +42,14 @@ type rt_httpMux[H any] struct {
 
 type rt_httpRoute int
 
+// What the mux is given to answer to: the route it picks, or its own answer.
+type rt_httpPicker struct {
+	rt_httpRecorder
+	picked int // from 1 on
+}
+
 func (n rt_httpRoute) ServeHTTP(w rt_http.ResponseWriter, _ *rt_http.Request) {
-	w.(*rt_httpExchange).picked = int(n)
+	w.(*rt_httpPicker).picked = int(n)
 }
 
 func rt_httpNewMux[T, H any](routes List[T], pattern func(T) string, handler func(T) H) *rt_httpMux[H] {
@@ -78,16 +84,26 @@ func (m *rt_httpMux[H]) add(pattern string) {
 	m.mux.Handle(pattern, rt_httpRoute(len(m.handlers)))
 }
 
-// The route that takes the request of e, or an answer of the mux's own in e:
-// 404, 405, or a redirection to the path without a // or with a / at its end.
-func (m *rt_httpMux[H]) pick(e *rt_httpExchange) (H, bool) {
-	e.picked = 0
-	m.mux.ServeHTTP(e, e.r)
-	if e.picked == 0 {
-		var none H
-		return none, false
+// The route that takes a request, or the mux's own answer: 404, 405, or a
+// redirection to the path without a // or with a / at its end.
+func (m *rt_httpMux[H]) pick(r *rt_http.Request) (H, *rt_httpRecorder) {
+	p := &rt_httpPicker{}
+	m.mux.ServeHTTP(p, r)
+	if p.picked != 0 {
+		return m.handlers[p.picked-1], nil
 	}
-	return m.handlers[e.picked-1], true
+	if p.status >= 400 {
+		p.body = []byte(rt_strconv.Itoa(p.status) + " " + rt_httpWhy(p.status) + "\n")
+	}
+	var none H
+	return none, &p.rt_httpRecorder
+}
+
+func rt_httpWhy(status int) string {
+	if status == 404 {
+		return "page not found"
+	}
+	return rt_strings.ToLower(rt_http.StatusText(status))
 }
 
 // A request of the program's, or a part of it, as Go's. What a server gives
@@ -122,7 +138,9 @@ func rt_httpFind[H, A, P any](m *rt_httpMux[H], o *rt_httpOrigin, method, url st
 	r, err := rt_httpGoRequest(o, method, url, host)
 	if err != nil {
 		rt_http.Error(w, "400 bad request", 400)
-	} else if h, ok := m.pick(&rt_httpExchange{w: w, r: r}); ok {
+	} else if h, its := m.pick(r); its != nil {
+		w = its
+	} else {
 		return found(h, &rt_httpOrigin{r, o})
 	}
 	return own(rt_Int(w.status), rt_httpHeaderList(w.header, "", pair), string(w.body))
@@ -666,7 +684,12 @@ type rt_httpRecorder struct {
 	body   []byte
 }
 
-func (w *rt_httpRecorder) Header() rt_http.Header { return w.header }
+func (w *rt_httpRecorder) Header() rt_http.Header {
+	if w.header == nil {
+		w.header = rt_http.Header{}
+	}
+	return w.header
+}
 
 func (w *rt_httpRecorder) WriteHeader(status int) {
 	if w.status == 0 {
@@ -731,6 +754,7 @@ func rt_httpFail(why string) { panic(why) }
 // What a server does with every request.
 type rt_httpServer struct {
 	handle     func(*rt_httpExchange) IO[struct{}]
+	failed     func(*rt_httpExchange) IO[struct{}] // answers when handle fails
 	stopping   rt_context.Context
 	base       rt_context.Context // ends when the requests left at the end are cancelled
 	read, slow rt_time.Duration
@@ -744,11 +768,11 @@ var rt_httpStopping = rt_errors.New("the server is stopping")
 // SIGTERM. Then it takes no more requests, and waits for those in progress
 // so long as stop says; those left are cancelled, and have a second to clean up.
 // A second signal ends the program at once, as it does in any other.
-func rt_httpServe(l rt_net.Listener, maxHeader, read, write, idle, stop rt_Int, compress bool, cert, key string, signals bool, handle func(*rt_httpExchange) IO[struct{}]) error {
+func rt_httpServe(l rt_net.Listener, maxHeader, read, write, idle, stop rt_Int, compress bool, cert, key string, signals bool, handle, failed func(*rt_httpExchange) IO[struct{}]) error {
 	base, cancel := rt_context.WithCancel(rt_context.Background())
 	defer cancel()
 	stopping, begin := rt_context.WithCancelCause(base)
-	s := &rt_httpServer{handle: handle, stopping: stopping, base: base, read: rt_httpMicros(read), slow: rt_httpMicros(write), compress: compress}
+	s := &rt_httpServer{handle: handle, failed: failed, stopping: stopping, base: base, read: rt_httpMicros(read), slow: rt_httpMicros(write), compress: compress}
 	server := &rt_http.Server{
 		Handler:           s,
 		ReadHeaderTimeout: s.read,
@@ -809,14 +833,14 @@ func (s *rt_httpServer) ServeHTTP(w rt_http.ResponseWriter, r *rt_http.Request) 
 // by the server's, whose context is not a request's.
 func rt_httpHandle(s *rt_httpServer, e *rt_httpExchange) {
 	rt_shield()
-	defer rt_httpEnded(e)
+	defer rt_httpEnded(s, e)
 	rt_run(s.handle(e))
 }
 
 // What became of a handler that did not end. A failure is an answer with the
 // status 500, if none was begun, and its reason is only for who runs the
 // server; the server goes on.
-func rt_httpEnded(e *rt_httpExchange) {
+func rt_httpEnded(s *rt_httpServer, e *rt_httpExchange) {
 	r := recover()
 	if _, ok := r.(rt_exit); ok {
 		rt_end(r)
@@ -848,15 +872,17 @@ func rt_httpEnded(e *rt_httpExchange) {
 		panic(rt_http.ErrAbortHandler)
 	}
 	clear(e.w.Header())
-	rt_http.Error(e, "500 internal server error", 500)
+	rt_run(s.failed(e))
+	e.unzip()
 }
 
-var rt_httpAnswered = rt_errors.New("answered")
+var rt_httpAnswered = rt_errors.New("")
 
 // The handler of the route that takes the request, whose body is read first:
 // so a handler is given a whole request, a client that goes away is noticed
 // whatever the handler does (Go looks for it only after the body), and there
-// is one place for the limit. An error if it was answered here.
+// is one place for the limit. An error if no handler is given it: why, whose
+// status is e.refused, or rt_httpAnswered if it was answered here.
 func rt_httpTake[H any](m *rt_httpMux[H], e *rt_httpExchange, limit rt_Int) (H, error) {
 	// the deadline stays if the body was not read whole, for what net/http
 	// reads of it afterwards
@@ -865,8 +891,20 @@ func rt_httpTake[H any](m *rt_httpMux[H], e *rt_httpExchange, limit rt_Int) (H, 
 	if has && limited {
 		connection.SetReadDeadline(rt_time.Now().Add(e.read))
 	}
-	h, ok := m.pick(e)
-	if !ok {
+	h, its := m.pick(e.r)
+	if its != nil {
+		to := e.w.Header()
+		for n, vs := range its.header {
+			// those of the text of an error are not for who answers it otherwise
+			if its.status < 400 || n != "Content-Type" && n != "X-Content-Type-Options" {
+				to[n] = vs
+			}
+		}
+		if its.status >= 400 {
+			return h, e.refuse(its.status)
+		}
+		e.WriteHeader(its.status)
+		e.Write(its.body)
 		return h, rt_httpAnswered
 	}
 	if !has {
@@ -883,8 +921,12 @@ func rt_httpTake[H any](m *rt_httpMux[H], e *rt_httpExchange, limit rt_Int) (H, 
 		return h, nil
 	}
 	e.w.Header().Set("Connection", "close")
-	rt_http.Error(e, rt_strconv.Itoa(status)+" "+rt_strings.ToLower(rt_http.StatusText(status)), status)
-	return h, rt_httpAnswered
+	return h, e.refuse(status)
+}
+
+func (e *rt_httpExchange) refuse(status int) error {
+	e.refused = status
+	return rt_errors.New(rt_httpWhy(status))
 }
 
 // Reads the body, and gives 0, or the status that says why it could not.
