@@ -1,0 +1,47 @@
+-- A local function used at several types is moved to the top, and the
+-- variables around it that it uses become its parameters. What it binds
+-- inside may have the name of one of them.
+module Main where
+
+-- go passes the x around it to itself, also where another x is nearer.
+gaps :: Int -> ([Int], [Int])
+gaps x = (go "a" [Just 5, Nothing], go 'b' [Nothing, Just 7, Nothing])
+  where
+    go _ [] = []
+    go k (Nothing : rest) = x : go k rest
+    go k (Just x : rest) = x : go k rest
+
+-- Two that call each other: the x of one is a parameter of the other.
+turns :: Int -> ([Int], [Int])
+turns x = (down "a" 3, down 'b' 2)
+  where
+    down k n = if n <= 0 then [x] else x : up k (n - 1)
+    up k = \x -> if x <= 0 then [x] else x : down k (x - 1)
+
+-- A \case inside another: neither's argument is the other's.
+firsts :: Maybe Int -> (Maybe Int, Maybe String)
+firsts = \case
+  Just n -> (first [n], first ["a"])
+    where
+      first = \case
+        x : _ -> Just x
+        [] -> Nothing
+  Nothing -> (Nothing, Nothing)
+
+-- In a do block too.
+steps :: Int -> IO ()
+steps x = go "a" [1, 2] >> go 'b' [3]
+  where
+    go k = \case
+      [] -> print x
+      y : ys -> do
+        x <- pure (y * 10)
+        print x
+        go k ys
+
+main :: IO ()
+main = do
+  print (gaps 1)
+  print (turns 100)
+  print (firsts (Just 1), firsts Nothing)
+  steps 0

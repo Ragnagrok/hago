@@ -1454,7 +1454,7 @@ localBinds env0 ds = do
       -- a variable only its forall names is one too, for a type argument
       named <- mapM zonkT [t | (_, Just (_, vs, _, (_, True))) <- signed, (_, t) <- vs]
       newPreds <- mapM (\(IsIn c ts) -> IsIn c <$> mapM zonkT ts) wanted
-      let bodies = map snd results
+      let bodies0 = map snd results
           envMetas = S.fromList (concatMap metas envTs)
           gen = nub [m | t <- zts ++ named, m <- metas t, not (S.member m envMetas)]
           -- what a dependency ties to those is the group's too: the s of
@@ -1481,11 +1481,17 @@ localBinds env0 ds = do
           -- match's (see Hago.Specialize)
           hiddenHere = any (any isHiddenVar . tyVarsOf) (zts ++ envTs)
           liftable = not (null gen) && and [ar > 0 || M.member n sigs || lambda body && null newPreds | ((n, _), (ar, body)) <- zip members results] && (if hasSignature then all (ownOnly grown . snd) ownNew else all (ownOnly gen) newPreds)
-            && not (any (`elem` ns) (coreBinders bodies)) && not hiddenHere
+            && not (any (`elem` ns) (coreBinders bodies0)) && not hiddenHere
           local = (envG, acc ++ [CBind n t ar body | ((n, t), (ar, body)) <- zip (zip ns tys) results])
       if not liftable then pure local else do
-        -- the local variables the group uses, in a fixed order
-        let used = nub [x | CVar x _ _ <- everything bodies, S.member x (envLocal env), x `notElem` ns]
+        -- the local variables the group uses, in a fixed order. What is bound
+        -- inside with the name of one is given another, since the group's
+        -- calls to itself pass the one outside
+        let free = S.unions (map freeVars bodies0)
+            used = nub [x | CVar x _ _ <- everything bodies0, S.member x free, S.member x (envLocal env), x `notElem` ns]
+        bodies <- if any (`elem` used) (coreBinders bodies0)
+          then mapM (renameBinders (\x -> if x `elem` used then uniq x else pure x)) bodies0
+          else pure bodies0
         passed <- forM used $ \x -> case M.lookup x (envVars env) of
           Just (Forall [] [] t, _) -> (,) x <$> zonkT t
           _ -> throw ("internal: " ++ x ++ " is not a local variable")
@@ -1522,7 +1528,7 @@ localBinds env0 ds = do
             rewrite = everywhere $ \case
               CVar n (Inst [] []) t | n `elem` ns -> selfCall n t
               e -> e
-        forM_ (zip4 lifted zts' results members) $ \(ln, t, (_, body), (_, cs)) -> do
+        forM_ (zip4 lifted zts' bodies members) $ \(ln, t, body, (_, cs)) -> do
           let ft = foldr (TFun . snd) t passed
               (ar, body') = case rewrite body of
                 -- go = \case ... too, which has no clause with arguments

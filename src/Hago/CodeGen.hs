@@ -19,7 +19,6 @@ import qualified Data.Map as M
 import qualified Data.Set as S
 import Data.Maybe (isJust, fromMaybe, isNothing, listToMaybe, mapMaybe)
 import Hago.Core
-import Hago.Inline (freeVars, renameBinders)
 import Hago.Syntax (exportSymbol, Lit (..), Loc, Name, splitQual, tupleArity, unqual)
 import Hago.Specialize (instMethodName, typeTag)
 import Hago.Typecheck (primSchemes)

@@ -529,6 +529,102 @@ coreBinders x0 = go x0 []
       | Just Refl <- eqT @b @CStmt, CSBind n _ _ <- x = n : rest
       | otherwise = rest
 
+-- | The variables an expression uses that it does not bind.
+freeVars :: CExpr -> S.Set Name
+freeVars = go S.empty
+  where
+    go bound = \case
+      CVar x _ _ -> if S.member x bound then S.empty else S.singleton x
+      CApp f as -> S.unions (go bound f : map (go bound) as)
+      CLam ps _ b -> go (S.union bound (S.fromList (map fst ps))) b
+      CLet bs b _ ->
+        let bound' = S.union bound (S.fromList [n | CBind n _ _ _ <- bs])
+         in S.unions (go bound' b : [go bound' x | CBind _ _ _ x <- bs])
+      CMatch ss rows _ -> S.unions (map (go bound) ss ++ map (row bound) rows)
+      CIf a b c _ -> S.unions (map (go bound) [a, b, c])
+      CDelay _ x -> go bound x
+      CForce x -> go bound x
+      CDo _ _ _ ss -> stmts bound ss
+      _ -> S.empty
+    row bound (CRow pats bs gs) =
+      let bound' = S.unions [bound, S.fromList (concatMap patBinders pats), S.fromList [n | CBind n _ _ _ <- bs]]
+       in S.unions ([go bound' x | CBind _ _ _ x <- bs] ++ concat [maybe [] (pure . go bound') g ++ [go bound' e] | (g, e) <- gs]
+                     ++ [go bound e | CPEq f v <- concatMap (everything @CPat) pats, e <- [f, v]])
+    stmts _ [] = S.empty
+    stmts bound (st : rest) = case st of
+      CSBind x _ e -> S.union (go bound e) (stmts (S.insert x bound) rest)
+      CSExpr _ e -> S.union (go bound e) (stmts bound rest)
+      CSLet bs ->
+        let bound' = S.union bound (S.fromList [n | CBind n _ _ _ <- bs])
+         in S.unions ([go bound' x | CBind _ _ _ x <- bs] ++ [stmts bound' rest])
+
+-- | Every name the expression binds replaced by what fresh makes of it, in
+-- its scope: parameters, local bindings, pattern variables, variables of
+-- do blocks. Free variables stay.
+renameBinders :: forall m. Monad m => (Name -> m Name) -> CExpr -> m CExpr
+renameBinders fresh = expr M.empty
+  where
+    freshAll :: M.Map Name Name -> [Name] -> m (M.Map Name Name)
+    freshAll env xs = do
+      ys <- mapM fresh xs
+      pure (foldr (uncurry M.insert) env (zip xs ys))
+    ren env x = M.findWithDefault x x env
+
+    expr env = \case
+      CVar x ref t -> pure (CVar (ren env x) ref t)
+      CApp f as -> CApp <$> expr env f <*> mapM (expr env) as
+      CLam ps r b -> do
+        env' <- freshAll env (map fst ps)
+        CLam [(ren env' p, t) | (p, t) <- ps] r <$> expr env' b
+      CLet bs b t -> do
+        env' <- freshAll env [n | CBind n _ _ _ <- bs]
+        CLet <$> mapM (bind env') bs <*> expr env' b <*> pure t
+      CMatch ss rows t -> CMatch <$> mapM (expr env) ss <*> mapM (row env) rows <*> pure t
+      CIf a b c t -> CIf <$> expr env a <*> expr env b <*> expr env c <*> pure t
+      CDelay t x -> CDelay t <$> expr env x
+      CForce x -> CForce <$> expr env x
+      CDo m d r ss -> CDo m d r <$> stmts env ss
+      e -> pure e
+
+    bind env (CBind n t ar b) = CBind (ren env n) t ar <$> expr env b
+
+    row env (CRow ps bs gs) = do
+      env1 <- freshAll env (concatMap patBinders ps)
+      ps' <- mapM (pat env env1) ps
+      env2 <- freshAll env1 [n | CBind n _ _ _ <- bs]
+      CRow ps' <$> mapM (bind env2) bs <*> mapM (\(g, e) -> (,) <$> traverse (expr env2) g <*> expr env2 e) gs
+
+    -- the names a pattern binds take env', what it compares with takes env
+    pat env env' = \case
+      CPVar x t -> pure (CPVar (ren env' x) t)
+      CPAs x t q -> CPAs (ren env' x) t <$> pat env env' q
+      CPCon k ts qs -> CPCon k ts <$> mapM (pat env env') qs
+      CPForce q -> CPForce <$> pat env env' q
+      CPEq f v -> CPEq <$> expr env f <*> expr env v
+      q -> pure q
+
+    stmts _ [] = pure []
+    stmts env (st : rest) = case st of
+      CSBind x t e -> do
+        e' <- expr env e
+        env' <- freshAll env [x | x /= "_"]
+        (CSBind (ren env' x) t e' :) <$> stmts env' rest
+      CSExpr t e -> do
+        e' <- expr env e
+        (CSExpr t e' :) <$> stmts env rest
+      CSLet bs -> do
+        env' <- freshAll env [n | CBind n _ _ _ <- bs]
+        bs' <- mapM (bind env') bs
+        (CSLet bs' :) <$> stmts env' rest
+
+patBinders :: CPat -> [Name]
+patBinders = \case
+  CPVar x _ -> [x]
+  CPAs x _ q -> x : patBinders q
+  CPCon _ _ qs -> concatMap patBinders qs
+  CPForce q -> patBinders q
+  _ -> []
+
 -- | Only the definitions main reaches. Specialisation emits only those, but
 -- inlining leaves behind what it copied into every caller (IO's pure in
 -- main = pure ()), and append, which code generation calls for ++ on lists,

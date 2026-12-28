@@ -2452,6 +2452,11 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
 - [x] **A local `f = \case ...` is used at several types** (2026-12-28), as `f x = case x of ...` was:
       it was taken for a value, which stays at one. With a constraint and no signature it still does,
       as in Haskell (`examples/locals.hgo`).
+- [x] **A name hidden inside a local function** (2026-12-28), found by the example of Líf: a local
+      function used at several types is moved to the top with the variables it uses as parameters, and
+      its calls to itself passed them by name, so under a pattern that binds the same name they passed
+      that one: a wrong result, with no error. What hides one is renamed now
+      (`examples/local-shadowing.hgo`).
 
 ## How to check
 
