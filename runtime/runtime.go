@@ -10,6 +10,7 @@ import (
 	rt_fs "io/fs"
 	rt_iter "iter"
 	rt_big "math/big"
+	rt_random "math/rand/v2"
 	rt_os "os"
 	rt_filepath "path/filepath"
 	rt_runtime "runtime"
@@ -788,8 +789,9 @@ func rt_unsignedMod(x, n rt_Int) rt_Int { return rt_Int(uint64(x) % uint64(n)) }
 // A Double in [0, 1) from the top 53 bits.
 func rt_unitDouble(x rt_Int) float64 { return float64(uint64(x)>>11) / (1 << 53) }
 
-// The generator randomRIO and newStdGen draw from: seeded by the clock, or
-// by HAGO_RANDOM_SEED, which makes a run repeatable. It is stepped
+// The generator randomRIO and newStdGen draw from: seeded by the system, or
+// by HAGO_RANDOM_SEED, which makes a run repeatable. The clock would give two
+// programs that start at once the same numbers: a browser's has milliseconds. It is stepped
 // atomically, so goroutines that draw at once each get their own number.
 var rt_globalSeed = func() uint64 {
 	if s := rt_os.Getenv("HAGO_RANDOM_SEED"); s != "" {
@@ -797,7 +799,7 @@ var rt_globalSeed = func() uint64 {
 			return uint64(rt_splitmixMix(rt_Int(n)))
 		}
 	}
-	return uint64(rt_splitmixMix(rt_Int(rt_time.Now().UnixNano())))
+	return rt_random.Uint64()
 }()
 
 func rt_nextGlobalSeed() rt_Int {

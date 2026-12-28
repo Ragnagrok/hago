@@ -1,0 +1,32 @@
+-- A parameter may be called as a function of the library, or of the program: where it is
+-- given to a function that takes one, or used in it, it is the parameter.
+module Main where
+
+import Data.List (sortOn)
+
+later :: Int -> [Int] -> [Int]
+later span xs = map (\x -> x + span) xs
+
+those :: (Int -> Bool) -> [Int] -> [Int]
+those even xs = filter even xs
+
+each :: (Int -> Int) -> [Int] -> [Int]
+each double xs = map double xs
+
+double :: Int -> Int
+double x = x * 2
+
+by :: (Int -> Int) -> [Int] -> [Int]
+by negate xs = sortOn negate xs
+
+inside :: [Int -> Int] -> [[Int]]
+inside fs = [map double [1, 2, 3] | double <- fs]
+
+main :: IO ()
+main = do
+  print (later 10 [1, 2, 3])
+  print (span even [2, 3 :: Int])
+  print (those odd [1, 2, 3], filter even [1, 2, 3 :: Int])
+  print (each (+ 1) [1, 2, 3], map double [1, 2, 3])
+  print (by id [3, 1, 2], sortOn negate [3, 1, 2 :: Int])
+  print (inside [(+ 1), double])

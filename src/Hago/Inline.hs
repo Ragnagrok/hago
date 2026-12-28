@@ -67,11 +67,20 @@ data S = S
 type M = State S
 
 inlineSmall :: Program -> Program
-inlineSmall prog = prog {progBinds = map (done M.!) (map tbName (progBinds prog)) ++ reverse new, progCopies = sCopies final}
+inlineSmall prog0 = prog {progBinds = map (done M.!) (map tbName (progBinds prog)) ++ reverse new, progCopies = sCopies final}
   where
+    -- a parameter called as a function of the top (span, in a program that uses
+    -- the Prelude's) would be taken for it, here where names tell them apart
+    prog = prog0 {progBinds = evalState (mapM (\tb -> (\b -> tb {tbBody = b}) <$> renameBinders apart (tbBody tb)) (progBinds prog0)) (0 :: Int)}
+    apart x
+      | S.member x globals = do
+          n <- get
+          put (n + 1)
+          pure (x ++ "#g" ++ show n)
+      | otherwise = pure x
     -- callees first: specialisation adds its copies after their callers
     order = flattenSCCs (stronglyConnComp [(tb, tbName tb, coreRefs (tbBody tb)) | tb <- progBinds prog])
-    globals = S.unions [S.fromList (map tbName (progBinds prog)), M.keysSet (progForeign prog), M.keysSet primSchemes]
+    globals = S.unions [S.fromList (map tbName (progBinds prog0)), M.keysSet (progForeign prog0), M.keysSet primSchemes]
     (results, final) = runState (mapM top order) (S 0 M.empty M.empty M.empty M.empty [] M.empty globals)
     done = M.fromList [(tbName tb, tb) | tb <- results]
     new = sNew final

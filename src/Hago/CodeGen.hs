@@ -256,6 +256,7 @@ generate lib optimise int64 runtime lns prog = flip (,) [(v, f) | (f, v) <- M.to
       , "rt_strings \"strings\""
       , "rt_sync \"sync\""
       , "rt_big \"math/big\""
+      , "rt_random \"math/rand/v2\""
       , "rt_filepath \"path/filepath\""
       , "rt_time \"time\""
       , "rt_atomic \"sync/atomic\""
