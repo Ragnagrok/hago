@@ -7,20 +7,23 @@
 -- under a build tag nobody sets: go mod tidy reads it, and nothing compiles
 -- it. What the tidy needs (the requirements of those packages, their
 -- checksums) Go then finds by itself.
-module Hago.GoModule (goBuild, goBuildFast, goSettings, tellOldGo, goModRoot, goPackageIn, modulePathOf, importsOutside, needsGoMod, keepInGoMod, removedByTidy) where
+module Hago.GoModule (goBuild, goBuildFast, goBuildParts, goSettings, tellOldGo, goModRoot, goPackageIn, modulePathOf, importsOutside, needsGoMod, keepInGoMod, removedByTidy) where
 
 import Control.Exception (IOException, try)
-import Control.Monad (filterM)
+import Control.Monad (filterM, unless, when)
 import qualified Data.ByteString.Char8 as B
 import Data.Char (isDigit)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort, sortOn, stripPrefix)
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
-import System.Directory (doesDirectoryExist, doesFileExist, listDirectory, makeRelativeToCurrentDirectory, renameFile)
+import System.Directory (createDirectoryIfMissing, doesDirectoryExist, doesFileExist, listDirectory, makeRelativeToCurrentDirectory, renameFile)
 import System.FilePath (takeDirectory, takeFileName, (</>))
-import System.Environment (lookupEnv)
+import System.Environment (getEnvironment, lookupEnv)
 import System.Exit (ExitCode (..))
 import System.IO (hIsEOF, hPutStrLn, stderr)
 import System.Process (CreateProcess (..), StdStream (..), getCurrentPid, proc, readCreateProcessWithExitCode, waitForProcess, withCreateProcess)
+import Hago.Cache (cacheDirectory)
+import Hago.Files (appendFiles)
+import Hago.Parts (Pieces, worthParts, partsDirectory, partsOf)
 import Hago.Profile (callProfile)
 
 -- | The directory of the nearest go.mod at or above a directory.
@@ -213,7 +216,61 @@ goBuild root file exe flags = case root of
     -- relative, as go may know the module's root by another name than hago,
     -- through a symbolic link
     shown = ".hago" </> takeFileName file
-    json str = "\"" ++ concatMap (\c -> if c `elem` ("\"\\" :: String) then ['\\', c] else [c]) str ++ "\""
+
+-- | Builds a program in parts (see 'Hago.Parts') into exe, with the flags
+-- given for go build, and those for Go's compiler, in a directory where its
+-- files go. As 'goBuild', it shows the parts to go as if they were in the
+-- module, or in one in the cache if there is none, always in the same place:
+-- it is one of the things that go looks at to know a package it has compiled.
+--
+-- False if it is not worth it, which HAGO_PARTS=always and never decide
+-- instead, or if it cannot be, with nothing said: then the program is built
+-- as one, and what is wrong with it is said of that.
+goBuildParts :: Maybe FilePath -> FilePath -> Pieces -> [(String, FilePath)] -> FilePath -> [String] -> IO Bool
+goBuildParts root dir pieces files exe compilerFlags = do
+  cache <- cacheDirectory
+  goflags <- fromMaybe "" <$> lookupEnv "GOFLAGS"
+  asked <- lookupEnv "HAGO_PARTS"
+  case (root, cache) of
+    _ | "-mod" `isInfixOf` goflags || "gcflags" `isInfixOf` goflags -> pure False
+      | asked == Just "never" || asked /= Just "always" && not (worthParts pieces) -> pure False
+    (Just r, _) -> do
+      -- go would write in go.mod what it finds missing there, which does not
+      -- matter to a program in one file: it does in a copy
+      vendored <- doesDirectoryExist (r </> "vendor")
+      path <- modulePathOf <$> readFile (r </> "go.mod")
+      sums <- doesFileExist (r </> "go.sum")
+      B.readFile (r </> "go.mod") >>= B.writeFile (dir </> "go.mod")
+      when sums (B.readFile (r </> "go.sum") >>= B.writeFile (dir </> "go.sum"))
+      maybe (pure False) (\p -> if vendored then pure False else build r p ["-mod=mod", "-modfile=" ++ dir </> "go.mod"] []) path
+    (Nothing, Just c) -> do
+      let here = c </> "parts"
+      createDirectoryIfMissing True here
+      writeFile (dir </> "go.mod") "module program\n\ngo 1.27\n"
+      build here "program" [] [("GOWORK", "off")]
+    _ -> pure False
+  where
+    build r path more vars = do
+      vars0 <- getEnvironment
+      let prefix = path ++ "/" ++ partsDirectory
+          parts = partsOf prefix pieces
+          place f = dir </> partsDirectory </> f
+      mapM_ (\(f, text) -> createDirectoryIfMissing True (takeDirectory (place f)) >> B.writeFile (place f) text) parts
+      unless (null files) $ do
+        writeFile (place "rt/files.go") "package rt\n"
+        appendFiles (place "rt/files.go") [("X" ++ v, f) | (v, f) <- files]
+      let shown = [(partsDirectory </> f, place f) | f <- map fst parts ++ ["rt/files.go" | not (null files)]] ++ [("go.mod", dir </> "go.mod") | Nothing <- [root]]
+          args = ["build", "-ldflags=-s -w", "-buildvcs=false", "-overlay", dir </> "parts.json"] ++ more
+            ++ ["-gcflags=" ++ prefix ++ "/...=" ++ unwords compilerFlags | not (null compilerFlags)] ++ ["-o", exe, "./" ++ partsDirectory ++ "/main"]
+      writeFile (dir </> "parts.json") ("{\"Replace\": {" ++ intercalate ", " [json f ++ ": " ++ json at | (f, at) <- shown] ++ "}}")
+      (code, _, err) <- readCreateProcessWithExitCode ((proc "go" args) {cwd = Just r, env = Just (vars ++ [v | v <- vars0, fst v `notElem` map fst vars])}) ""
+      told <- lookupEnv "HAGO_PARTS"
+      when (code /= ExitSuccess && told == Just "always") (hPutStrLn stderr err)
+      pure (code == ExitSuccess)
+
+-- | A string of JSON.
+json :: String -> String
+json str = "\"" ++ concatMap (\c -> if c `elem` ("\"\\" :: String) then ['\\', c] else [c]) str ++ "\""
 
 -- | What the executable that go makes of a Go file depends on besides the
 -- file, if it uses only Go's standard library: go's version and its

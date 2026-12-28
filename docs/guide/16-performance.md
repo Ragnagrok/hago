@@ -222,9 +222,19 @@ A program of 1,900 lines in fifteen modules with 72 tests, on the same machine:
 | `hago verify -o program` | 2.9 s | 0.6 s |
 
 What a change costs is the whole program's: a function is copied for the types it is used at
-anywhere in it, so its Go is made again and Go compiles it as one package. The tests are built
-without copying small functions into their callers, which saves 0.3 s and makes each case a
-third slower; with more than a thousand cases (`-tests`), as the program is.
+anywhere in it, so its Go is made again. Go compiles it as one package if it is small, or if it
+is to be kept: `hago build` makes the program that runs fastest. A big one, whose Go is of half
+a megabyte or more without the runtime, `hago run` and `hago test` build in parts, a package for
+the types and one for each module, and Go compiles again only those that changed: the gift cards of
+[Líf](https://github.com/Ragnagrok/lif/tree/main/examples/giftcards), whose Go is of ten megabytes, run 4 to 10 s after a
+change of a module, for most of them, and 13 s for the two whose functions are in all the others; built as one, 23 s.
+What it loses is that Go copies no function of one part into another, nor uses a profile: most of the programs of
+[`bench/`](https://github.com/Ragnagrok/hago/tree/main/bench), built so, take up to a fifth
+more time, and the worst 80% more. One that takes a profile of itself is built as one, as is
+one with a `default.pgo`.
+
+The tests are built without copying small functions into their callers, which saves 0.3 s and
+makes each case a third slower; with more than a thousand cases (`-tests`), as the program is.
 
 ## Against GHC
 

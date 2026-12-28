@@ -42,6 +42,10 @@ what GHC's gives.
 Go, which `go build` takes anywhere. Both `hago run` and an executable are built with a profile
 hago makes, which has Go copy more calls than it does by itself, or with the `default.pgo` next
 to the program, if there is one (see [Performance](16-performance.md#profiles)).
+A program of some thousand lines is built by `hago run` and `hago test` in parts, one for each
+module, of which Go compiles only those that changed (see
+[Performance](16-performance.md#compiling-and-the-size-of-programs)); `HAGO_PARTS=never` builds it
+as one, as `hago build` does, and `HAGO_PARTS=always` builds in parts the small ones too.
 
 `hago check FILE` type checks a file and the modules it imports, and stops there: no Go is
 generated or built. It prints every error at once, up to twelve, of all the modules, and

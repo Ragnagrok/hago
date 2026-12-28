@@ -2502,6 +2502,17 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       are, and the errors are said in the order of before. Líf's gift cards, from nothing: 1.8 s and not 2.5.
       Two processors are used until the sources are of more than 400,000 characters, and then up to eight: with
       eight from the start `hago check` of a small program took 0.1 s more, as each has a memory of its own.
+- [x] **`hago run` and `hago test` build a big program in parts** (2026-12-28), in `Hago.Parts`: a Go package for the
+      runtime and the types, and one for each module, so that Go compiles again only what changed. None imports
+      another, as Go compiles again whatever imports a package that changed: what a part uses of another is declared
+      in it with `//go:linkname`, and a generic function is copied into each part that uses it. After a change of a
+      module, the gift cards run in 4 to 10 s, for most modules, and not in 23; in 13 for `Access` and `Account`, whose
+      generic queries are copied into all the others. `hago build` still makes one package, since Go copies no function of a
+      part into another, which takes up to a fifth more time in most benchmarks, and 80% more in the worst. A program with less
+      than 500,000 bytes of Go is built as before, and so is whatever Go does not take in parts. `HAGO_PARTS=always`
+      and `never` say it by hand, and `check.sh` builds every example in parts. So that a change in a definition
+      leaves the Go of the others as it was, names are numbered in each, and a constant moved to the top is named after
+      the definition it was in.
 
 ## How to check
 

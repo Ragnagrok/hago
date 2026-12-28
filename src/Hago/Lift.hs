@@ -38,7 +38,7 @@ import Hago.Syntax (Name)
 import Hago.Typecheck (primSchemes)
 
 data S = S
-  { sNext :: Int
+  { sNext :: Int             -- ^ the next number for a name, in the binding being lifted
   , sNew :: [TopBind]        -- ^ the functions moved to the top, for the binding being lifted
   , sGlobals :: S.Set Name   -- ^ top-level names, the new ones among them
   }
@@ -49,7 +49,7 @@ type M = State S
 -- first: code generation declares each in the Go block it is in, where a
 -- name bound twice would be declared twice or taken for the other one.
 uniqueBinders :: Program -> Program
-uniqueBinders prog = prog {progBinds = evalState (mapM (\tb -> (\b -> tb {tbBody = b}) <$> renameBinders fresh (tbBody tb)) (progBinds prog)) (0 :: Int)}
+uniqueBinders prog = prog {progBinds = [tb {tbBody = evalState (renameBinders fresh (tbBody tb)) (0 :: Int)} | tb <- progBinds prog]}
   where
     fresh x = do
       n <- get
@@ -62,6 +62,7 @@ liftLocals prog = prog {progBinds = concat (evalState (mapM top (progBinds prog)
     s0 = S 0 [] (S.unions [S.fromList (map tbName (progBinds prog)), M.keysSet (progForeign prog), M.keysSet primSchemes])
     top tb0 = do
       let tb = etaExpand prog tb0
+      modify (\s -> s {sNext = 0})
       body <- renameBinders fresh (tbBody tb)
       let tb' = widen prog tb {tbBody = body}
       modify (\s -> s {sNew = []})
@@ -235,24 +236,26 @@ widenWith prog tb takes = case tbBody tb of
 -- or keep more than the code says. A call is not moved, even when
 -- everything it is given is constant, since keeping its result for the
 -- whole run could keep a long list alive. The same value written twice is
--- one.
+-- one. Each is named after the first definition that has it, and so are the
+-- names above numbered in theirs: a change in one definition leaves the Go
+-- of the others as it was, which is not compiled again (see 'Hago.Parts').
 floatStatics :: Program -> Program
 floatStatics prog = prog {progBinds = reverse new ++ binds'}
   where
-    (binds', (_, new)) = runState (mapM top (progBinds prog)) (M.empty, [])
+    (binds', (_, new, _)) = runState (mapM top (progBinds prog)) (M.empty, [], error "floatStatics: no definition")
     top tb
       | tbArity tb == 0 = pure tb
-      | otherwise = (\b -> tb {tbBody = b}) <$> go (tbBody tb)
-    go :: CExpr -> State (M.Map String Name, [TopBind]) CExpr
+      | otherwise = modify (\(seen, acc, _) -> (seen, acc, (tb, 1))) >> (\b -> tb {tbBody = b}) <$> go (tbBody tb)
+    go :: CExpr -> State (M.Map String Name, [TopBind], (TopBind, Int)) CExpr
     go e
       | Just t <- staticType e = do
-          (seen, acc) <- get
+          (seen, acc, (tb, k)) <- get
           let key = show e
           case M.lookup key seen of
             Just n -> pure (CVar n (Inst [] []) t)
             Nothing -> do
-              let n = "static'" ++ show (M.size seen)
-              put (M.insert key n seen, TopBind n [] [] t 0 e True Nothing : acc)
+              let n = "static'" ++ tbName tb ++ "'" ++ show k
+              put (M.insert key n seen, TopBind n [] [] t 0 e True (tbLoc tb) : acc, (tb, k + 1))
               pure (CVar n (Inst [] []) t)
       | otherwise = descend e
     descend = \case

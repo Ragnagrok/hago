@@ -35,7 +35,7 @@ import (
 type List[T any] = *Cons[T]
 type Cons[T any] struct {
 	F0 T
-	F1 *rt_thunk[List[T]]
+	F1 *rt_thunk[*Cons[T]] // not List: see Hago.Parts
 }
 
 // Every runtime import is used even if the program never prints.
@@ -386,7 +386,7 @@ func (fs *rt_functions) running() bool {
 		}
 	}
 	here, _ := rt_runtime.CallersFrames(pcs[1:2]).Next()
-	pkg := rt_strings.TrimSuffix(here.Function, "(*rt_functions).running")
+	pkg, _, _ := rt_strings.Cut(here.Function, "(*")
 	for i := n - 1; i >= 0; i-- {
 		frames := rt_runtime.CallersFrames(pcs[i : i+1])
 		for more := true; more; {
@@ -394,7 +394,13 @@ func (fs *rt_functions) running() bool {
 			f, more = frames.Next()
 			// generic, or one of several init
 			name := rt_strings.TrimRight(rt_strings.TrimSuffix(f.Function, "[...]"), ".0123456789")
-			if name, ok := rt_strings.CutPrefix(name, pkg); !ok || !rt_slices.Contains(fs.names, name) {
+			at := pkg
+			// a program built in parts has main and init in a package apart
+			// from this one (see Hago.Parts)
+			if rt_strings.HasSuffix(pkg, "/hago-parts/rt.") && rt_strings.HasPrefix(name, "main.") {
+				at = "main."
+			}
+			if name, ok := rt_strings.CutPrefix(name, at); !ok || !rt_slices.Contains(fs.names, name) {
 				continue
 			}
 			for {

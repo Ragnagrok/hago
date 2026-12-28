@@ -143,6 +143,20 @@ echo "ok   the Go made for TinyGo (HAGO_GO=tinygo) compiles"
 
 if each example64 $examples; then echo "ok   every example with Int as int64 (HAGO_INT=64), where Go's int has 32 bits"; fi
 
+# and every one in parts, as a big program is built to be run (Hago.Parts)
+in_parts() {
+  name=$1
+  dir="$out/parts-$name"
+  mkdir -p "$dir"
+  # what go refuses is said, and then it is built as one
+  actual=$(here=$PWD && cd "$dir" && HAGO_PARTS=always "$hago" run "$here/examples/$name.hgo" 2>&1 </dev/null | grep -v ': warning: ') || true
+  if [ "$actual" != "$(cat "examples/$name.out")" ]; then
+    echo "FAIL examples/$name.hgo in parts printed:"; diff <(echo "$actual") "examples/$name.out" | head -10
+  fi
+}
+export -f in_parts
+if each in_parts $examples; then echo "ok   every example built in parts (HAGO_PARTS=always)"; fi
+
 # the concurrent examples again under Go's race detector, which fails a
 # program that touches memory from two goroutines without synchronising. It
 # waits before the program exits, for the goroutines still running to show

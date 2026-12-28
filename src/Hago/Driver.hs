@@ -13,7 +13,7 @@ import Control.Monad (filterM, foldM, forM, forM_, when)
 import Data.Char (isAlphaNum, isDigit, isSpace, isUpper)
 import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, sortOn, stripPrefix)
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe)
 import qualified Data.ByteString.Char8 as B
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -27,6 +27,7 @@ import Hago.Inline (inlineSmall)
 import Hago.Tail (endless, tailBools)
 import Hago.Lift (floatStatics, liftLocals, uniqueBinders)
 import Hago.Newtype (eraseNewtypes)
+import Hago.Parts (Pieces)
 import Hago.Parallel (manyProcessors)
 import Hago.Parser (fixityConflict, fixitiesOf, parseModule, resolveFixity)
 import Hago.Cache
@@ -398,7 +399,7 @@ compileFile dirs file = do
   compiler <- goCompiler
   goos <- lookupEnv "GOOS"
   let wasm = goos `elem` [Just "js", Just "wasip1"]
-  let target source = if wasm then source {goText = withoutExec (goText source)} else source
+  let target source = if wasm then source {goText = withoutExec (goText source), goPieces = Nothing} else source
   case (,) <$> units <*> checked of
     Left e -> Left <$> quoteSource e
     Right (us, modules) -> do
@@ -724,7 +725,9 @@ generateLibrary lib optimise compiler lns file modules = do
     Just (_, True) -> mapM_ (\e -> Left (file ++ ": " ++ e)) (notForWasm prog)
     _ -> pure ()
   let passes = if optimise then floatStatics . liftLocals . inlineSmall . etaValues else uniqueBinders
-  pure (uncurry GoSource (generate lib optimise (compiler /= Go) (runtimeFor compiler) lns (reachableFromMain (tailBools (passes (eraseNewtypes prog))))))
+  pure (goSource (generate lib optimise (compiler /= Go) (runtimeFor compiler) lns (reachableFromMain (tailBools (passes (eraseNewtypes prog))))))
+  where
+    goSource (text, files, pieces) = GoSource text files (if isJust lib || compiler /= Go then Nothing else Just pieces)
 
 -- | The types of 'monoidTypes' that a function exported has the name of, with
 -- another.
@@ -756,8 +759,9 @@ goCompiler = do
   pure (if compiler == Just "tinygo" then TinyGo else if int == Just "64" then GoInt64 else Go)
 
 -- | A program in Go, without the contents of the files it embeds: the
--- variables they go in, and where each file is.
-data GoSource = GoSource {goText :: B.ByteString, goFiles :: [(String, FilePath)]}
+-- variables they go in, and where each file is; and what it is made of, if
+-- it may be built in parts (see 'Hago.Parts').
+data GoSource = GoSource {goText :: B.ByteString, goFiles :: [(String, FilePath)], goPieces :: Maybe Pieces}
 
 -- | Writes a program's Go, laid out by the action given (gofmt, which would
 -- take seconds over a big file's contents) before the contents of its files

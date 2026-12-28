@@ -5,9 +5,9 @@ module Main (main) where
 import Hago.Diff (apiOf, packageModules, report, verdict)
 import Hago.Doc (documentLibrary, lookUp, signatures)
 import Hago.Cache (keepProgram, keptProgram)
-import Hago.Driver (Compiled (..), GoSource, SearchPath (..), checkFile, checkFiles, compileFile, interfacesOf, libraryInterfaces, moduleRoot, packageSearchPath, quoteSource, reportError, searchPath, writeGo)
+import Hago.Driver (Compiled (..), GoSource (..), SearchPath (..), checkFile, checkFiles, compileFile, interfacesOf, libraryInterfaces, moduleRoot, packageSearchPath, quoteSource, reportError, searchPath, writeGo)
 import Hago.Format (format)
-import Hago.GoModule (goBuildFast, goModRoot, goPackageIn, importsOutside, modulePathOf, needsGoMod, tellOldGo)
+import Hago.GoModule (goBuildFast, goBuildParts, goModRoot, goPackageIn, importsOutside, modulePathOf, needsGoMod, tellOldGo)
 import Hago.Parser (parseModule)
 import Hago.Repl (repl)
 import Hago.Syntax (Module (..), splitQual, unqual)
@@ -20,7 +20,7 @@ import Control.Monad (unless, filterM, forM, when)
 import qualified Data.ByteString.Char8 as B
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace, isUpper, toLower)
 import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, sort)
-import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Maybe (fromMaybe, isJust, listToMaybe)
 import System.Directory (copyFile, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, findExecutable, getCurrentDirectory, getTemporaryDirectory, listDirectory, makeAbsolute, removeDirectoryRecursive, removeFile, renameFile)
 import System.Environment (getArgs)
 import System.Exit
@@ -166,7 +166,7 @@ leadingIncludes = \case
 run :: SearchPath -> FilePath -> [String] -> IO ()
 run path file progArgs = inTemporary "hago-run-" $ \dir -> do
   let exe = dir </> takeBaseName file
-  built <- executable path file dir exe
+  built <- executable ToRun path file dir exe
   case built of
     ExitSuccess -> rawSystem exe progArgs
     failure -> pure failure
@@ -176,7 +176,7 @@ run path file progArgs = inTemporary "hago-run-" $ \dir -> do
 buildExecutable :: SearchPath -> FilePath -> FilePath -> IO ()
 buildExecutable path file out = do
   exe <- makeAbsolute out
-  inTemporary "hago-build-" $ \dir -> executable path file dir exe
+  inTemporary "hago-build-" $ \dir -> executable ToKeep path file dir exe
 
 -- | What an action gives in a temporary directory of its own ends hago.
 inTemporary :: String -> (FilePath -> IO ExitCode) -> IO ()
@@ -190,23 +190,38 @@ withTemporary name act = do
   createDirectoryIfMissing True dir
   act dir `finally` removeDirectoryRecursive dir
 
+-- | What an executable is for: to run it now, or for whoever asked for it.
+data Purpose = ToRun | ToKeep
+  deriving Eq
+
 -- | Compiles a program to an executable, with its Go in a directory; or
--- copies the one kept from when all that it is made from was the same.
-executable :: SearchPath -> FilePath -> FilePath -> FilePath -> IO ExitCode
-executable path file dir exe = do
+-- copies the one kept from when all that it is made from was the same. One
+-- that is only to run now is, if it is big, built in parts, sooner than as
+-- one and again only what changed (see 'Hago.Parts').
+executable :: Purpose -> SearchPath -> FilePath -> FilePath -> FilePath -> IO ExitCode
+executable purpose path file dir exe = do
   profile <- makeAbsolute (takeDirectory file </> "default.pgo")
   profiled <- doesFileExist profile
   compiled <- checked path file
   let key = if profiled then Nothing else coKey compiled
-  maybe (pure Nothing) keptProgram key >>= \case
-    Just kept -> copyFile kept exe >> pure ExitSuccess
-    Nothing -> do
-      -- as it is, since nobody reads it
-      go <- goOf compiled >>= \go -> writeOut out go (pure ())
-      code <- make go (if profiled then Just profile else Nothing)
-      when (code == ExitSuccess) (mapM_ (`keepProgram` exe) key)
-      pure code
+      inParts = "-parts"
+  keptAs <- filterM (fmap isJust . keptProgram) (concat [k : [k ++ inParts | purpose == ToRun] | Just k <- [key]])
+  case keptAs of
+    k : _ -> keptProgram k >>= mapM_ (`copyFile` exe) >> pure ExitSuccess
+    [] -> do
+      go <- goOf compiled
+      parted <- case goPieces go of
+        Just pieces | purpose == ToRun, not profiled, null (outside go) -> goBuildParts (spRoot path) dir pieces (goFiles go) exe []
+        _ -> pure False
+      if parted then ExitSuccess <$ mapM_ (\k -> keepProgram (k ++ inParts) exe) key else do
+        -- as it is, since nobody reads it
+        text <- writeOut out go (pure ())
+        code <- make text (if profiled then Just profile else Nothing)
+        when (code == ExitSuccess) (mapM_ (`keepProgram` exe) key)
+        pure code
   where
+    -- what it imports that a go.mod has to say the version of, without one
+    outside go = if isJust (spRoot path) then [] else importsOutside (goText go)
     out = dir </> takeBaseName file <.> "go"
     make go profile
       | not (isLine "package main") = notAProgram
@@ -427,7 +442,7 @@ verify dirs paths out = do
       path <- searchPath dirs (takeDirectory file)
       let partial = exe ++ ".building"
       done <- newEmptyMVar
-      _ <- forkIO (try (withTemporary "hago-build-" (\dir -> executable path file dir partial)) >>= putMVar done)
+      _ <- forkIO (try (withTemporary "hago-build-" (\dir -> executable ToKeep path file dir partial)) >>= putMVar done)
       pure (Just (o, exe, partial, takeMVar done >>= either exitCodeOf pure))
     (Just _, []) -> failVerify "-o builds a program, and there is none here: one is a file whose module is Main"
     (Just _, several) -> failVerify ("-o builds one program, and here are several: " ++ intercalate ", " several ++ "; name its file, and build it with hago build")

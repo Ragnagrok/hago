@@ -29,7 +29,7 @@ import GHC.Clock (getMonotonicTimeNSec)
 import Hago.Cache (Iface (..), keepProgram, keptProgram)
 import Hago.Core (Pred (..), Scheme (..), TopBind (..), Type (..), substTV)
 import Hago.Driver (Compiled (..), GoSource (..), SearchPath (..), compileTests, moduleFile, moduleRoot, quoteSource, reportError, searchPath, testInterfaces, writeGo)
-import Hago.GoModule (goBuild, goModRoot, importsOutside, needsGoMod, tellOldGo)
+import Hago.GoModule (goBuild, goBuildParts, goModRoot, importsOutside, needsGoMod, tellOldGo)
 import Hago.Parser (parseModule)
 import Hago.Rename (Renamed (..), Table (..))
 import Hago.Syntax (Import (..), Module (..), Name, showLoc, unqual)
@@ -251,13 +251,15 @@ buildProgram run path files units
       (Nothing, pkgs@(_ : _)) -> pure (Left (needsGoMod label (concatMap (takeDirectory . fiPath) (take 1 files)) pkgs))
       (root, _) -> do
         let file = ruDir run </> "main.go"
-        _ <- writeGo file go (pure ())
         goflags <- fromMaybe "" <$> lookupEnv "GOFLAGS"
-        (code, out, err) <- goBuild root file exe ["-gcflags=-l" | few, not ("gcflags" `isInfixOf` goflags)] >>= (`readCreateProcessWithExitCode` "")
-        unless (code == ExitSuccess) tellOldGo
-        pure $ case code of
-          ExitSuccess -> Right ()
-          ExitFailure _ -> Left (label ++ ": go build failed:\n" ++ strip (out ++ err))
+        parted <- maybe (pure False) (\pieces -> goBuildParts root (ruDir run) pieces (goFiles go) exe ["-l" | few]) (goPieces go)
+        if parted then pure (Right ()) else do
+          _ <- writeGo file go (pure ())
+          (code, out, err) <- goBuild root file exe ["-gcflags=-l" | few, not ("gcflags" `isInfixOf` goflags)] >>= (`readCreateProcessWithExitCode` "")
+          unless (code == ExitSuccess) tellOldGo
+          pure $ case code of
+            ExitSuccess -> Right ()
+            ExitFailure _ -> Left (label ++ ": go build failed:\n" ++ strip (out ++ err))
     -- not optimised much for a few cases of each test, which take less than
     -- what go takes to copy functions into their callers
     few = maybe True (<= 1000) (optTests (ruOptions run))
