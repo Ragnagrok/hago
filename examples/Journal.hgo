@@ -1,0 +1,32 @@
+-- A journal kept in a file, written against a class of what it needs of the
+-- world, so that JournalTest.hgo tries it on a disk that gets full.
+module Journal where
+
+import Data.Time (Time, getCurrentTime, iso8601)
+import System.Directory (renameFile)
+
+-- What the journal needs of the world, and nothing else.
+class Monad m => World m where
+  now :: m Time
+  load :: String -> m (Either IOError String)
+  save :: String -> String -> m (Either IOError ())
+  rename :: String -> String -> m (Either IOError ())
+
+instance World IO where
+  now = getCurrentTime
+  load = readFile
+  save = writeFile
+  rename = renameFile
+
+-- Adds a line to the journal, with the time.
+note :: World m => String -> m (Either IOError ())
+note text = do
+  time <- now
+  old <- load "journal"
+  let add before = do
+        saved <- save "journal.new" (before ++ iso8601 time ++ " " ++ text ++ "\n")
+        either (pure . Left) (\_ -> rename "journal.new" "journal") saved
+  case old of
+    Right before -> add before
+    Left e | e.kind == NotFound -> add ""
+    Left e -> pure (Left e)

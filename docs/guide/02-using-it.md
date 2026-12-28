@@ -239,6 +239,123 @@ FAIL CounterTest.bothCount   CounterTest.hgo:26
   or give `explore` another limit. `explore` gives what it found as a value: how many states, or
   the steps.
 
+### A disk and a clock for tests
+
+What a program does when the disk is full, or at midnight, is hard to try with a real disk and a
+real clock. So the part worth testing does not name `IO`: it asks for a class with the few things
+it needs of the world, and `IO` is one of its instances.
+
+```haskell
+-- Journal.hgo
+module Journal where
+
+import Data.Time (Time, getCurrentTime, iso8601)
+import System.Directory (renameFile)
+
+-- What the journal needs of the world, and nothing else.
+class Monad m => World m where
+  now :: m Time
+  load :: String -> m (Either IOError String)
+  save :: String -> String -> m (Either IOError ())
+  rename :: String -> String -> m (Either IOError ())
+
+instance World IO where
+  now = getCurrentTime
+  load = readFile
+  save = writeFile
+  rename = renameFile
+
+-- Adds a line to the journal, with the time.
+note :: World m => String -> m (Either IOError ())
+note text = do
+  time <- now
+  old <- load "journal"
+  let add before = save "journal" (before ++ iso8601 time ++ " " ++ text ++ "\n")
+  case old of
+    Right before -> add before
+    Left e | e.kind == NotFound -> add ""
+    Left e -> pure (Left e)
+```
+
+The test has another instance: a disk that is a `Map`, with room for so many writes, and a clock
+that is stopped, in a `State`. It fails when it is told to, and nothing is left to clean:
+
+```haskell
+-- JournalTest.hgo
+module JournalTest (startsOne, losesNothing) where
+
+import Control.Monad.State
+import qualified Data.Map as Map
+import Data.Map (Map)
+import qualified Data.String as S
+import Data.Time (fromUnix, utc)
+import Journal
+import Test.QuickCheck
+
+-- A disk in memory, which is full after so many writes, and a clock that is stopped.
+data Fake = Fake {files :: Map String String, room :: Int}
+
+instance World (State Fake) where
+  now = pure (utc (fromUnix 0))
+  load path = gets (\d -> maybe (Left (IOError NotFound path "no such file")) Right (Map.lookup path d.files))
+  save path text = do
+    d <- get
+    if d.room > 0
+      then Right () <$ put (Fake (Map.insert path text d.files) (d.room - 1))
+      -- As a real one, it leaves the file cut.
+      else Left (IOError OtherError path "disk full") <$ put (Fake (Map.insert path "" d.files) 0)
+  rename from to = do
+    d <- get
+    case Map.lookup from d.files of
+      Nothing -> pure (Left (IOError NotFound from "no such file"))
+      Just text -> Right () <$ put (d {files = Map.insert to text (Map.delete from d.files)})
+
+-- What the journal has after a note, given what it had.
+after :: Map String String -> Int -> Maybe String
+after files room = Map.lookup "journal" (execState (note "hello") (Fake files room)).files
+
+startsOne :: Property
+startsOne = after Map.empty 9 === Just "1970-01-01T00:00:00Z hello\n"
+
+-- Whichever write fails, what the journal had is still there.
+losesNothing :: NonNegative Int -> Property
+losesNothing (NonNegative room) = fmap (S.take 4) (after (Map.fromList [("journal", "old\n")]) room) === Just "old\n"
+```
+
+```console
+$ hago test
+ok   JournalTest.startsOne      1 test
+FAIL JournalTest.losesNothing   JournalTest.hgo:39
+     *** Failed! Falsified (after 1 test):
+     NonNegative {getNonNegative = 0}
+     Just "" /= Just "old\n"
+     repeat it: hago test -seed 734950266 -run JournalTest.losesNothing JournalTest.hgo
+1 of 2 failed
+```
+
+A full disk loses the whole journal, since writing a file starts by emptying it. The way out is to
+write another file, and to give it the journal's name once it is whole:
+
+```haskell
+  let add before = do
+        saved <- save "journal.new" (before ++ iso8601 time ++ " " ++ text ++ "\n")
+        either (pure . Left) (\_ -> rename "journal.new" "journal") saved
+```
+
+With it both tests pass.
+
+- **The class says what the function can do.** `note` can read and write files and ask for the
+  time, and its type says that it does nothing else. A class with the four things that a module
+  needs is better than one for the whole program, whose fake would have to do everything.
+- **It costs nothing when the program runs:** `note` is [specialised](03-type-classes.md#how-they-compile)
+  to `IO`, and calls Go's functions with no class in between.
+- **A fake is only as good as what it copies.** This one cuts the file when a write fails because
+  a real disk does; one that left it whole would have hidden the bug. What the program does with
+  the real disk is for a test with `ioProperty` and `withSystemTempDirectory`.
+- **Where there is little to go wrong, there is no need for it.** A function that takes the time as
+  an argument is simpler than one that asks for it, and what computes without touching the world
+  needs no fake.
+
 ## Editors
 
 [`editors/vscode`](https://github.com/Ragnagrok/hago/tree/main/editors/vscode) is a VS Code

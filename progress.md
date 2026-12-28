@@ -2432,6 +2432,10 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       property of it that `hago test` finds. A million states of an `Int` take 1.6 s and 290 MB, the
       most that `always` looks at. Not there: that something ends up happening (liveness), and states
       that are the same but for who is who. (`examples/model.hgo`, `examples/ModelTest.hgo`.)
+- [x] **A disk and a clock for tests, in the guide** (2026-12-27): a class with what a module needs of
+      the world, `IO` as one instance and a disk in memory as another. It is a way of writing, with
+      nothing added to the library: what a fake has to copy depends on the program.
+      (`examples/Journal.hgo`, `examples/JournalTest.hgo`.)
 - [x] **Files through a `Handle`** (2026-12-05): `openFile` and `withFile` in `ReadMode`,
       `WriteMode` and `AppendMode` (no `ReadWriteMode`), over `*os.File` and `bufio`
       (`runtime/lib_files.go`); `hGetLine`, `hGetChar`, `hGetContents`, `hIsEOF`, `hPutStr`,

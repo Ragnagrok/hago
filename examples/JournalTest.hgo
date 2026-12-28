@@ -1,0 +1,40 @@
+-- The journal of Journal.hgo on a disk in memory, which can be full, and with
+-- a clock that is stopped. hago test examples/JournalTest.hgo runs them.
+module JournalTest (startsOne, losesNothing) where
+
+import Control.Monad.State
+import qualified Data.Map as Map
+import Data.Map (Map)
+import qualified Data.String as S
+import Data.Time (fromUnix, utc)
+import Journal
+import Test.QuickCheck
+
+-- A disk in memory, which is full after so many writes, and a clock that is stopped.
+data Fake = Fake {files :: Map String String, room :: Int}
+
+instance World (State Fake) where
+  now = pure (utc (fromUnix 0))
+  load path = gets (\d -> maybe (Left (IOError NotFound path "no such file")) Right (Map.lookup path d.files))
+  save path text = do
+    d <- get
+    if d.room > 0
+      then Right () <$ put (Fake (Map.insert path text d.files) (d.room - 1))
+      -- As a real one, it leaves the file cut.
+      else Left (IOError OtherError path "disk full") <$ put (Fake (Map.insert path "" d.files) 0)
+  rename from to = do
+    d <- get
+    case Map.lookup from d.files of
+      Nothing -> pure (Left (IOError NotFound from "no such file"))
+      Just text -> Right () <$ put (d {files = Map.insert to text (Map.delete from d.files)})
+
+-- What the journal has after a note, given what it had.
+after :: Map String String -> Int -> Maybe String
+after files room = Map.lookup "journal" (execState (note "hello") (Fake files room)).files
+
+startsOne :: Property
+startsOne = after Map.empty 9 === Just "1970-01-01T00:00:00Z hello\n"
+
+-- Whichever write fails, what the journal had is still there.
+losesNothing :: NonNegative Int -> Property
+losesNothing (NonNegative room) = fmap (S.take 4) (after (Map.fromList [("journal", "old\n")]) room) === Just "old\n"

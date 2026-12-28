@@ -640,6 +640,11 @@ if output=$("$hago" test examples/ModelTest.hgo 2>&1) && [[ $output == *"7 passe
 else
   echo "FAIL hago test examples/ModelTest.hgo gave:"; echo "$output"; failures=1
 fi
+if output=$("$hago" test examples/JournalTest.hgo 2>&1) && [[ $output == *"2 passed"* ]]; then
+  echo "ok   hago test examples/JournalTest.hgo, a disk in memory that gets full"
+else
+  echo "FAIL hago test examples/JournalTest.hgo gave:"; echo "$output"; failures=1
+fi
 
 # hago verify: verify/broken's errors, of every file at once and each once;
 # and verify/good is laid out, checked, tested and built, saying little
