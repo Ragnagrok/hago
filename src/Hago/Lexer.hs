@@ -448,16 +448,17 @@ markers (t : ts) = case tokVal t of
             _ -> lineMark ++ [x] ++ go (tokLine x) False xs
 
 -- | An open block: its column (0 for explicit braces), the bracket depth
--- it was opened at, the keyword that opened it, and how many @then@s and
--- @else@s, and how many @in@s, of the @if@s and @let@s inside it are
--- still to come; whether a guard is open in it (a @|@ whose @=@ or @->@
+-- it was opened at, the keyword that opened it, how many @then@s and
+-- @else@s of the @if@s inside it are still to come, and the bracket depths
+-- of the @let@s whose @in@ is: one in a list comprehension or in a guard
+-- has none, and is forgotten where the bracket or the guard ends; whether a guard is open in it (a @|@ whose @=@ or @->@
 -- has not come), and whether it is a @let@ opened in a guard, which a
 -- comma ends: @| let n = length k, n > 3 = ...@. A comma of the guard itself
 -- ends no block.
-data Ctx = Ctx {cCol :: Int, cDepth :: Int, cKey :: String, cIfs :: Int, cLets :: Int, cInGuard :: Bool, cGuardLet :: Bool}
+data Ctx = Ctx {cCol :: Int, cDepth :: Int, cKey :: String, cIfs :: Int, cLets :: [Int], cInGuard :: Bool, cGuardLet :: Bool}
 
 newCtx :: Int -> Int -> String -> Ctx
-newCtx col depth k = Ctx col depth k 0 0 False False
+newCtx col depth k = Ctx col depth k 0 [] False False
 
 -- | The algorithm L. The report's parse-error(t) rule closes an implicit
 -- block when the next token cannot continue it; that is approximated by
@@ -485,9 +486,9 @@ resolve (t : ts) ctx depth = case (tokVal t, ctx) of
   (TSpecial "}", c : ms) | cCol c == 0 -> t : resolve ts ms (depth - 1)
   (TSpecial "}", _ : ms) -> sym "}" : resolve (t : ts) ms depth
   (TSpecial "{", _) -> t : resolve ts (newCtx 0 (depth + 1) "" : ctx) (depth + 1)
-  (TKey "let", c : ms) -> t : resolve ts (c {cLets = cLets c + 1} : ms) depth
+  (TKey "let", c : ms) -> t : resolve ts (c {cLets = depth : cLets c} : ms) depth
   (TKey "in", c : ms)
-    | cLets c > 0 -> t : resolve ts (c {cLets = cLets c - 1} : ms) depth
+    | _ : lets <- cLets c -> t : resolve ts (c {cLets = lets} : ms) depth
     | cCol c /= 0, depth <= cDepth c -> sym "}" : resolve (t : ts) ms depth
   (TKey "if", c : ms) -> t : resolve ts (c {cIfs = cIfs c + 2} : ms) depth
   (TKey k, c : ms)
@@ -496,13 +497,13 @@ resolve (t : ts) ctx depth = case (tokVal t, ctx) of
   (TKey "where", c : ms) | cKey c == "do", cCol c /= 0 -> sym "}" : resolve (t : ts) ms depth
   -- a guard opens at its bar and closes at its = or ->, outside brackets
   (TKey "|", c : ms) | depth == cDepth c -> t : resolve ts (c {cInGuard = True} : ms) depth
-  (TKey k, c : ms) | k `elem` ["=", "->"], cInGuard c, depth == cDepth c -> t : resolve ts (c {cInGuard = False} : ms) depth
+  (TKey k, c : ms) | k `elem` ["=", "->"], cInGuard c, depth == cDepth c -> t : resolve ts (c {cInGuard = False, cLets = []} : ms) depth
   (TSpecial s, c : ms)
     | cCol c /= 0, s `elem` [")", "]"], depth <= cDepth c -> sym "}" : resolve (t : ts) ms depth
     | cCol c /= 0, s == ",", not (cInGuard c), cDepth c > 0 || cGuardLet c, depth <= cDepth c -> sym "}" : resolve (t : ts) ms depth
   (TSpecial s, _)
     | s `elem` ["(", "["] -> t : resolve ts ctx (depth + 1)
-    | s `elem` [")", "]"] -> t : resolve ts ctx (depth - 1)
+    | s `elem` [")", "]"] -> t : resolve ts [if i == 0 then c {cLets = filter (< depth) (cLets c)} else c | (i, c) <- zip [0 :: Int ..] ctx] (depth - 1)
   _ -> t : resolve ts ctx depth
   where
     -- what the layout puts, told apart from what was written

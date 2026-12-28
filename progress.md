@@ -2479,6 +2479,8 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
 - [x] **`f a = \case ...` takes both arguments** (2026-12-28), also when what it gives is an action: a call with both makes no
       closure, and one in `IO` has a run form. A walk of a tree in `IO` takes less than half the time (`examples/lambda-arguments.hgo`).
       What is computed before the lambda, if it costs, is still computed once.
+- [x] **A `let` without `in` inside another's brackets** (2026-12-28): in `let ys = [y | x <- xs, let y = x + 1] in sum ys` the `in`
+      was taken for the inner one's, and was a syntax error. The same with the `let` of a guard (`examples/syntax-layout.hgo`).
 
 ## How to check
 

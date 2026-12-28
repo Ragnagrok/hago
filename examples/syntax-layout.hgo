@@ -53,3 +53,8 @@ main = do
   print [case 4 of
     n | even n, n > 2 -> "even"
     _ -> "other", "last"]
+  -- a let of a list or of a guard has no in: the next one is of the let around it
+  print (let ys = [y | x <- [1, 2, 3], let y = x + 1, y > 2] in sum ys)
+  print (let ys = [z | x <- [1, 2, 3], let { y = x + 1 }, z <- let w = y in [w, w * 2], let v = z, v > 2] in sum ys)
+  print (let m n | let { o = n + 1 }, o > 2 = o
+                 | otherwise = 0 in m 1 + m 2)
