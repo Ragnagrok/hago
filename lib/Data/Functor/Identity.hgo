@@ -22,6 +22,7 @@ instance Applicative Identity where
 
 instance Monad Identity where
   Identity m >>= k = Identity (primBindIO m (\a -> unIdentity (k a)))
+  Identity m >> k = Identity (primThenIO m (unIdentity k))
 
 instance MonadRec Identity where
   tailRecM f a = f a >>= \r -> case r of

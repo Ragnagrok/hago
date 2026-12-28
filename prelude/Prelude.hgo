@@ -888,6 +888,7 @@ instance Applicative IO where
 
 instance Monad IO where
   m >>= k = primBindIO m k
+  m >> k = primThenIO m k
 
 instance MonadFail IO where
   fail s = error s

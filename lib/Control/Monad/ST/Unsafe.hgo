@@ -31,6 +31,7 @@ instance Applicative (ST s) where
 
 instance Monad (ST s) where
   ST m >>= k = ST (primBindIO m (\a -> unsafeSTToIO (k a)))
+  ST m >> k = ST (primThenIO m (unsafeSTToIO k))
 
 instance MonadRec (ST s) where
   tailRecM f a = f a >>= \r -> case r of

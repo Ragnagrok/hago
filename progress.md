@@ -2471,6 +2471,8 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       when nobody reads a result: also by a line of `do` with no name, or `_`, and by `mapM_`, `when` and the rest
       (`examples/monad-then.hgo`). Líf sends those statements with the next one, and does not wait for them. The
       Go of who has none is the same.
+      `IO`, `ST` and `Identity` have one: a sequence of `modifyIORef'` takes less than half the time, and one of `modifySTRef'` in
+      `forM_` a tenth.
 - [x] **Whether a goroutine is a thread, without naming its stack** (2026-12-28): `currentContext`, `timeout` and
       the rest looked at the name of each function that was running, a tenth of the time of a server that asks
       a database. The places where it was found are kept, and they are few: a third of that.

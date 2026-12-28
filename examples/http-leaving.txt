@@ -4,6 +4,7 @@ Right 500
 True
 the program ends by itself
 status 0
+  at examples/http-leaving.hgo:16
   at examples/http-leaving.hgo:41
   at examples/http-leaving.hgo:42
 error: POST /say, writing to the client of GET /events: the client is gone
