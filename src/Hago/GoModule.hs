@@ -261,7 +261,7 @@ goBuildParts root dir pieces files exe compilerFlags = do
         appendFiles (place "rt/files.go") [("X" ++ v, f) | (v, f) <- files]
       let shown = [(partsDirectory </> f, place f) | f <- map fst parts ++ ["rt/files.go" | not (null files)]] ++ [("go.mod", dir </> "go.mod") | Nothing <- [root]]
           args = ["build", "-ldflags=-s -w", "-buildvcs=false", "-overlay", dir </> "parts.json"] ++ more
-            ++ ["-gcflags=" ++ prefix ++ "/...=" ++ unwords (("-d=" ++ withoutClosures) : compilerFlags)] ++ ["-o", exe, "./" ++ partsDirectory ++ "/main"]
+            ++ ["-gcflags=" ++ prefix ++ "/...=" ++ unwords (withoutDebugger : ("-d=" ++ withoutClosures) : compilerFlags)] ++ ["-o", exe, "./" ++ partsDirectory ++ "/main"]
       writeFile (dir </> "parts.json") ("{\"Replace\": {" ++ intercalate ", " [json f ++ ": " ++ json at | (f, at) <- shown] ++ "}}")
       (code, _, err) <- readCreateProcessWithExitCode ((proc "go" args) {cwd = Just r, env = Just (vars ++ [v | v <- vars0, fst v `notElem` map fst vars])}) ""
       told <- lookupEnv "HAGO_PARTS"
@@ -275,6 +275,13 @@ goBuildParts root dir pieces files exe compilerFlags = do
 -- a quarter slower without it, and has it.
 withoutClosures :: String
 withoutClosures = "inlfuncswithclosures=0"
+
+-- | For Go's compiler not to make what a debugger needs, which the linker
+-- would leave out (see 'goBuild'): an eighth of the time of a big program,
+-- and a quarter of what Go keeps of it in its cache. A failure still says
+-- where it was.
+withoutDebugger :: String
+withoutDebugger = "-dwarf=false"
 
 -- | A string of JSON.
 json :: String -> String
@@ -327,7 +334,7 @@ goBuildFast root own file go exe given = do
     Nothing -> do
       B.writeFile calls (callProfile go)
       -- the threshold first, since go refuses flags that start with a quote
-      (told, code) <- build ["-gcflags=-d=pgoinlinecdfthreshold=100" ++ concat ["," ++ withoutClosures | B.length go > 1000000] ++ " '-pgoprofile=" ++ calls ++ "'"]
+      (told, code) <- build ["-gcflags=-d=pgoinlinecdfthreshold=100" ++ concat ["," ++ withoutClosures | B.length go > 1000000] ++ " " ++ withoutDebugger ++ " '-pgoprofile=" ++ calls ++ "'"]
       if code == ExitSuccess || not told then pure code else do
         hPutStrLn stderr "hago: this version of go does not take the profile hago makes; building without it"
         snd <$> build []

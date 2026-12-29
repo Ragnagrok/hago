@@ -29,13 +29,14 @@ import qualified Data.Set as S
 import Data.Type.Equality ((:~:) (..))
 import Data.Typeable (eqT)
 import Hago.Core
+import Hago.Parallel (sideBySide)
 import Hago.Syntax (Name)
 
 eraseNewtypes :: Program -> Program
 eraseNewtypes prog0 = finish (loop (S.fromList acyclic))
   where
     -- every type is resolved now, so the substitution is no longer needed
-    prog = (everyType (zonk (progSubst prog0)) prog0) {progSubst = IM.empty}
+    prog = (everyType (zonk (progSubst prog0)) prog0 {progBinds = []}) {progBinds = progBinds prog0, progSubst = IM.empty}
     newtypes = M.filter wrapper (progData prog)
     wrapper d = diForeign d == Nothing && (diNewtype d || case diCons d of
       [k] | Just ci <- M.lookup k (progCons prog), [(False, _)] <- ciFields ci -> True
@@ -48,8 +49,14 @@ eraseNewtypes prog0 = finish (loop (S.fromList acyclic))
 
     -- erase what can be; those still partially applied afterwards cannot be
     loop e =
-      let p = eraseCons e (everyType (eraseT e) prog)
-          bad = S.fromList [n | t <- goTypes p, n <- partial t, S.member n e]
+      let types = eraseT e
+          -- each definition on whichever processor is free, and wholly
+          (binds, bads) = unzip (sideBySide [length left `seq` length (coreRefs (tbBody b')) `seq` (b', left) | b <- progBinds prog
+            , let b' = eraseCons e (ofBind (types . zonk (progSubst prog0)) b)
+                  left = badIn (bindTypes b')])
+          p = (everyType types prog {progBinds = []}) {progBinds = binds}
+          badIn ts = [n | t <- ts, n <- partial t, S.member n e]
+          bad = S.fromList (concat (badIn (otherTypes p) : bads))
        in if S.null bad then (e, p) else loop (e `S.difference` bad)
 
     partial = \case
@@ -71,7 +78,7 @@ eraseNewtypes prog0 = finish (loop (S.fromList acyclic))
 
     consOf e = S.fromList [fst (field n) | n <- S.toList e]
 
-    eraseCons e p =
+    eraseCons e =
       let ks = consOf e
           expr = \case
             CApp (CVar n (Inst [from, to] _) _) [wrapped, same] | n == rewrapName -> expr (if from == to then same else wrapped)
@@ -82,7 +89,7 @@ eraseNewtypes prog0 = finish (loop (S.fromList acyclic))
           pat = \case
             CPCon k _ [q] | S.member k ks -> pat q
             q -> q
-       in p {progBinds = [b {tbBody = topDown expr pat (tbBody b)} | b <- progBinds p]}
+       in \b -> b {tbBody = topDown expr pat (tbBody b)}
 
     finish (e, p) = p {progData = M.withoutKeys (progData p) e, progCons = M.withoutKeys (progCons p) (consOf e)}
 
@@ -97,14 +104,17 @@ conNames = \case
 
 -- | Applies f to every outermost type of the program.
 everyType :: (Type -> Type) -> Program -> Program
-everyType f prog = (outermost prog {progBinds = []}) {progBinds = map top (progBinds prog)}
+everyType f prog = (outermost prog {progBinds = []}) {progBinds = map (ofBind f) (progBinds prog)}
   where
-    top b = b {tbDicts = [(n, IsIn c (map f ts)) | (n, IsIn c ts) <- tbDicts b], tbType = f (tbType b), tbBody = overTypes f (tbBody b)}
     outermost :: forall b. Data b => b -> b
     outermost x = case eqT @b @Type of
       Just Refl -> f x
       Nothing | Just Refl <- eqT @b @String -> x
               | otherwise -> gmapT outermost x
+
+-- | The same of a definition.
+ofBind :: (Type -> Type) -> TopBind -> TopBind
+ofBind f b = b {tbDicts = [(n, IsIn c (map f ts)) | (n, IsIn c ts) <- tbDicts b], tbType = f (tbType b), tbBody = overTypes f (tbBody b)}
 
 -- | Applies a function to every expression and one to every pattern, from
 -- the outside in.
@@ -120,10 +130,14 @@ topDown expr pat = go
       CPAs x t q -> CPAs x t (inside q)
       q -> mapExprs go q
 
--- | Every outermost type that Go will see: those inside dictionaries, which
--- specialisation has already resolved, do not count.
-goTypes :: Program -> [Type]
-goTypes prog = foldr (\b rest -> concat [ts | (_, IsIn _ ts) <- tbDicts b] ++ tbType b : typesIn False (tbBody b) rest) (go prog {progBinds = []} []) (progBinds prog)
+-- | Every outermost type of a definition that Go will see: those inside
+-- dictionaries, which specialisation has already resolved, do not count.
+bindTypes :: TopBind -> [Type]
+bindTypes b = concat [ts | (_, IsIn _ ts) <- tbDicts b] ++ tbType b : typesIn False (tbBody b) []
+
+-- | And those of a program that are in no definition.
+otherTypes :: Program -> [Type]
+otherTypes prog = go prog {progBinds = []} []
   where
     go :: forall b. Data b => b -> [Type] -> [Type]
     go x acc = case (eqT @b @Type, eqT @b @Dict) of

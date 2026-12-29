@@ -6,10 +6,10 @@
 
 -- | Separate compilation: what compiling a module gives the modules after
 -- it, kept on disk under a key made of the compiler, the module's source and
--- the keys of its imports. A module whose key has not changed is not renamed
+-- the interfaces of its imports. A module whose key has not changed is not renamed
 -- or type checked again; specialisation and code generation still see the
 -- whole program, as monomorphisation does in Rust.
-module Hago.Cache (Iface (..), moduleKey, contentKey, readIface, writeIface, trimCache, keptProgram, keepProgram, cacheDirectory, compilerStamp) where
+module Hago.Cache (Iface (..), interfaceOf, interfaceKey, moduleKey, contentKey, readIface, writeIface, trimCache, keptProgram, keepProgram, cacheDirectory, compilerStamp) where
 
 import Control.Exception (IOException, bracketOnError, catch, try)
 import Control.Monad (filterM, forM, forM_, unless, when)
@@ -57,12 +57,23 @@ instance Monoid Iface where
   mempty = Iface mempty M.empty [] mempty M.empty
 
 -- | A key for a module: FNV-1a over the compiler's stamp, the module's
--- source, and its imports' keys.
+-- source, and the keys of the interfaces below it.
 moduleKey :: String -> String -> [String] -> String
 moduleKey stamp src deps = showHex (fnv (concat (stamp : "\0" : src : "\0" : deps))) ""
   where
     fnv :: String -> Word64
     fnv = foldl' (\h c -> (h `xor` fromIntegral (ord c)) * 1099511628211) 14695981039346656037
+
+-- | What the modules that import a module are checked with: all of it but the
+-- bodies of its definitions and of its instances, and where it uses
+-- Debug.Trace.
+interfaceOf :: Iface -> Iface
+interfaceOf i = i {ifChecked = (ifChecked i) {ckBinds = [], ckInstInfos = [], ckDebug = []}}
+
+-- | The key of an interface: while it is the same, what imports the module
+-- need not be checked again, whatever changed inside.
+interfaceKey :: Iface -> String
+interfaceKey = contentKey . B.toStrict . encode . interfaceOf
 
 -- | A key for the bytes of a file, by the same hash.
 contentKey :: BS.ByteString -> String
@@ -90,9 +101,10 @@ cacheDirectory = lookupEnv "HAGO_CACHE" >>= \case
 ifacePath :: FilePath -> Name -> String -> FilePath
 ifacePath dir m key = dir </> (m ++ "-" ++ key) <.> "hgi"
 
-readIface :: FilePath -> Name -> String -> IO (Maybe Iface)
+-- | What a module gives, as it was kept, with the key of its interface.
+readIface :: FilePath -> Name -> String -> IO (Maybe (String, Iface))
 readIface dir m key = do
-  r <- try (decodeFileOrFail file) :: IO (Either IOException (Either (ByteOffset, String) Iface))
+  r <- try (decodeFileOrFail file) :: IO (Either IOException (Either (ByteOffset, String) (String, Iface)))
   case r of
     Right (Right iface) -> Just iface <$ used file
     _ -> pure Nothing
@@ -105,7 +117,7 @@ readIface dir m key = do
 -- new build): with one temporary name for all, one truncated the file the
 -- other was writing and renaming, and a reader could decode the zeros left
 -- in it as an interface with things missing.
-writeIface :: FilePath -> Name -> String -> Iface -> IO ()
+writeIface :: FilePath -> Name -> String -> (String, Iface) -> IO ()
 writeIface dir m key iface = do
   createDirectoryIfMissing True dir `catch` ignored
   -- a cache that cannot be written only makes the next compilation slower

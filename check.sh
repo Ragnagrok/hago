@@ -697,6 +697,27 @@ else
   echo "FAIL the executables kept:"; echo "$actual"; failures=1
 fi
 
+# a change inside a function leaves alone what the cache has of the modules
+# above; one of what a module gives, if only by a type that nobody wrote, has
+# them checked again, also those that import it through another
+mkdir -p "$out/above"
+above() {
+  output=$(cd "$out/above" && HAGO_CACHE="$out/above/cache" "$hago" run Main.hgo 2>&1 | head -1) || true
+  echo "$output, Main $(find "$out/above/cache" -name 'Main-*.hgi' | wc -l) Middle $(find "$out/above/cache" -name 'Middle-*.hgi' | wc -l)"
+}
+printf 'module Main where\n\nimport Middle\n\nmain :: IO ()\nmain = print (size box + 1)\n' > "$out/above/Main.hgo"
+printf 'module Middle (box, size) where\n\nimport Base\n\nbox :: Box\nbox = Box 3\n' > "$out/above/Middle.hgo"
+printf 'module Base where\n\ndata Box = Box Int\n\nsize (Box n) = n * 2\n' > "$out/above/Base.hgo"
+actual=$(above
+  sed -i.bak 's/n \* 2/n * 5/' "$out/above/Base.hgo"; above
+  sed -i.bak 's/n \* 5/show n/' "$out/above/Base.hgo"; above
+  sed -i.bak 's/show n/n * 7/' "$out/above/Base.hgo"; above)
+if [ "$actual" == $'7, Main 1 Middle 1\n16, Main 1 Middle 1\nMain.hgo:6:26: in main: no instance for Num String, Main 1 Middle 2\n22, Main 1 Middle 2' ]; then
+  echo "ok   a module is checked again when what it imports gives something else, and only then"
+else
+  echo "FAIL the modules above one that changes:"; echo "$actual"; failures=1
+fi
+
 # hago api: a module of the library, one of the program, a name with its
 # module and one without, one that its module takes from the Prelude, and one
 # that is nowhere

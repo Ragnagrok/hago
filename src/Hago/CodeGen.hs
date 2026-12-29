@@ -9,6 +9,7 @@ import Control.Monad
 import Control.Monad.State
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
+import qualified Data.ByteString.Char8 as BC
 import qualified Data.ByteString.Lazy as BL
 import Data.Char
 import Data.Functor.Identity (runIdentity)
@@ -17,6 +18,8 @@ import Data.List (find, intercalate, isPrefixOf, nub, sort, stripPrefix)
 import qualified Data.IntMap as IM
 import qualified Data.Map as M
 import qualified Data.Set as S
+import qualified Data.Text as T
+import qualified Data.Text.Encoding as T
 import Data.Maybe (catMaybes, isJust, fromMaybe, isNothing, listToMaybe, mapMaybe)
 import Hago.Core
 import Hago.Syntax (exportSymbol, Lit (..), Loc, Name, splitQual, tupleArity, unqual)
@@ -75,7 +78,29 @@ data Ctx = Ctx
 -- 'genRunLoop'); gsHoisted: the Go functions made while generating a
 -- definition, to be written after it (see 'fuseFoldrLazy'); gsHoistNames:
 -- the names for the next ones.
-data GS = GS {gsNext :: Int, gsLoop :: Bool, gsJumped :: [(Int, Int)], gsHoisted :: [String], gsHoistNames :: [String]}
+-- gsKept: the Go of the long expressions, by the number that stands for each
+-- in what is around it (see 'keep').
+data GS = GS {gsNext :: Int, gsLoop :: Bool, gsJumped :: [(Int, Int)], gsHoisted :: [String], gsHoistNames :: [String], gsKept :: IM.IntMap String}
+
+-- | A long text by the number it is kept under, which 'whole' puts back: the
+-- Go of an expression goes inside that of the one around it, and that in
+-- another's, and each would copy it again.
+keep :: String -> Gen String
+keep s
+  | null (drop 150 s) = pure s
+  | otherwise = do
+      n <- gets (IM.size . gsKept)
+      modify (\st -> st {gsKept = IM.insert n s (gsKept st)})
+      pure ('\1' : show n ++ "\1")
+
+-- | A text with those kept in it back in their places.
+whole :: IM.IntMap String -> String -> String
+whole kept text = go text ""
+  where
+    go s rest = case s of
+      [] -> rest
+      '\1' : more | (n, after) <- break (== '\1') more -> go (kept IM.! foldl (\i d -> 10 * i + digitToInt d) 0 n) (go (drop 1 after) rest)
+      c : more -> c : go more rest
 
 -- | What the generation of a definition gives, and the functions it
 -- hoisted, in order. They are named after the definition, so that a change
@@ -189,20 +214,22 @@ generate lib optimise int64 runtime lns prog =
     located loc ls = BL.toStrict . BB.toLazyByteString $ case (loc, lineGenerated lns) of
       (Just (f, l, _), _) | Just p <- lineFile lns f -> directives p l True text
       (_, Just p) -> directives p (1 :: Int) True text
-      _ -> mconcat [BB.stringUtf8 l <> BB.char7 '\n' | l <- lines text, not ("\0line " `isPrefixOf` l)]
-      where text = unlines ls
-    directives _ _ _ [] = mempty
+      _ -> mconcat [BB.byteString l <> BB.char7 '\n' | l <- BC.lines text, not (atLine `B.isPrefixOf` l)]
+      where text = encoded (unlines ls)
+    atLine = BC.pack "\0line "
+    directive = BC.pack "//go:"
     directives file line first text
-      | Just m <- stripPrefix "\0line " x =
-          let (n, f) = break (== ' ') m
-              file' = fromMaybe file (lineFile lns (drop 1 f))
-           in directives file' (read n) (first || file' /= file) rest
-      | null x = directives file line first rest
+      | B.null text = mempty
+      | Just m <- B.stripPrefix atLine x =
+          let (n, f) = BC.break (== ' ') m
+              file' = fromMaybe file (lineFile lns (T.unpack (T.decodeUtf8 (B.drop 1 f))))
+           in directives file' (maybe line fst (BC.readInt n)) (first || file' /= file) rest
+      | B.null x = directives file line first rest
       -- a directive of Go's is one only at the start of its line
-      | "//go:" `isPrefixOf` x = BB.stringUtf8 x <> BB.char7 '\n' <> directives file line first rest
+      | directive `B.isPrefixOf` x = BB.byteString x <> BB.char7 '\n' <> directives file line first rest
       | otherwise = BB.string7 "/*line " <> (if first then BB.stringUtf8 file else mempty) <> BB.char7 ':' <> BB.intDec line <> BB.string7 ":1*/"
-          <> BB.stringUtf8 x <> BB.char7 '\n' <> directives file line False rest
-      where (x, rest) = drop 1 <$> break (== '\n') text
+          <> BB.byteString x <> BB.char7 '\n' <> directives file line False rest
+      where (x, rest) = B.drop 1 <$> BC.break (== '\n') text
     encoded = BL.toStrict . BB.toLazyByteString . BB.stringUtf8
     usedForeign = S.fromList (concatMap (coreRefs . tbBody) (progBinds prog))
     used = [f | (n, f) <- M.toList (progForeign prog), S.member n usedForeign]
@@ -340,15 +367,16 @@ generate lib optimise int64 runtime lns prog =
       , '.' `notElem` n || S.member n written ]
     hkDecls = concatMap (genHkData int64 prog) (hkInstances prog)
     -- the functions of a library, from the list that is its main
-    exported = made $ do
+    exported = map (located (mainBind >>= tbLoc)) (made (map . map) $ do
       fns <- forM (zip [0 :: Int ..] [(g, f, a) | Just b <- [mainBind], CApp (CVar x _ _) [a] <- exprsIn (tbBody b), Just (VKForeign f) <- [M.lookup x (cxVars ctx0)], Just g <- [stripPrefix exportSymbol (fSymbol f)]]) $ \(i, (g, f, a)) -> do
         (fn, hs) <- withHoisted ("hgexport" ++ show i) (genExport ctx0 {cxLine = lineOf (mainBind >>= tbLoc)} (maybe False snd lib) g (fType f) a)
         pure (concatMap lines hs ++ lines fn)
-      pure (map (located (mainBind >>= tbLoc)) fns ++ [encoded "func main() {}\n" | Just (_, True) <- [lib]])
+      pure fns)
+      ++ [encoded "func main() {}\n" | Just (_, True) <- [lib]]
     -- each definition is made apart from the others, with names of its own
     -- for what it needs: so they are made side by side, and the Go of one
     -- does not change with the others'
-    made g = evalState g (GS 0 False [] [] [])
+    made each g = let (a, st) = runState g (GS 0 False [] [] [] IM.empty) in each (whole (gsKept st)) a
     (loops, entries) = loopsOf False runResult topLoops
     (ploops, pentries) = loopsOf True pureResult pureLoops
     loopsOf pureOnes result = (\ls -> (map fst ls, M.fromList (concatMap snd ls))) . catMaybes . sideBySide . map (loopOf pureOnes result)
@@ -357,7 +385,7 @@ generate lib optimise int64 runtime lns prog =
       b0 : _ ->
         let name = "hgloop_" ++ mangle (tbName b0)
             ctx = ctx0 {cxGroup = groupOf (tbName b0), cxTParams = tbParams b0, cxLine = lineOf (tbLoc b0)}
-            (r, hs) = made (withHoisted name (genRunLoop pureOnes ctx name [(tbName b, ps, inner) | b <- bs, CLam ps _ inner <- [tbBody b]] (result b0)))
+            (r, hs) = made (\f (x, ys) -> (fmap (\(fn, es) -> (f fn, [(n, f e) | (n, e) <- es])) x, map f ys)) (withHoisted name (genRunLoop pureOnes ctx name [(tbName b, ps, inner) | b <- bs, CLam ps _ inner <- [tbBody b]] (result b0)))
          in case r of
               Just (fn, es) -> let code = definition (tbLoc b0) (("func " ++ name ++ tparamList (tbParams b0) ++ fn) : hs) in code `seq` Just (code, es)
               Nothing -> Nothing
@@ -367,11 +395,11 @@ generate lib optimise int64 runtime lns prog =
     made' = sideBySide
       [ code `seq` start `seq` (code, listToMaybe [(dcName d, start) | not (null i), d <- dfDecls code])
       | b <- topBinds
-      , let ((t, i), hs) = made (withHoisted (tbName b) (genTop ctx0 {cxGroup = groupOf (tbName b)} (S.member (tbName b) deferred) (M.lookup (tbName b) pentries) (M.lookup (tbName b) entries) b))
+      , let ((t, i), hs) = made (\f ((x, y), ys) -> ((map f x, map f y), map f ys)) (withHoisted (tbName b) (genTop ctx0 {cxGroup = groupOf (tbName b)} (S.member (tbName b) deferred) (M.lookup (tbName b) pentries) (M.lookup (tbName b) entries) b))
             code = definition (tbLoc b) (t ++ hs)
             start = located (tbLoc b) i ]
     mainHoisted = [definition (mainBind >>= tbLoc) mainHs | not (null mainHs)]
-    (mainRun, mainHs) = made . withHoisted "main" $ case mainBind of
+    (mainRun, mainHs) = made (\f (x, ys) -> (map f <$> x, map f ys)) . withHoisted "main" $ case mainBind of
       Just b | isNothing lib, isMainRun b -> Just <$> genRun ctx0 {cxGroup = groupOf "main", cxLine = lineOf (tbLoc b)} RDiscard (tbBody b)
       _ -> pure Nothing
     -- main, when nothing refers to it, is not an action made and then run:
@@ -1324,7 +1352,10 @@ genBinds ctx binds = do
 -- Expressions -------------------------------------------------------------------------
 
 genExpr :: Ctx -> CExpr -> Gen String
-genExpr ctx e = case e of
+genExpr ctx e = genText ctx e >>= keep
+
+genText :: Ctx -> CExpr -> Gen String
+genText ctx e = case e of
   -- error, with where it is written when that is in the program's files
   CApp (CVar "errorAt" (Inst targs _) _) [CLit (LStr at), msg] | isPrim ctx "errorAt" -> do
     m <- genExpr ctx msg

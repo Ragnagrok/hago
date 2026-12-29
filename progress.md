@@ -2525,6 +2525,19 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       with more than a megabyte of Go, or in parts, Go copies no function that has others inside (`withoutClosures`), which
       takes nothing measurable from a server of Líf under load, and up to a quarter from a program that is all `Data.Map`:
       small ones still have it. `hago build` of the box office went from 8.8 s to 4.5, and of the gift cards from 33 to 19.
+- [x] **A change inside a function checks only its module** (2026-12-29). The key of a module in the cache had the sources of
+      all that it imports, so a change in the one that all the others use checked the whole program again. Now it has their
+      interfaces (`interfaceOf` in `Hago.Cache`: all but the bodies of definitions and instances), and a module is checked with
+      those and nothing else. After a change of `Domain`, which every module of the gift cards imports, `hago check` takes
+      1.7 s and not 2.5, as after one of `Main`'s.
+- [x] **The Go of a big program is made in less time** (2026-12-29), and is the same to the byte: `hago run` of the gift cards
+      after a change went from 7.4 s to 5.6, and from 8.2 to 5.7 if it is of `Domain`. A third of the time was
+      `++`: the Go of an expression was copied into that of the one around it, and that one into the next. A long one is kept
+      apart, with a mark in its place, and put back once at the end (`keep` and `whole` in `Hago.CodeGen`). The lines are
+      told apart in bytes and not in a String, and newtypes are erased from each definition on whichever processor is free.
+- [x] **Go does not make what only a debugger needs** (2026-12-29): the linker left it out already, and a failure says its line
+      without it. `-dwarf=false` takes an eighth of the time from Go with a big program, and a quarter of what it keeps in its
+      cache: `hago build` of the gift cards went from 20 s to 17.
 
 ## How to check
 

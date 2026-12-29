@@ -790,9 +790,11 @@ specializeProgram file modules = do
       Nothing -> pure prog
 
 -- | Compiles each module, reusing what the cache keeps for a module whose
--- source and imports have not changed. Each module is checked with what its
--- imports give, directly or not, and nothing else, as soon as they are: so
--- several are at once.
+-- source has not changed, nor the interface of those that it imports,
+-- directly or not. Each module is checked with those interfaces and nothing
+-- else, as soon as they are known: so several are at once. A change inside
+-- a function leaves the interface of its module as it was (see
+-- 'interfaceOf'), and then only that module is checked again.
 --
 -- The errors are those of every module, with the ones given, of loading
 -- them. With each module goes its key in the cache. A module that imports one with errors is checked with what is known
@@ -819,33 +821,35 @@ compileUnits loading stamp cache units = do
           direct = [i | name /= "Prelude", i <- "Prelude" : imports]
       -- what fails in one of them is said when it is its turn
       given <- mapM (\i -> maybe (pure nothing) (fmap (either (const nothing) id) . readMVar) (M.lookup i results)) direct
-      let keys = M.fromList [(i, key) | (i, r) <- zip direct given, Just (_, key, _) <- [unKnown r]]
+      let known' = S.fromList [i | (i, r) <- zip direct given, isJust (unKnown r)]
           below = M.unions (map unBelow given)
           -- the path too: what is kept says where each definition is written
-          key' = moduleKey stamp (path ++ "\0" ++ src) [M.findWithDefault "" i keys | i <- direct]
-          before = mconcat [iface | n <- order, Just iface <- [M.lookup n below]]
-          with iface = M.insert name iface below
+          key' = moduleKey stamp (path ++ "\0" ++ src) (concat [["\0", n, " ", k] | (n, (k, _)) <- M.toList below])
+          before = mconcat [iface | n <- order, Just (_, iface) <- [M.lookup n below]]
+          with (k, iface) = M.insert name (k, interfaceOf iface) below
           clean = null loading && all unClean given
-      if name /= "Prelude" && any (`M.notMember` keys) imports then pure nothing else do
+      if name /= "Prelude" && any (`S.notMember` known') imports then pure nothing else do
         kept <- if "<" `isPrefixOf` path then pure Nothing else maybe (pure Nothing) (\dir -> readIface dir name key') cache
         case kept of
-          Just iface -> pure (Checking Nothing (Just (name, key', iface)) (with iface) clean)
+          Just (k, iface) -> pure (Checking Nothing (Just (name, key', iface)) (with (k, iface)) clean)
           Nothing -> case maybe (parseModule path src) Right (parsed >>= \m -> if null (modDecls m) then Nothing else Just m) of
             Left e -> pure (Checking (Just e) Nothing M.empty False)
             Right m -> do
               let (wrong, known) = compileWhatCan before (path, m {modName = name})
+                  withKey = (\iface -> (interfaceKey iface, iface)) <$> known
               -- the prompt's module changes with every line, and one checked
               -- with another that has errors may have more than it seems
               when (null wrong && clean && not ("<" `isPrefixOf` path)) $
-                sequence_ [writeIface dir name key' iface | Just dir <- [cache], Just iface <- [known]]
-              pure (Checking wrong (fmap ((,,) name key') known) (maybe below with known) (null wrong && clean))
+                sequence_ [writeIface dir name key' iface | Just dir <- [cache], Just iface <- [withKey]]
+              pure (Checking wrong (fmap ((,,) name key') known) (maybe below with withKey) (null wrong && clean))
 
 -- | What came of a module: its error, what is known of it with its key, that
--- of it and of all that it imports, and whether nothing is wrong in them.
+-- of it and of all that it imports that they give those above, their
+-- interfaces with the keys of them, and whether nothing is wrong in them.
 data Checking = Checking
   { unError :: Maybe String
   , unKnown :: Maybe (Name, String, Iface)
-  , unBelow :: M.Map Name Iface
+  , unBelow :: M.Map Name (String, Iface)
   , unClean :: Bool
   }
 
