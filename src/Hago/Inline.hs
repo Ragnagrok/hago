@@ -34,10 +34,12 @@ module Hago.Inline (inlineSmall, knownByName) where
 
 import Control.Monad (when)
 import Control.Monad.State
-import Data.Graph (flattenSCCs, stronglyConnComp)
+import Data.Graph (flattenSCCs)
 import qualified Data.Map as M
+import Data.Maybe (fromMaybe)
 import qualified Data.Set as S
 import Hago.Core
+import qualified Hago.Names as N
 import Hago.Parallel (sideBySide)
 import Hago.Syntax (Name)
 import Hago.Typecheck (primSchemes)
@@ -51,55 +53,63 @@ data Candidate = Candidate [Name] [(Name, Type)] CExpr Bool
 -- is to every call to itself: its binding, and that parameter's position.
 data Static = Static TopBind Int
 
+-- | What is known of a definition simplified already, if anything is.
+data Known
+  = Copied Candidate
+  | Specialised Static
+  | Alias CExpr   -- ^ a value that only names another, which this is
+
 data S = S
   { sNext :: Int
-  , sCands :: M.Map Name Candidate
-  , sAliases :: M.Map Name CExpr
-  , sStatics :: M.Map Name Static
+  , sKnown :: N.Table Known
   , sSpecs :: M.Map (Name, String) Name   -- ^ the copies made, by function and argument
   , sNew :: [TopBind]                     -- ^ the copies, to add to the program
   , sCopies :: M.Map Name Copy            -- ^ the copies of producers, as the calls they stand for
-  , sGlobals :: S.Set Name                -- ^ the names an argument may use and still be closed
+  , sGlobals :: N.Table ()                -- ^ the names an argument may use and still be closed
   }
 
 type M = State S
 
 inlineSmall :: Program -> Program
-inlineSmall prog0 = prog {progBinds = map (done M.!) (map tbName (progBinds prog)) ++ reverse new, progCopies = sCopies final}
+inlineSmall prog0 = prog {progBinds = map (done . tbName) (progBinds prog) ++ reverse new, progCopies = sCopies final}
   where
     -- a parameter called as a function of the top (span, in a program that uses
     -- the Prelude's) would be taken for it, here where names tell them apart
     prog = prog0 {progBinds = evalState (mapM separate (zip (progBinds prog0) taken)) (0 :: Int)}
     separate (tb, t) = if t then (\b -> tb {tbBody = b}) <$> renameBinders apart (tbBody tb) else pure tb
     -- few definitions bind a name of the top, and the others stay as they are
-    taken = sideBySide [any (`S.member` globals) (coreBinders (tbBody tb)) | tb <- progBinds prog0]
+    taken = sideBySide [any (`N.has` globals) (coreBinders (tbBody tb)) | tb <- progBinds prog0]
     apart x
-      | S.member x globals = do
+      | N.has x globals = do
           n <- get
           put (n + 1)
           pure (x ++ "#g" ++ show n)
       | otherwise = pure x
     -- callees first: specialisation adds its copies after their callers
-    order = flattenSCCs (stronglyConnComp [(tb, tbName tb, rs) | (tb, rs) <- zip (progBinds prog) (sideBySide [allOf (coreRefs (tbBody tb)) | tb <- progBinds prog])])
+    order = flattenSCCs (N.components [(tb, tbName tb, rs) | (tb, rs) <- zip (progBinds prog) (sideBySide [allOf (coreRefs (tbBody tb)) | tb <- progBinds prog])])
     allOf rs = length rs `seq` rs
-    globals = S.unions [S.fromList (map tbName (progBinds prog0)), M.keysSet (progForeign prog0), M.keysSet primSchemes]
-    (results, final) = runState (mapM top order) (S 0 M.empty M.empty M.empty M.empty [] M.empty globals)
-    done = M.fromList [(tbName tb, tb) | tb <- results]
+    globals = N.set (map tbName (progBinds prog0) ++ M.keys (progForeign prog0) ++ M.keys primSchemes)
+    (results, final) = runState (mapM top order) (S 0 (N.table []) M.empty [] M.empty globals)
+    done n = fromMaybe (error ("inlineSmall: no " ++ n)) (N.at n byName)
+    byName = N.table [(tbName tb, tb) | tb <- results]
     new = sNew final
     top tb = do
       body <- simp 0 (tbBody tb)
       let tb' = tb {tbBody = body}
       case staticParam tb' of
-        Just j -> modify (\s -> s {sStatics = M.insert (tbName tb) (Static tb' j) (sStatics s)})
+        Just j -> know (Specialised (Static tb' j))
         Nothing -> pure ()
       -- a value that only names another (Iter's empty is none) is that one
       when (null (tbParams tb) && tbArity tb == 0 && alias body) $
-        modify (\s -> s {sAliases = M.insert (tbName tb) body (sAliases s)})
+        know (Alias body)
       case (candidate (progData prog) tb', body) of
         (Just returned, CLam ps _ b) ->
-          modify (\s -> s {sCands = M.insert (tbName tb) (Candidate (tbParams tb) ps (withoutMarks b) returned) (sCands s)})
+          know (Copied (Candidate (tbParams tb) ps (withoutMarks b) returned))
         _ -> pure ()
       pure tb'
+      where
+        -- one that can be copied is, where it could be specialised too
+        know k = modify (\s -> s {sKnown = N.add (tbName tb) k (sKnown s)})
 
 alias :: CExpr -> Bool
 alias = \case
@@ -196,7 +206,9 @@ simpAt ret d = \case
       CDelay _ y -> y
       _ -> CForce x'
   CDo m dict r ss -> CDo m dict r <$> mapM (simpStmt d) ss
-  e@(CVar x (Inst [] []) _) -> gets (maybe e id . M.lookup x . sAliases)
+  e@(CVar x (Inst [] []) _) -> gets (\s -> case N.at x (sKnown s) of
+    Just (Alias e') -> e'
+    _ -> e)
   e -> pure e
 
 simpBind :: Int -> CBind -> M CBind
@@ -247,19 +259,18 @@ app ret d f as0 = case f of
       Just e -> pure e
       Nothing -> pure (CApp f as)
   CVar x (Inst ts _) _ | d < 8 -> do
-    cands <- gets sCands
-    statics <- gets sStatics
     globals <- gets sGlobals
-    case M.lookup x cands of
+    found <- gets (N.at x . sKnown)
+    case found of
       -- a recursive function given a known function where it takes one: a
       -- copy of it for that function
-      Nothing | Just (Static tb j) <- M.lookup x statics, length as == tbArity tb, length ts == length (tbParams tb)
+      Just (Specialised (Static tb j)) | length as == tbArity tb, length ts == length (tbParams tb)
               , all concrete ts, known globals (as !! j) -> do
         g <- specialiseOn tb ts j (as !! j)
         case g of
           Just (name, t') -> pure (CApp (CVar name (Inst [] []) t') [a | (i, a) <- zip [0 :: Int ..] as, i /= j])
           Nothing -> pure (CApp f as)
-      Just (Candidate tps ps0 b0 returned) | length ts == length tps, length as >= length ps0, not returned || ret && length as == length ps0 -> do
+      Just (Copied (Candidate tps ps0 b0 returned)) | length ts == length tps, length as >= length ps0, not returned || ret && length as == length ps0 -> do
         let s = M.fromList (zip tps ts)
             -- the lambdas the body returns take the arguments left too
             (ps, b) = absorb ps0 b0
@@ -364,10 +375,10 @@ concrete = \case
 
 -- | A function whose value is known: a lambda that uses no local variable,
 -- or a top-level function.
-known :: S.Set Name -> CExpr -> Bool
+known :: N.Table () -> CExpr -> Bool
 known globals = \case
-  e@CLam {} -> freeVars e `S.isSubsetOf` globals && null [() | CVar _ SelfGroup _ <- exprsIn e] && all concrete (everything @Type e)
-  CVar g (Inst ts _) _ -> S.member g globals && all concrete ts
+  e@CLam {} -> all (`N.has` globals) (S.toList (freeVars e)) && null [() | CVar _ SelfGroup _ <- exprsIn e] && all concrete (everything @Type e)
+  CVar g (Inst ts _) _ -> N.has g globals && all concrete ts
   _ -> False
 
 -- | The copy of tb, at types ts, for the function a at position j: its name
@@ -393,7 +404,7 @@ specialiseOn tb ts j a = do
           -- numbered among the copies of this function, not all of the
           -- program's: a change elsewhere leaves the name as it was, and a
           -- profile taken before it (default.pgo) still finds the function
-          let name = firstFree globals [tbName tb ++ "__f" ++ show n | n <- [made + 1 ..]]
+          let name = firstFree (`N.has` globals) [tbName tb ++ "__f" ++ show n | n <- [made + 1 ..]]
               p = fst (ps !! j)
               as = aliasesOf p inner
               -- its calls to itself, which pass the parameter as it is, call
@@ -409,7 +420,7 @@ specialiseOn tb ts j a = do
           modify (\s -> s {sSpecs = M.insert key name (sSpecs s)})
           body <- simp 0 (CLam [q | (i, q) <- zip [0 :: Int ..] ps, i /= j] r body1)
           let tb' = TopBind name [] [] t' (tbArity tb - 1) body False (tbLoc tb)
-          modify (\s -> s {sNew = tb' : sNew s, sGlobals = S.insert name (sGlobals s)})
+          modify (\s -> s {sNew = tb' : sNew s, sGlobals = N.add name () (sGlobals s)})
           when (tbName tb `elem` producers) $
             modify (\s -> s {sCopies = M.insert name (Copy (tbName tb) ts t j a) (sCopies s)})
           pure (Just (name, t'))

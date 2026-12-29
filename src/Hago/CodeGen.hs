@@ -23,6 +23,7 @@ import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
 import Data.Maybe (catMaybes, isJust, fromMaybe, isNothing, listToMaybe, mapMaybe)
 import Hago.Core
+import qualified Hago.Names as N
 import Hago.Syntax (exportSymbol, Lit (..), Loc, Name, splitQual, tupleArity, unqual)
 import Hago.Parallel (sideBySide)
 import Hago.Parts (Definition (..), Pieces (..), dcName, declOf)
@@ -38,7 +39,8 @@ data VK
   | VKPrim Int
 
 data Ctx = Ctx
-  { cxVars :: M.Map Name VK
+  { cxVars :: M.Map Name VK       -- ^ the local variables (see 'varOf')
+  , cxTops :: N.Table VK          -- ^ the names of the top
   , cxSelf :: Maybe (Name, Int)   -- ^ function whose self tail calls become a loop
   , cxSelfParams :: [Name]        -- ^ its parameters, assigned before going round again
   , cxTParams :: [Name]
@@ -73,6 +75,10 @@ data Ctx = Ctx
   , cxEmbeds :: M.Map Loc String
     -- ^ the Go for what each import of files embeds, by where it is declared
   }
+
+-- | What a name is here: a local variable, or what the top has by that name.
+varOf :: Ctx -> Name -> Maybe VK
+varOf ctx x = maybe (N.at x (cxTops ctx)) Just (M.lookup x (cxVars ctx))
 
 -- | gsLoop: a self tail call went round the loop; gsJumped: the tail calls
 -- from one function of the loop to another, by their place in it (see
@@ -232,7 +238,8 @@ generate lib optimise int64 runtime lns prog =
           <> BB.byteString x <> BB.char7 '\n' <> directives file line False rest
       where (x, rest) = B.drop 1 <$> BC.break (== '\n') text
     encoded = BL.toStrict . BB.toLazyByteString . BB.stringUtf8
-    usedForeign = S.fromList (concatMap (coreRefs . tbBody) (progBinds prog))
+    usedForeign = S.fromList (concat (sideBySide [length fs `seq` fs | b <- progBinds prog, let fs = filter (`N.has` foreigns) (coreRefs (tbBody b))]))
+    foreigns = N.set (M.keys (progForeign prog))
     used = [f | (n, f) <- M.toList (progForeign prog), S.member n usedForeign]
     concurrent = any (\f -> fSymbol f `elem` rtConcurrentSymbols runtime || startsGoroutines f) used || cancels
     -- a part whose function is called, or whose type the Go writes: one in a
@@ -327,10 +334,12 @@ generate lib optimise int64 runtime lns prog =
           (_, files) -> ("", (emLoc e, concat [contents t file | (_, file) <- files]))
       | ((t, e), i) <- zip embeds [1 :: Int ..], let v = "rt_files" ++ show i ]
     ctx0 = Ctx
-      { cxVars = M.unions
-          [ M.fromList [(tbName b, VKTop (tbArity b) (tbParams b) (tbShared b)) | b <- progBinds prog]
-          , M.map VKForeign (progForeign prog)
-          , M.fromList [(n, VKPrim (arrows t)) | (n, Forall _ _ t) <- M.toList primSchemes] ]
+      { cxVars = M.empty
+      -- what the program defines before what it imports, and that before the primitives
+      , cxTops = N.table
+          $ [(n, VKPrim (arrows t)) | (n, Forall _ _ t) <- M.toList primSchemes]
+          ++ [(n, VKForeign f) | (n, f) <- M.toList (progForeign prog)]
+          ++ [(tbName b, VKTop (tbArity b) (tbParams b) (tbShared b)) | b <- progBinds prog]
       , cxSelf = Nothing
       , cxSelfParams = []
       , cxTParams = []
@@ -370,7 +379,7 @@ generate lib optimise int64 runtime lns prog =
     hkDecls = concatMap (genHkData int64 prog) (hkInstances prog)
     -- the functions of a library, from the list that is its main
     exported = map (located (mainBind >>= tbLoc)) (made (map . map) $ do
-      fns <- forM (zip [0 :: Int ..] [(g, f, a) | Just b <- [mainBind], CApp (CVar x _ _) [a] <- exprsIn (tbBody b), Just (VKForeign f) <- [M.lookup x (cxVars ctx0)], Just g <- [stripPrefix exportSymbol (fSymbol f)]]) $ \(i, (g, f, a)) -> do
+      fns <- forM (zip [0 :: Int ..] [(g, f, a) | Just b <- [mainBind], CApp (CVar x _ _) [a] <- exprsIn (tbBody b), Just (VKForeign f) <- [varOf ctx0 x], Just g <- [stripPrefix exportSymbol (fSymbol f)]]) $ \(i, (g, f, a)) -> do
         (fn, hs) <- withHoisted ("hgexport" ++ show i) (genExport ctx0 {cxLine = lineOf (mainBind >>= tbLoc)} (maybe False snd lib) g (fType f) a)
         pure (concatMap lines hs ++ lines fn)
       pure fns)
@@ -430,10 +439,7 @@ generate lib optimise int64 runtime lns prog =
     -- values are initialised in order, so each comes after everything its
     -- computation reaches, functions included; copies made by specialisation
     -- would otherwise come after their users
-    sccs =
-      let names = S.fromList (map tbName (progBinds prog))
-       in stronglyConnComp
-            [(b, tbName b, filter (`S.member` names) (coreRefs (tbBody b))) | b <- progBinds prog]
+    sccs = N.components [(b, tbName b, coreRefs (tbBody b)) | b <- progBinds prog]
     initOrder = flattenSCCs sccs
     -- Values defined in terms of each other (parsers built with combinators)
     -- cannot be computed one after the other in a strict language. Those
@@ -455,14 +461,13 @@ generate lib optimise int64 runtime lns prog =
     -- before it is read.
     lazyValues = S.fromList
       [ tbName b
-      | CyclicSCC bs <- stronglyConnComp [(b, tbName b, mayNeed b) | b <- progBinds prog]
+      | CyclicSCC bs <- N.components [(b, tbName b, mayNeed b) | b <- progBinds prog]
       , b <- bs, isPlainValue b ]
     isPlainValue b = tbArity b == 0 && tbShared b && not (isFunctionType (zonk (progSubst prog) (tbType b)))
     mayNeed b
-      | isPlainValue b = filter (`S.member` topNames) (strictRefs (tbBody b))
-      | tbArity b > 0 = filter (`S.member` topNames) (coreRefs (tbBody b))
+      | isPlainValue b = strictRefs (tbBody b)
+      | tbArity b > 0 = coreRefs (tbBody b)
       | otherwise = []
-    topNames = S.fromList (map tbName (progBinds prog))
     isFunctionType = \case
       TFun _ _ -> True
       TCon "IO" [_] -> True
@@ -653,8 +658,8 @@ hkInstances prog = go S.empty (concat (sideBySide (map (once . concatMap found) 
   where
     sub = progSubst prog
     -- those of each data type, looked for once
-    positionsOf = M.mapWithKey (\c _ -> hkPositions prog c) (progData prog)
-    positions c = M.findWithDefault [] c positionsOf
+    positionsOf = N.table [(c, hkPositions prog c) | c <- M.keys (progData prog)]
+    positions c = fromMaybe [] (N.at c positionsOf)
     -- each one's, the first of those that are the same
     once xs = let ys = nubOrd xs in length ys `seq` ys
     typesOf = [tbType b : exprTypes (tbBody b) | b <- progBinds prog]
@@ -687,7 +692,7 @@ genHkData int64 prog (c, canon) =
     s = M.fromList (zip hkParams canon)
     name = instName c canon
     marker = "is" ++ name
-    ctx = Ctx M.empty Nothing [] params prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty True int64 Nothing M.empty
+    ctx = Ctx M.empty (N.table []) Nothing [] params prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty True int64 Nothing M.empty
     recv k = name ++ "_" ++ suffix k ++ (if null params then "" else "[" ++ commas (map tyVar params) ++ "]")
     suffix = conSuffix
     con k =
@@ -808,7 +813,7 @@ genData int64 prog aliases unboxed (n, DataInfo ps _ ks _ _)
       (word, rest) -> M.findWithDefault word word aliases ++ direct rest
     isName ch = isAlphaNum ch || ch == '_'
     recv k = conStruct prog k ++ (if null ps then "" else "[" ++ commas (map tyVar ps) ++ "]")
-    ctx = Ctx M.empty Nothing [] ps prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty True int64 Nothing M.empty
+    ctx = Ctx M.empty (N.table []) Nothing [] ps prog S.empty M.empty M.empty S.empty M.empty noLines (0, M.empty) S.empty True int64 Nothing M.empty
     con k =
       let ci = progCons prog M.! k
           fields = [ "F" ++ show i ++ " " ++ fieldTy (if lz then tLazy t else t) | (i, (lz, t)) <- zip [0 :: Int ..] (ciFields ci)]
@@ -1068,7 +1073,7 @@ genStmts ctx e = case e of
         pure [commas ns ++ " = " ++ commas as, "hg_which = " ++ show j, "continue"]
   -- at the function's own types: one that calls itself at others is a call
   CApp (CVar x ref _) args
-    | Just (self, n) <- cxSelf ctx, x == self, length args == n, isSelf (M.lookup x (cxVars ctx)) n, sameLoopInstance ctx ref -> do
+    | Just (self, n) <- cxSelf ctx, x == self, length args == n, isSelf (varOf ctx x) n, sameLoopInstance ctx ref -> do
         as <- mapM (genExpr ctx) args
         modify (\s -> s {gsLoop = True})
         pure [commas (map nextName (cxSelfParams ctx)) ++ " = " ++ commas as, "continue"]
@@ -1089,7 +1094,7 @@ genStmts ctx e = case e of
 genMatch :: (Ctx -> CExpr -> Gen [String]) -> Ctx -> [CExpr] -> [CRow] -> Gen [String]
 genMatch tl ctx scruts rows = do
   prepared <- forM scruts $ \case
-    CVar x _ _ | Just (VKLocal 0) <- M.lookup x (cxVars ctx) -> pure ([], mangle x)
+    CVar x _ _ | Just (VKLocal 0) <- varOf ctx x -> pure ([], mangle x)
     s -> do
       n <- freshName "s"
       s' <- genExpr ctx s
@@ -1205,7 +1210,7 @@ genRow tl ctx0 binds0 guards = go ctx0 binds0 guards
     dropPanic ls = case reverse ls of
       l : more | "panic(" `isPrefixOf` l -> reverse more
       _ -> ls
-    isTopOtherwise c = case M.lookup "otherwise" (cxVars c) of
+    isTopOtherwise c = case varOf c "otherwise" of
       Just (VKTop 0 _ _) -> True
       _ -> False
 
@@ -1389,7 +1394,7 @@ genText ctx e = case e of
     -- the Prelude's && and ||, whose second argument is suspended, are Go's,
     -- which only computes it when it is needed
     CVar op _ _
-      | op `elem` ["&&", "||"], Just (VKTop 2 _ _) <- M.lookup op (cxVars ctx), [a, CDelay _ inner] <- args -> do
+      | op `elem` ["&&", "||"], Just (VKTop 2 _ _) <- varOf ctx op, [a, CDelay _ inner] <- args -> do
           a' <- genExpr ctx a
           b' <- genExpr ctx inner
           pure ("(" ++ a' ++ " " ++ op ++ " " ++ b' ++ ")")
@@ -1468,7 +1473,7 @@ genText ctx e = case e of
         [l] | Just v <- stripReturn l -> v
         _ -> "func() " ++ goTy ctx a ++ " {\n" ++ unlines ls ++ "}()"
     CVar x ref _
-      | Just (VKForeign fo) <- M.lookup x (cxVars ctx), fArity fo > 0, length args >= fArity fo -> do
+      | Just (VKForeign fo) <- varOf ctx x, fArity fo > 0, length args >= fArity fo -> do
           let (now, later) = splitAt (fArity fo) args
               targs = refTypes ctx ref
               (params, _) = splitFun (fArity fo) (foreignInst fo targs)
@@ -1523,7 +1528,7 @@ genText ctx e = case e of
   CLet _ _ t -> iife t
   CIf _ _ _ t -> iife t
   where
-    knownArity x = case M.lookup x (cxVars ctx) of
+    knownArity x = case varOf ctx x of
       Just (VKTop a _ _) -> Just a
       Just (VKLocal a) -> Just a
       Just (VKForeign f) -> Just (fArity f)
@@ -1567,7 +1572,7 @@ valueNow ctx = \case
   CDelay {} -> True
   CVar x _ _
     | S.member x (cxPending ctx) -> False
-    | otherwise -> case M.lookup x (cxVars ctx) of
+    | otherwise -> case varOf ctx x of
         Just (VKLocal _) -> True
         Just (VKTop a _ _) -> a > 0
         Just (VKForeign f) -> fArity f > 0
@@ -1587,7 +1592,7 @@ tailFrom :: Ctx -> Type -> CExpr -> Maybe ((Name, Type), Name -> CExpr)
 tailFrom ctx ty inner = case (zonk' ty, inner) of
   (TCon "[]" [_], CApp f@CVar {} as)
     | (before, CForce (CVar x _ xt) : after) <- span forcesNothing as
-    , Just (VKLocal 0) <- M.lookup x (cxVars ctx), S.notMember x (cxPending ctx)
+    , Just (VKLocal 0) <- varOf ctx x, S.notMember x (cxPending ctx)
     , TCon "Lazy" [listT@(TCon "[]" [el])] <- zonk' xt ->
         Just ((x, el), \l -> CApp f (before ++ [CVar l (Inst [] []) listT] ++ after))
   _ -> Nothing
@@ -1609,9 +1614,9 @@ ownEnv ctx inner
   | not (null (cxTParams ctx)) || null locals || length locals > 4 = Nothing
   | otherwise = mapM kept locals
   where
-    locals = [x | x <- S.toList (freeVars inner), Just (VKLocal _) <- [M.lookup x (cxVars ctx)]]
+    locals = [x | x <- S.toList (freeVars inner), Just (VKLocal _) <- [varOf ctx x]]
     types = M.fromList [(x, (ref, t)) | CVar x ref t <- exprsIn inner]
-    kept x = case (M.lookup x (cxVars ctx), M.lookup x types) of
+    kept x = case (varOf ctx x, M.lookup x types) of
       (Just (VKLocal 0), Just (Inst [] [], t)) | S.notMember x (cxPending ctx), Just pointers <- word (zonk (progSubst (cxProg ctx)) t) -> Just (x, goTy ctx t, pointers)
       _ -> Nothing
     -- whether it has pointers, of the types of one word or two
@@ -1766,7 +1771,7 @@ atHand ctx = \case
   CNum {} -> True
   CFrac {} -> True
   CLam {} -> True
-  CVar x _ _ -> S.notMember x (cxPending ctx) && case M.lookup x (cxVars ctx) of
+  CVar x _ _ -> S.notMember x (cxPending ctx) && case varOf ctx x of
     Just (VKLocal 0) -> True
     _ -> False
   _ -> False
@@ -1778,7 +1783,7 @@ curried ctx ((n, p) : rest) r body =
     ++ " { return " ++ curried ctx rest r body ++ " }"
 
 genVar :: Ctx -> Name -> VRef -> Type -> Gen String
-genVar ctx x ref t = case M.lookup x (cxVars ctx) of
+genVar ctx x ref t = case varOf ctx x of
   Just (VKTop 0 _ True)
     | S.member x (cxLazy ctx) -> pure (mangle x ++ "__cell.force()")
     | otherwise -> pure (mangle x)
@@ -1795,7 +1800,7 @@ genVar ctx x ref t = case M.lookup x (cxVars ctx) of
 
 -- | A saturated call to a known function.
 call :: Ctx -> Name -> VRef -> Type -> [String] -> Gen String
-call ctx x ref _ as = case M.lookup x (cxVars ctx) of
+call ctx x ref _ as = case varOf ctx x of
   Just (VKTop _ tps _) -> pure (mangle x ++ insts tps ++ "(" ++ commas (dictArgs ctx ref ++ as) ++ ")")
   Just (VKLocal _) -> pure (mangle x ++ "(" ++ commas as ++ ")")
   Just (VKForeign f) -> pure (foreignCall ctx f (refTypes ctx ref) False as)
@@ -2139,7 +2144,7 @@ foreignArg ctx runtime decl ty e = case decl of
   where
     (args, res) = splitFun (arrows decl) ty
     n = length args
-    arityOf x = case M.lookup x (cxVars ctx) of
+    arityOf x = case varOf ctx x of
       Just (VKTop a _ _) -> Just a
       Just (VKLocal a) -> Just a
       Just (VKPrim a) -> Just a
@@ -2338,7 +2343,7 @@ hasRunForm prog b = case tbBody b of
   _ -> False
 
 isPrim :: Ctx -> Name -> Bool
-isPrim ctx n = case M.lookup n (cxVars ctx) of
+isPrim ctx n = case varOf ctx n of
   Just (VKPrim _) -> True
   _ -> False
 
@@ -2493,7 +2498,7 @@ genRun ctx k e = case e of
         _ -> do
           as <- mapM (genExpr ctx) args
           pure (finish (runCall ctx rn f ref as))
-    | Just (VKForeign fo) <- M.lookup f (cxVars ctx), fArity fo == length args, fArity fo > 0, foreignIO fo -> do
+    | Just (VKForeign fo) <- varOf ctx f, fArity fo == length args, fArity fo > 0, foreignIO fo -> do
         let targs = refTypes ctx ref
             (params, _) = splitFun (fArity fo) (foreignInst fo targs)
         as <- zipWith3M (foreignArg ctx (isRuntimeSymbol fo)) (fst (splitFun (fArity fo) (fType fo))) params args
@@ -2503,7 +2508,7 @@ genRun ctx k e = case e of
         a' <- genExpr ctx a
         pure (("rt_fmt." ++ (if f == "putStrLn" then "Println(" else "Print(") ++ a' ++ ")") : finishValue "struct{}{}")
   CVar f ref _
-    | Just (VKForeign fo) <- M.lookup f (cxVars ctx), fArity fo == 0, foreignIO fo -> do
+    | Just (VKForeign fo) <- varOf ctx f, fArity fo == 0, foreignIO fo -> do
         let (ls, v) = foreignRun ctx fo (refTypes ctx ref) []
         pure (ls ++ finishValue v)
   _ -> trampolined
@@ -2688,7 +2693,7 @@ confinedStmts ctx t = \case
 
 -- | A call to a run form.
 runCall :: Ctx -> String -> Name -> VRef -> [String] -> String
-runCall ctx rn x ref as = case M.lookup x (cxVars ctx) of
+runCall ctx rn x ref as = case varOf ctx x of
   Just (VKTop _ tps _) -> rn ++ insts tps ++ "(" ++ commas (dictArgs ctx ref ++ as) ++ ")"
   _ -> rn ++ "(" ++ commas as ++ ")"
   where
@@ -2769,7 +2774,7 @@ iterElem = \case
   _ -> Nothing
 
 isTop :: Ctx -> Name -> Bool
-isTop ctx n = case M.lookup n (cxVars ctx) of
+isTop ctx n = case varOf ctx n of
   Just VKTop {} -> True
   _ -> False
 
@@ -2851,7 +2856,7 @@ prodOf ctx e = case e of
 
 -- | The Go function a foreign name calls.
 foreignSym :: Ctx -> Name -> Maybe String
-foreignSym ctx f = case M.lookup f (cxVars ctx) of
+foreignSym ctx f = case varOf ctx f of
   Just (VKForeign fo) -> Just (fSymbol fo)
   _ -> Nothing
 
@@ -3473,7 +3478,7 @@ fuseFoldrLazy ctx0 t k0 z xs0 = do
       -- needs no closure, only the rest of the source (rt_tailFrom), and
       -- calls it directly
       let hoisted = isNil z && all global (S.toList (freeVars k))
-          global v = case M.lookup v (cxVars ctx) of
+          global v = case varOf ctx v of
             Just (VKLocal _) -> False
             Just _ -> True
             Nothing -> False

@@ -17,24 +17,26 @@
 module Hago.Tail (tailBools, endless) where
 
 import Data.Graph (SCC (..), flattenSCC, stronglyConnComp)
-import Data.List (elemIndex)
+import Data.List (elemIndex, sortOn)
 import qualified Data.Map as M
+import Data.Maybe (fromMaybe)
 import qualified Data.Set as S
 import Hago.Core
+import qualified Hago.Names as N
 import Hago.Syntax (Name)
 
 tailBools :: Program -> Program
 tailBools prog = prog {progBinds = map top (progBinds prog)}
   where
-    circles = M.fromList
+    circles = N.table
       [ (tbName tb, S.fromList (map tbName tbs))
-      | c@(CyclicSCC tbs) <- stronglyConnComp [(tb, tbName tb, coreRefs (tbBody tb)) | tb <- progBinds prog], tb <- flattenSCC c ]
+      | c@(CyclicSCC tbs) <- N.components [(tb, tbName tb, coreRefs (tbBody tb)) | tb <- progBinds prog], tb <- flattenSCC c ]
     top tb
       -- most functions have neither, and a pass over every node is not free
       | not (any (`elem` ["&&", "||"]) (coreRefs (tbBody tb))) = tb
       -- a variable of the function's own by the operator's name
       | any (`elem` ["&&", "||"]) (coreBinders (tbBody tb)) = tb
-      | otherwise = tb {tbBody = function (M.findWithDefault S.empty (tbName tb) circles) (overExprs local (tbBody tb))}
+      | otherwise = tb {tbBody = function (fromMaybe S.empty (N.at (tbName tb) circles)) (overExprs local (tbBody tb))}
     -- local functions that are still local: closures that call themselves
     local = \case
       CLet bs b t -> CLet (map (binding bs) bs) b t
@@ -73,18 +75,19 @@ endless prog = case [hit | CyclicSCC ps <- circles, Just hit <- [growing (S.from
   hit : _ -> Just hit
   [] -> Nothing
   where
-    binds = M.fromList [(tbName tb, tb) | tb <- progBinds prog, not (null (tbParams tb))]
+    generic = [tb | tb <- progBinds prog, not (null (tbParams tb))]
+    binds = N.table [(tbName tb, tb) | tb <- generic]
     recursive = S.fromList
-      [ f | CyclicSCC fs <- stronglyConnComp [(f, f, filter (`M.member` binds) (coreRefs (tbBody tb))) | (f, tb) <- M.toList binds], f <- fs ]
+      [ f | CyclicSCC tbs <- N.components [(tb, tbName tb, coreRefs (tbBody tb)) | tb <- generic], tb <- tbs, let f = tbName tb ]
     -- from a type parameter to the one it is given to, and as part of what
     edges =
       [ ((f, i), (g, j), t)
-      | (f, tb) <- M.toList binds
+      | tb <- sortOn tbName generic, let f = tbName tb
       -- only a function some function calls back can be in a circle
       , S.member f recursive
       , CVar g ref _ <- exprsIn (tbBody tb)
       , S.member g recursive
-      , Just callee <- [M.lookup g binds]
+      , Just callee <- [N.at g binds]
       , (j, t) <- zip [0 :: Int ..] (given ref callee)
       , v <- S.toList (S.fromList (typeVars t))
       , Just i <- [elemIndex v (tbParams tb)] ]
@@ -92,7 +95,7 @@ endless prog = case [hit | CyclicSCC ps <- circles, Just hit <- [growing (S.from
       Inst ts _ -> map (zonk (progSubst prog)) ts
       SelfGroup -> map TVar (tbParams callee)
     circles = stronglyConnComp [(p, p, qs) | (p, qs) <- M.toList (M.fromListWith (++) [(p, [q]) | (p, q, _) <- edges])]
-    growing ps = case [(binds M.! f, t) | (p@(f, _), q, t) <- edges, S.member p ps, S.member q ps, larger t] of
+    growing ps = case [(tb, t) | (p@(f, _), q, t) <- edges, S.member p ps, S.member q ps, larger t, Just tb <- [N.at f binds]] of
       hit : _ -> Just hit
       [] -> Nothing
     larger = \case

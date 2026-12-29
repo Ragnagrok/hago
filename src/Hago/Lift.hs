@@ -34,13 +34,14 @@ import Data.List (nub)
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Hago.Core
+import qualified Hago.Names as N
 import Hago.Syntax (Name)
 import Hago.Typecheck (primSchemes)
 
 data S = S
   { sNext :: Int             -- ^ the next number for a name, in the binding being lifted
   , sNew :: [TopBind]        -- ^ the functions moved to the top, for the binding being lifted
-  , sGlobals :: S.Set Name   -- ^ top-level names, the new ones among them
+  , sGlobals :: N.Table ()   -- ^ top-level names, the new ones among them
   }
 
 type M = State S
@@ -59,7 +60,7 @@ uniqueBinders prog = prog {progBinds = [tb {tbBody = evalState (renameBinders fr
 liftLocals :: Program -> Program
 liftLocals prog = prog {progBinds = concat (evalState (mapM top (progBinds prog)) s0)}
   where
-    s0 = S 0 [] (S.unions [S.fromList (map tbName (progBinds prog)), M.keysSet (progForeign prog), M.keysSet primSchemes])
+    s0 = S 0 [] (N.set (map tbName (progBinds prog) ++ M.keys (progForeign prog) ++ M.keys primSchemes))
     top tb0 = do
       let tb = etaExpand prog tb0
       modify (\s -> s {sNext = 0})
@@ -132,7 +133,7 @@ binds tb bs0 scope0 = foldM one (bs0, scope0) groups
           isFunction (CBind _ _ ar x) = ar > 0 && case x of
             CLam ps _ _ -> length ps == ar
             _ -> False
-          used = nub [x | CBind _ _ _ b <- members, x <- S.toList (freeVars b), x `notElem` g, not (S.member x globals)]
+          used = nub [x | CBind _ _ _ b <- members, x <- S.toList (freeVars b), x `notElem` g, not (N.has x globals)]
           typeOf x = case [t | CBind _ _ _ b <- members, CVar y _ t <- exprsIn b, y == x] of
             t : _ -> Just t
             [] -> Nothing
@@ -146,8 +147,8 @@ binds tb bs0 scope0 = foldM one (bs0, scope0) groups
             -- numbered among those of its name in this definition, so that a
             -- change elsewhere leaves it as it was (see Hago.Inline's specialiseOn)
             let base = tbName tb ++ "'" ++ takeWhile (`notElem` "#%") n ++ "'"
-                name = firstFree taken [base ++ show k | k <- [1 :: Int ..]]
-            modify (\s -> s {sGlobals = S.insert name taken})
+                name = firstFree (`N.has` taken) [base ++ show k | k <- [1 :: Int ..]]
+            modify (\s -> s {sGlobals = N.add name () taken})
             pure (n, name)
           let liftedOf = M.fromList lifted
               targs = map TVar (tbParams tb)

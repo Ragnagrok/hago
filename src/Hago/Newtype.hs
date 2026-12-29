@@ -29,6 +29,7 @@ import qualified Data.Set as S
 import Data.Type.Equality ((:~:) (..))
 import Data.Typeable (eqT)
 import Hago.Core
+import qualified Hago.Names as N
 import Hago.Parallel (sideBySide)
 import Hago.Syntax (Name)
 
@@ -41,11 +42,11 @@ eraseNewtypes prog0 = finish (loop (S.fromList acyclic))
     wrapper d = diForeign d == Nothing && (diNewtype d || case diCons d of
       [k] | Just ci <- M.lookup k (progCons prog), [(False, _)] <- ciFields ci -> True
       _ -> False)
+    arities = N.table [(n, length (diParams d)) | (n, d) <- M.toList newtypes]
     field n = case diCons (newtypes M.! n) of
       [k] | [(_, t)] <- ciFields (progCons prog M.! k) -> (k, t)
       _ -> error "eraseNewtypes: not a type with one constructor and one field"
     acyclic = [n | AcyclicSCC n <- stronglyConnComp [(n, n, conNames (snd (field n))) | n <- M.keys newtypes]]
-    arity n = length (diParams (newtypes M.! n))
 
     -- erase what can be; those still partially applied afterwards cannot be
     loop e =
@@ -60,17 +61,18 @@ eraseNewtypes prog0 = finish (loop (S.fromList acyclic))
        in if S.null bad then (e, p) else loop (e `S.difference` bad)
 
     partial = \case
-      TCon c ts -> [c | M.member c newtypes, length ts < arity c] ++ concatMap partial ts
+      TCon c ts -> [c | Just ar <- [N.at c arities], length ts < ar] ++ concatMap partial ts
       TFun a b -> partial a ++ partial b
       TApp f x -> partial f ++ partial x
       _ -> []
 
     eraseT e = go
       where
+        erased = N.table [(n, (diParams (newtypes M.! n), snd (field n))) | n <- S.toList e]
         go = \case
           TCon c ts
-            | S.member c e, length ts == arity c ->
-                go (norm (substTV (M.fromList (zip (diParams (newtypes M.! c)) ts)) (snd (field c))))
+            | Just (ps, t) <- N.at c erased, length ts == length ps ->
+                go (norm (substTV (M.fromList (zip ps ts)) t))
           TCon c ts -> TCon c (map go ts)
           TFun a b -> TFun (go a) (go b)
           TApp f x -> tApp (go f) (go x)
@@ -79,15 +81,15 @@ eraseNewtypes prog0 = finish (loop (S.fromList acyclic))
     consOf e = S.fromList [fst (field n) | n <- S.toList e]
 
     eraseCons e =
-      let ks = consOf e
+      let ks = N.set (S.toList (consOf e))
           expr = \case
             CApp (CVar n (Inst [from, to] _) _) [wrapped, same] | n == rewrapName -> expr (if from == to then same else wrapped)
-            CApp (CCon k _ _) [a] | S.member k ks -> expr a
-            CApp (CCon k _ _) (a : more) | S.member k ks -> CApp (expr a) more
-            CCon k _ (TFun a r) | S.member k ks -> CLam [("_nt", a)] r (CVar "_nt" (Inst [] []) a)
+            CApp (CCon k _ _) [a] | N.has k ks -> expr a
+            CApp (CCon k _ _) (a : more) | N.has k ks -> CApp (expr a) more
+            CCon k _ (TFun a r) | N.has k ks -> CLam [("_nt", a)] r (CVar "_nt" (Inst [] []) a)
             x -> x
           pat = \case
-            CPCon k _ [q] | S.member k ks -> pat q
+            CPCon k _ [q] | N.has k ks -> pat q
             q -> q
        in \b -> b {tbBody = topDown expr pat (tbBody b)}
 

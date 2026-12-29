@@ -14,14 +14,16 @@ module Hago.Core where
 
 import Data.Char (isAlphaNum, isDigit)
 import Data.List (stripPrefix)
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, mapMaybe)
 import Data.Data (Data, gmapQr, gmapT)
 import Data.Type.Equality ((:~:) (..))
 import Data.Typeable (Typeable, eqT)
 import qualified Data.IntMap as IM
+import qualified Data.IntSet as IS
 import qualified Data.Map as M
 import qualified Data.Set as S
 import Data.Containers.ListUtils (nubOrd)
+import qualified Hago.Names as N
 import Hago.Parallel (sideBySide)
 import Hago.Syntax (Lit (..), Loc, Name, tupleArity)
 
@@ -82,8 +84,8 @@ zonk s t = case t of
   _ -> t
 
 -- | The first of the names that is not taken, of an endless list.
-firstFree :: S.Set Name -> [Name] -> Name
-firstFree taken = foldr (\n rest -> if S.member n taken then rest else n) (error "firstFree: no name left")
+firstFree :: (Name -> Bool) -> [Name] -> Name
+firstFree taken = foldr (\n rest -> if taken n then rest else n) (error "firstFree: no name left")
 
 -- | Replaces rigid type variables.
 substTV :: M.Map Name Type -> Type -> Type
@@ -802,19 +804,20 @@ patBinders = \case
 -- is kept for that alone, as a producer is with its copies: what nothing
 -- calls any more is not written to Go.
 reachableFromMain :: Program -> Program
-reachableFromMain prog = prog {progBinds = filter ((`S.member` live) . tbName) (progBinds prog)}
+reachableFromMain prog = prog {progBinds = [b | (i, b) <- zip [0 ..] (progBinds prog), IS.member i live]}
   where
-    byName = M.fromList (zip (map tbName (progBinds prog)) (sideBySide [length rs `seq` rs | b <- progBinds prog, let rs = refs b]))
+    -- each definition by its place, and the places of those it refers to
+    places = N.table (zip (map tbName (progBinds prog)) [0 :: Int ..])
+    referred = IM.fromDistinctAscList (zip [0 ..] (sideBySide [length rs `seq` rs | b <- progBinds prog, let rs = mapMaybe (`N.at` places) (refs b)]))
     refs b =
       let rs = nubOrd (coreRefs (tbBody b))
           -- a copy of a producer is read as the producer given its function
           -- where its list is folded, so both are kept with it
           originals = concat [cpOf c : coreRefs (cpArg c) | r <- rs, Just c <- [M.lookup r (progCopies prog)]]
        in (if "primAppend" `elem` rs then "append" : rs else rs) ++ originals
-    live = go S.empty ["main"]
+    live = go IS.empty (maybe [] pure (N.at "main" places))
     go seen = \case
       [] -> seen
       n : rest
-        | S.member n seen -> go seen rest
-        | Just rs <- M.lookup n byName -> go (S.insert n seen) (rs ++ rest)
-        | otherwise -> go seen rest
+        | IS.member n seen -> go seen rest
+        | otherwise -> go (IS.insert n seen) (IM.findWithDefault [] n referred ++ rest)

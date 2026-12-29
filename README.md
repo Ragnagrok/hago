@@ -101,6 +101,7 @@ Hago in few turns:
 | `src/Hago/Typecheck.hs` | inference and elaboration, where `Lazy` and dictionaries are inserted |
 | `src/Hago/Core.hs` | the typed core |
 | `src/Hago/Specialize.hs` | copies of code over type constructors; instance methods become functions |
+| `src/Hago/Names.hs` | tables that are only looked up by name, for the passes over a whole program |
 | `src/Hago/Newtype.hs` | newtypes replaced by the type they wrap |
 | `src/Hago/Inline.hs` | small functions copied into the code that calls them |
 | `src/Hago/Tail.hs` | `&&` and `\|\|` that end in a recursive call as `if`s, and polymorphic recursion found |

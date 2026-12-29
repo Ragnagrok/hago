@@ -2554,6 +2554,16 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       module's too, so a change in it leaves it as it was. After one of `Server`, which was 2.1 MB of Go to compile again and
       is now 0.4, `hago run` went from 6.1 s to 4.3, and Go's part of it from 3.0 to 1.2. `hago build` takes the same,
       and programs run as fast.
+- [x] **What a pass looks up for each name of a program is found by a number** (2026-12-29), in `Hago.Names`. A fifth of the
+      compiler's time was to compare names, which are strings and mostly begin alike, and in the passes over the whole program,
+      which are done on one processor, up to 60%: a `Data.Map` of 8,000 definitions compares each name with thirteen. Those
+      that are only looked up are a table by a number made of the name's characters, and the groups of functions that call each
+      other are found with numbers, in the same order as before. What is asked of a function each time that it is used
+      (which of its type parameters have copies) is found once. `hago check` of the gift cards after a change of `Domain` takes
+      0.59 s and not 0.69, and `hago run` 3.8 and not 4.1; after one of `Server`, 0.56 and not 0.62, and 4.0 and not 4.4.
+      The Go is the same to the byte. Another type for names, with its number inside, was estimated and not made: what
+      names still take is an eighth of `hago run` and a fifth of `hago check`, which it could cut to a third at best, for a
+      change in every file.
 
 ## How to check
 

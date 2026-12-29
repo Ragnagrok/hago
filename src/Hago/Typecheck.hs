@@ -1515,7 +1515,7 @@ localBinds env0 ds = do
         -- leave it as it was, for a profile (see Hago.Inline's specialiseOn)
         lifted <- forM ns $ \n -> do
           taken <- gets stTaken
-          let name = firstFree taken [inModule n ++ "'" ++ show i | i <- [1 :: Int ..]]
+          let name = firstFree (`S.member` taken) [inModule n ++ "'" ++ show i | i <- [1 :: Int ..]]
           modify (\st -> st {stTaken = S.insert name taken})
           pure name
         -- inside, the group calls itself with its own type variables and the
