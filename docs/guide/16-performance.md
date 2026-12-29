@@ -223,12 +223,17 @@ A program of 1,900 lines in fifteen modules with 72 tests, on the same machine:
 
 What a change costs is the whole program's: a function is copied for the types it is used at
 anywhere in it, so its Go is made again. Go compiles it as one package if it is small, or if it
-is to be kept: `hago build` makes the program that runs fastest. A big one, whose Go is of half
-a megabyte or more without the runtime, `hago run` and `hago test` build in parts, a package for
-the types and one for each module, and Go compiles again only those that changed: the gift cards of
-[Líf](https://github.com/Ragnagrok/lif/tree/main/examples/giftcards), whose Go is of ten megabytes, run 4 to 10 s after a
-change of a module, for most of them, and 13 s for the two whose functions are in all the others; built as one, 23 s.
-What it loses is that Go copies no function of one part into another, nor uses a profile: most of the programs of
+is to be kept: `hago build` makes the program that runs fastest. With more than a megabyte of Go,
+Go is told not to copy into its callers a function that has others inside, which would be half
+of its work: a server does not notice, and a long computation over a `Data.Map` takes up to a
+quarter more.
+
+A big one, whose Go is of half a megabyte or more without the runtime, `hago run` and `hago test`
+build in parts, a package for the types and one for each module, and Go compiles again only those
+that changed: the gift cards of
+[Líf](https://github.com/Ragnagrok/lif/tree/main/examples/giftcards), 9,400 lines whose Go is of
+fifteen megabytes, run 8 s after a change of a module, and built as one take 19 s. What it loses is
+that Go copies no function of one part into another, nor uses a profile: most of the programs of
 [`bench/`](https://github.com/Ragnagrok/hago/tree/main/bench), built so, take up to a fifth
 more time, and the worst 80% more. One that takes a profile of itself is built as one, as is
 one with a `default.pgo`.

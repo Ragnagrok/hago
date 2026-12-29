@@ -821,13 +821,51 @@ genTop ctx0 deferred pentry entry (TopBind n tps dicts t ar body shared loc) = d
       ls <- genStmts ctx body
       pure ([unlines (["func " ++ mangle n ++ tparamList tps ++ "() " ++ goTy ctx t ++ " {"] ++ ls ++ ["}"])], [])
     (_, CLam ps r inner) -> do
-      fn <- maybe (genFunction ctx (Just (n, ar)) [] ps r inner) pure pentry
+      fn <- case (M.lookup n (cxRun ctx), ioResult ctx r) of
+        (Just (rn, _), Just x) | isNothing pentry, isNothing entry, null dicts, onlyRuns ctx n ps inner ->
+          let targs = if null tps then "" else "[" ++ commas (map tyVar tps) ++ "]"
+           in pure (unlines
+                [ "(" ++ commas [mangle p ++ " " ++ goTy ctx pt | (p, pt) <- ps] ++ ") " ++ goTy ctx r ++ " {"
+                , "return func() IOStep[" ++ goTy ctx x ++ "] { return rt_done[" ++ goTy ctx x ++ "](" ++ rn ++ targs ++ "(" ++ commas (map (mangle . fst) ps) ++ ")) }"
+                , "}" ])
+        _ -> maybe (genFunction ctx (Just (n, ar)) [] ps r inner) pure pentry
       runFn <- case (M.lookup n (cxRun ctx), ioResult ctx r, entry) of
         (Just (rn, _), Just _, Just f) -> pure ["func " ++ rn ++ tparamList tps ++ f]
         (Just (rn, _), Just x, Nothing) -> (\f -> ["func " ++ rn ++ tparamList tps ++ f]) <$> genRunFunction ctx (Just (n, ar)) ps x inner
         _ -> pure []
       pure (("func " ++ mangle n ++ tparamList tps ++ fn) : runFn, [])
     _ -> error ("genTop: " ++ n)
+
+-- | Whether the action that a function returns can be one that calls its run
+-- form, and what it does be written once. An action goes on the trampoline
+-- so that what it ends with does not go on top of it, which matters only if
+-- that may come back to it: not if nothing that it refers to does, and no
+-- parameter holds an action or a function, which could, nor a dictionary.
+-- And it does nothing but look at its parameters before it is an action,
+-- since that is done once for an action that is run many times.
+onlyRuns :: Ctx -> Name -> [(Name, Type)] -> CExpr -> Bool
+onlyRuns ctx n ps body = cxOptimise ctx && S.size (cxGroup ctx) == 1 && n `notElem` coreRefs body && not (any (holds S.empty . snd) ps) && atOnce body
+  where
+    prog = cxProg ctx
+    holds seen t0 = case zonk (progSubst prog) t0 of
+      TFun _ _ -> True
+      TCon c ts
+        | c == "IO" || any (holds seen) ts -> True
+        | S.member c seen -> False
+        | Just di <- M.lookup c (progData prog) -> or
+            [ not (null (ciExists ci)) || any (holds (S.insert c seen) . snd) (ciFields ci) | k <- diCons di, Just ci <- [M.lookup k (progCons prog)] ]
+        | otherwise -> False
+      TApp _ _ -> True
+      _ -> False
+    atOnce = \case
+      CDo {} -> True
+      CApp (CVar "primBindIO" _ _) [_, _] -> True
+      CLet bs b _ -> (isJust (lineOfMark bs) || and [ar > 0 | CBind _ _ ar _ <- bs]) && atOnce b
+      CMatch ss rows _ -> all isVar ss && and [null bs && and [maybe True isVar g && atOnce b | (g, b) <- gs] | CRow _ bs gs <- rows]
+      _ -> False
+    isVar = \case
+      CVar {} -> True
+      _ -> False
 
 -- | Parameters, result type and body of a function, with self tail calls
 -- turned into a loop.
@@ -1653,8 +1691,9 @@ genCellAs name ctx k targs args = do
       where plain th = ("struct{ t rt_thunk[" ++ goTy ctx ty ++ "] }", "t: " ++ th)
 
 -- | A head that takes n arguments directly: saturated calls go straight to
--- it, partial ones go through a curried wrapper, extra arguments are applied
--- one by one to the result.
+-- it, partial ones are a function of the arguments that are missing, with
+-- those given in it, and extra arguments are applied one by one to the
+-- result.
 genApp :: Ctx -> CExpr -> [CExpr] -> Maybe Int -> ([String] -> Gen String) -> Type -> Gen String
 genApp ctx _ args (Just n) mk t
   | length args >= n = do
@@ -1665,12 +1704,34 @@ genApp ctx _ args (Just n) mk t
   | otherwise = do
       names <- replicateM n (freshName "x")
       let (ps, r) = splitFun n (zonk (progSubst (cxProg ctx)) t)
-      body <- mk names
-      let lam = curried ctx (zip names ps) r body
-      foldM (\acc a -> (\a' -> "(" ++ acc ++ ")(" ++ a' ++ ")") <$> genExpr ctx a) lam args
+          (given, missing) = splitAt (length args) (zip names ps)
+      as <- mapM (genExpr ctx) args
+      let inPlace = map (atHand ctx) args
+          before = [(p, a) | (p, a, False) <- zip3 given as inPlace]
+      body <- mk ([if here then a else x | ((x, _), a, here) <- zip3 given as inPlace] ++ map fst missing)
+      let lam = curried ctx missing r body
+      pure $ if null before then lam else
+        "func(" ++ commas [x ++ " " ++ goTy ctx p | ((x, p), _) <- before] ++ ") " ++ goTy ctx (foldr (TFun . snd) r missing)
+          ++ " { return " ++ lam ++ " }(" ++ commas (map snd before) ++ ")"
 genApp ctx _ args Nothing mk _ = do
   h <- mk []
   foldM (\acc a -> (\a' -> acc ++ "(" ++ a' ++ ")") <$> genExpr ctx a) h args
+
+-- | Whether an argument of a partial call can be written where the function
+-- is called at last, and not computed before and kept: a variable, a
+-- literal or a function. Each function that the Go has inside another is
+-- compiled again wherever Go copies the outer one, and a program in a monad
+-- of functions, as Líf's queries, is made of partial calls inside others.
+atHand :: Ctx -> CExpr -> Bool
+atHand ctx = \case
+  CLit _ -> True
+  CNum {} -> True
+  CFrac {} -> True
+  CLam {} -> True
+  CVar x _ _ -> S.notMember x (cxPending ctx) && case M.lookup x (cxVars ctx) of
+    Just (VKLocal 0) -> True
+    _ -> False
+  _ -> False
 
 curried :: Ctx -> [(String, Type)] -> Type -> String -> String
 curried _ [] _ body = body

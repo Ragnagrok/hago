@@ -261,12 +261,20 @@ goBuildParts root dir pieces files exe compilerFlags = do
         appendFiles (place "rt/files.go") [("X" ++ v, f) | (v, f) <- files]
       let shown = [(partsDirectory </> f, place f) | f <- map fst parts ++ ["rt/files.go" | not (null files)]] ++ [("go.mod", dir </> "go.mod") | Nothing <- [root]]
           args = ["build", "-ldflags=-s -w", "-buildvcs=false", "-overlay", dir </> "parts.json"] ++ more
-            ++ ["-gcflags=" ++ prefix ++ "/...=" ++ unwords compilerFlags | not (null compilerFlags)] ++ ["-o", exe, "./" ++ partsDirectory ++ "/main"]
+            ++ ["-gcflags=" ++ prefix ++ "/...=" ++ unwords (("-d=" ++ withoutClosures) : compilerFlags)] ++ ["-o", exe, "./" ++ partsDirectory ++ "/main"]
       writeFile (dir </> "parts.json") ("{\"Replace\": {" ++ intercalate ", " [json f ++ ": " ++ json at | (f, at) <- shown] ++ "}}")
       (code, _, err) <- readCreateProcessWithExitCode ((proc "go" args) {cwd = Just r, env = Just (vars ++ [v | v <- vars0, fst v `notElem` map fst vars])}) ""
       told <- lookupEnv "HAGO_PARTS"
       when (code /= ExitSuccess && told == Just "always") (hPutStrLn stderr err)
       pure (code == ExitSuccess)
+
+-- | For Go's compiler not to copy a function that has others inside into its
+-- callers, since it compiles those again for each copy, and for the copies
+-- inside the copies: of the 90,000 of a big program in a monad of
+-- functions it made 200,000, in twice the time. A small program goes up to
+-- a quarter slower without it, and has it.
+withoutClosures :: String
+withoutClosures = "inlfuncswithclosures=0"
 
 -- | A string of JSON.
 json :: String -> String
@@ -299,7 +307,8 @@ tellOldGo = do
 -- they come, optimised for a profile: the one given, as go build's -pgo, or
 -- the one hago makes of the program (see 'callProfile'), which only the
 -- program is compiled with. With -pgo, Go's libraries are too, which takes
--- it half a minute the first time.
+-- it half a minute the first time. In a big program Go copies less (see
+-- 'withoutClosures').
 --
 -- The form of hago's profile is Go's own, which another version may change:
 -- then the program is built again without it.
@@ -318,7 +327,7 @@ goBuildFast root own file go exe given = do
     Nothing -> do
       B.writeFile calls (callProfile go)
       -- the threshold first, since go refuses flags that start with a quote
-      (told, code) <- build ["-gcflags=-d=pgoinlinecdfthreshold=100 '-pgoprofile=" ++ calls ++ "'"]
+      (told, code) <- build ["-gcflags=-d=pgoinlinecdfthreshold=100" ++ concat ["," ++ withoutClosures | B.length go > 1000000] ++ " '-pgoprofile=" ++ calls ++ "'"]
       if code == ExitSuccess || not told then pure code else do
         hPutStrLn stderr "hago: this version of go does not take the profile hago makes; building without it"
         snd <$> build []
@@ -328,4 +337,4 @@ goBuildFast root own file go exe given = do
       if end then pure told else do
         l <- B.hGetLine err
         B.hPutStrLn stderr l
-        echoing (told || any (`B.isInfixOf` l) (map B.pack ["PGO", "pgoprofile", "pgoinline", "preprocessed profile"])) err
+        echoing (told || any (`B.isInfixOf` l) (map B.pack ["PGO", "pgoprofile", "pgoinline", "inlfuncswithclosures", "preprocessed profile"])) err

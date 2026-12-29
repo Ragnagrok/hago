@@ -2513,6 +2513,18 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       and `never` say it by hand, and `check.sh` builds every example in parts. So that a change in a definition
       leaves the Go of the others as it was, names are numbered in each, and a constant moved to the top is named after
       the definition it was in.
+- [x] **What an action does is written once** (2026-12-28). A function that returns an action was two Go functions with the
+      same body, the one that makes the action and its run form; now the first makes an action that calls the second, where
+      that cannot take more stack (`onlyRuns` in `Hago.CodeGen`): nothing that it refers to comes back to it, and no
+      parameter holds an action, a function or a dictionary, which could. The Go of a box office with Líf has 19% less,
+      and that of the gift cards 13%. `examples/io-loops-given.hgo` has the loops that come back by what is given.
+- [x] **Go compiles fewer functions of a big program** (2026-12-28). The gift cards' Go has 90,000 functions inside others, and Go
+      compiled 200,000, since it compiles again those inside a function that it copies into a caller. A call without all
+      its arguments was a function for each, one inside another, with the arguments inside: now it is one, of those missing
+      (`genApp`), with what is given written in it if it is a variable, a literal or a function (`atHand`). And of a program
+      with more than a megabyte of Go, or in parts, Go copies no function that has others inside (`withoutClosures`), which
+      takes nothing measurable from a server of Líf under load, and up to a quarter from a program that is all `Data.Map`:
+      small ones still have it. `hago build` of the box office went from 8.8 s to 4.5, and of the gift cards from 33 to 19.
 
 ## How to check
 

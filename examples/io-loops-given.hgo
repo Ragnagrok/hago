@@ -1,0 +1,61 @@
+module Main where
+
+import Data.IORef
+
+-- Loops in IO that come back to a function by what it is given, or by what a class says of it, and not by its
+-- own name. All take the same stack however many times they go round.
+class Next a where
+  next :: a -> Int -> IO Int
+
+data Walk = Walk
+data Held = Held {go :: Int -> IO Int}
+newtype Wrapped = Wrapped (Int -> IO Int)
+
+instance Next Walk where
+  next w n = viaClass w (n - 1)
+
+viaClass :: Next a => a -> Int -> IO Int
+viaClass w n = do
+  m <- pure n
+  if m <= 0 then pure 7 else next w m
+
+viaFunction :: (Int -> IO Int) -> Int -> IO Int
+viaFunction f n = do
+  m <- pure (n - 1)
+  if m <= 0 then pure 1 else f m
+
+viaRecord :: Held -> Int -> IO Int
+viaRecord h n = do
+  m <- pure (n - 1)
+  if m <= 0 then pure 2 else h.go m
+
+viaNewtype :: Wrapped -> Int -> IO Int
+viaNewtype (Wrapped f) n = do
+  m <- pure (n - 1)
+  if m <= 0 then pure 3 else f m
+
+viaRef :: IORef (Int -> IO Int) -> Int -> IO Int
+viaRef r n = do
+  f <- readIORef r
+  if n <= 0 then pure 4 else f (n - 1)
+
+viaThunk :: Lazy (Int -> IO Int) -> Int -> IO Int
+viaThunk f n = do
+  m <- pure (n - 1)
+  if m <= 0 then pure 5 else f m
+
+main :: IO ()
+main = do
+  let many = 3000000
+  viaClass Walk many >>= print
+  let f n = viaFunction f n
+  f many >>= print
+  let g n = viaRecord (Held g) n
+  g many >>= print
+  let h n = viaNewtype (Wrapped h) n
+  h many >>= print
+  r <- newIORef (\_ -> pure 0)
+  writeIORef r (viaRef r)
+  viaRef r many >>= print
+  let t n = viaThunk t n
+  t many >>= print
