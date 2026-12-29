@@ -8,10 +8,10 @@ module Hago.Driver (Virtual, SearchPath (..), Package (..), GoSource (..), GoCom
 
 import Control.Applicative ((<|>))
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, readMVar)
-import Control.Exception (IOException, SomeException, throwIO, try)
+import Control.Exception (evaluate, IOException, SomeException, throwIO, try)
 import Control.Monad (filterM, foldM, forM, forM_, when)
 import Data.Char (isAlphaNum, isDigit, isSpace, isUpper)
-import Data.List (dropWhileEnd, intercalate, isPrefixOf, nub, sortOn, stripPrefix)
+import Data.List (isInfixOf, dropWhileEnd, intercalate, isPrefixOf, nub, sortOn, stripPrefix, tails)
 import Data.IORef (newIORef, readIORef, writeIORef)
 import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe)
 import qualified Data.ByteString.Char8 as B
@@ -286,8 +286,8 @@ declaredTwice path ds = case [(n, [k | (n', k, _) <- named, n' == n], [l | (n', 
     counts = M.toList (M.fromListWith (+) [(n, 1 :: Int) | (n, _, _) <- named])
 
 -- | A module to compile: its file, name, source, and, but for the Prelude,
--- which is parsed only when it has to be checked, its parse; of a module of
--- the library, only what it imports (see 'parseHeader').
+-- which is parsed only when it has to be checked, its parse, or only what it
+-- imports (see 'parseHeader').
 data Unit = Unit FilePath Name String (Maybe Module)
 
 -- | Modules given as text instead of files, by name: the path their errors
@@ -701,11 +701,18 @@ duplicateInstances file checked =
   where
     -- as FlexibleInstances allows: C (T a) in one, C (T Int) in another
     classes = M.unions (map ckClasses checked)
-    insts = nubOn (\(_, ih) -> ihId ih) [(c, ih) | ck <- checked, ((c, _), ih) <- M.toList (ckInsts ck)]
-    nubOn f = M.elems . M.fromList . map (\x -> (f x, x))
     overlapping =
-      [ (c, a, b) | ((c, a), i) <- zip insts [0 :: Int ..], ((c', b), j) <- zip insts [0 ..], i < j, c == c'
-      , overlappingHeads (maybe 0 clsKey (M.lookup c classes)) a b ]
+      [ (c, a, b) | (c, ihs) <- M.toList byClass, let key = maybe 0 clsKey (M.lookup c classes)
+      , (a, b) <- couldBeBoth key (M.elems (M.fromList [(ihId ih, ih) | ih <- ihs])), overlappingHeads key a b ]
+    byClass = M.fromListWith (++) [(c, [ih]) | ck <- checked, ((c, _), ih) <- M.toList (ckInsts ck)]
+    -- those of two types are never the same, and a class may have some for hundreds: unless one is for any type
+    couldBeBoth key ihs
+      | M.member Nothing byHead = pairs ihs
+      | otherwise = concatMap pairs (M.elems byHead)
+      where
+        byHead = M.fromListWith (flip (++)) [(headOf (ihHead ih !! key), [ih]) | ih <- ihs]
+        headOf = \case { TCon c _ -> Just c; TFun _ _ -> Just "->"; _ -> Nothing }
+    pairs xs = [(a, b) | a : rest <- tails xs, b <- rest]
 
 -- Without optimising (HAGO_OPTIMISE=0, for fuzz/, whose programs must print
 -- the same either way), functions are not copied into their callers, local
@@ -802,7 +809,7 @@ specializeProgram file modules = do
 compileUnits :: [String] -> String -> Maybe FilePath -> [Unit] -> IO (Either String [(Name, String, Iface)])
 compileUnits loading stamp cache units = do
   mapM_ trimCache cache
-  when (sum [length src | Unit _ _ src _ <- units] > 400000) manyProcessors
+  when many manyProcessors
   results <- M.fromList <$> mapM (\(Unit _ name _ _) -> (,) name <$> newEmptyMVar) units
   forM_ units $ \unit@(Unit _ name _ _) -> forkIO (try (compile results unit) >>= putMVar (results M.! name))
   collect (reverse loading) [] [results M.! name | Unit _ name _ _ <- units]
@@ -814,7 +821,10 @@ compileUnits loading stamp cache units = do
         Left e -> throwIO (e :: SomeException)
         Right r -> collect (maybe errors (: errors) (unError r)) (maybe done (: done) (unKnown r)) rest
       _ -> pure (if null errors then Right (reverse done) else Left (intercalate errorSeparator (reverse errors)))
+    many = sum [length src | Unit _ _ src _ <- units] > 400000
     order = [name | Unit _ name _ _ <- units]
+    -- which of its imports are the program's own is known since it was loaded
+    whole header m = maybe m (\h -> m {modImports = modImports h}) header
     nothing = Checking Nothing Nothing M.empty False
     compile results (Unit path name src parsed) = do
       let imports = maybe [] (map impModule . modImports) parsed
@@ -831,8 +841,11 @@ compileUnits loading stamp cache units = do
       if name /= "Prelude" && any (`S.notMember` known') imports then pure nothing else do
         kept <- if "<" `isPrefixOf` path then pure Nothing else maybe (pure Nothing) (\dir -> readIface dir name key') cache
         case kept of
-          Just (k, iface) -> pure (Checking Nothing (Just (name, key', iface)) (with (k, iface)) clean)
-          Nothing -> case maybe (parseModule path src) Right (parsed >>= \m -> if null (modDecls m) then Nothing else Just m) of
+          Just (k, iface) -> do
+            -- they are decoded when they are looked at, one after the other: with a big program there is who does it before
+            when (many && not (isLibraryFile path)) (() <$ forkIO (mapM_ (evaluate . tbBody) (ckBinds (ifChecked iface))))
+            pure (Checking Nothing (Just (name, key', iface)) (with (k, iface)) clean)
+          Nothing -> case maybe (whole parsed <$> parseModule path src) Right (parsed >>= \m -> if null (modDecls m) then Nothing else Just m) of
             Left e -> pure (Checking (Just e) Nothing M.empty False)
             Right m -> do
               let (wrong, known) = compileWhatCan before (path, m {modName = name})
@@ -1028,7 +1041,7 @@ loadAll virtual first roots firstFile
             case found of
               Left e -> pure (failed e)
               Right (path', src) ->
-                case (if null onDisk && M.notMember name virtual && M.member name libraryModules then parseHeader else parseModule) path' src of
+                case (if M.member name virtual || own && "foreign" `isInfixOf` src then parseModule else parseHeader) path' src of
                   Left e -> pure (failed e)
                   Right m
                     | modName m /= name, not (M.member name virtual) ->
@@ -1042,8 +1055,9 @@ loadAll virtual first roots firstFile
         failed e = (e : errors, M.insert name False seen, done)
 
 -- | A module without its declarations, to know what it imports: of a module
--- of the library, kept in the cache after the first time, nothing else is
--- read, and parsing them all took half of hago check. The text up to the
+-- kept in the cache nothing else is read, and parsing them all took half of
+-- hago check. One of the program's own that names something of Go is parsed
+-- whole, for 'keepPackages'. The text up to the
 -- first line that starts with something else, or, if that does not parse (a
 -- comment or an export list with such a line), all of it.
 parseHeader :: FilePath -> String -> Either String Module

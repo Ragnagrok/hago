@@ -41,6 +41,7 @@ import qualified Data.Set as S
 import Data.Type.Equality ((:~:) (..))
 import Data.Typeable (eqT)
 import Hago.Core
+import Hago.Parallel (sideBySide)
 import Hago.Syntax (Name)
 import Hago.Typecheck (primSchemes)
 
@@ -71,7 +72,10 @@ inlineSmall prog0 = prog {progBinds = map (done M.!) (map tbName (progBinds prog
   where
     -- a parameter called as a function of the top (span, in a program that uses
     -- the Prelude's) would be taken for it, here where names tell them apart
-    prog = prog0 {progBinds = evalState (mapM (\tb -> (\b -> tb {tbBody = b}) <$> renameBinders apart (tbBody tb)) (progBinds prog0)) (0 :: Int)}
+    prog = prog0 {progBinds = evalState (mapM separate (zip (progBinds prog0) taken)) (0 :: Int)}
+    separate (tb, t) = if t then (\b -> tb {tbBody = b}) <$> renameBinders apart (tbBody tb) else pure tb
+    -- few definitions bind a name of the top, and the others stay as they are
+    taken = sideBySide [any (`S.member` globals) (coreBinders (tbBody tb)) | tb <- progBinds prog0]
     apart x
       | S.member x globals = do
           n <- get
@@ -79,7 +83,8 @@ inlineSmall prog0 = prog {progBinds = map (done M.!) (map tbName (progBinds prog
           pure (x ++ "#g" ++ show n)
       | otherwise = pure x
     -- callees first: specialisation adds its copies after their callers
-    order = flattenSCCs (stronglyConnComp [(tb, tbName tb, coreRefs (tbBody tb)) | tb <- progBinds prog])
+    order = flattenSCCs (stronglyConnComp [(tb, tbName tb, rs) | (tb, rs) <- zip (progBinds prog) (sideBySide [allOf (coreRefs (tbBody tb)) | tb <- progBinds prog])])
+    allOf rs = length rs `seq` rs
     globals = S.unions [S.fromList (map tbName (progBinds prog0)), M.keysSet (progForeign prog0), M.keysSet primSchemes]
     (results, final) = runState (mapM top order) (S 0 M.empty M.empty M.empty M.empty [] M.empty globals)
     done = M.fromList [(tbName tb, tb) | tb <- results]

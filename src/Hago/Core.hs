@@ -30,7 +30,7 @@ data Type
                        --   with fewer arguments than its arity it is partially applied (Either e)
   | TFun Type Type
   | TApp Type Type     -- ^ application whose head is not known yet, as in @f a@
-  deriving (Eq, Show, Data)
+  deriving (Eq, Ord, Show, Data)
 
 -- | Puts a type in normal form: an application to a known constructor joins
 -- its arguments, and a fully applied (->) is a function type.
@@ -50,7 +50,7 @@ norm = \case
 -- | A class constraint: the class and the types it applies to, one per
 -- class parameter.
 data Pred = IsIn Name [Type]
-  deriving (Eq, Show, Data)
+  deriving (Eq, Ord, Show, Data)
 
 data Scheme = Forall [Name] [Pred] Type
   deriving (Show, Data)
@@ -160,7 +160,7 @@ data Dict
   | DParam Name                -- ^ a dictionary parameter in scope
   | DSuper Dict Name           -- ^ the superclass dictionary of that name inside another one
   | DHole Int                  -- ^ not solved yet; see 'progSolved'
-  deriving (Show, Data)
+  deriving (Eq, Ord, Show, Data)
 
 -- | How a variable occurrence refers to its binding.
 data VRef

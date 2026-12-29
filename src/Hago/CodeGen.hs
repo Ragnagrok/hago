@@ -14,6 +14,7 @@ import qualified Data.ByteString.Lazy as BL
 import Data.Char
 import Data.Functor.Identity (runIdentity)
 import Data.Graph (SCC (..), flattenSCCs, stronglyConnComp)
+import Data.Containers.ListUtils (nubOrd)
 import Data.List (find, intercalate, isPrefixOf, nub, sort, stripPrefix)
 import qualified Data.IntMap as IM
 import qualified Data.Map as M
@@ -243,7 +244,8 @@ generate lib optimise int64 runtime lns prog =
     -- not every type of the modules it imports: a page that imports a module
     -- of calls, whose Response holds what a server writes to, does not get
     -- Go's server
-    written = grow (S.fromList (concatMap (typeCons . zonk (progSubst prog)) (codeTypes (map fType used))))
+    written = grow (S.unions (consOf (map fType used) : sideBySide [consOf (tbType b : typesIn True (tbBody b) []) | b <- progBinds prog]))
+    consOf = S.fromList . concatMap (typeCons . zonk (progSubst prog))
     -- the types of the definitions, and then others
     codeTypes others = foldr (\b rest -> tbType b : typesIn True (tbBody b) rest) others (progBinds prog)
     grow found =
@@ -647,12 +649,14 @@ conRef ctx k targs = case M.lookup k (progCons prog) of
 -- | Every instantiation of a data type over type constructors that the
 -- program uses, including those that only appear inside other ones' fields.
 hkInstances :: Program -> [(Name, [Type])]
-hkInstances prog = go [] (concatMap found allTypes)
+hkInstances prog = go S.empty (concat (sideBySide (map (once . concatMap found) typesOf)))
   where
     sub = progSubst prog
-    allTypes = concat [tbType b : exprTypes (tbBody b) | b <- progBinds prog]
+    -- each one's, the first of those that are the same
+    once xs = let ys = nubOrd xs in length ys `seq` ys
+    typesOf = [tbType b : exprTypes (tbBody b) | b <- progBinds prog]
       -- and the fields of the other data types, which may be all that uses one
-      ++ [t | (c, di) <- M.toList (progData prog), null (hkPositions prog c), k <- diCons di, Just ci <- [M.lookup k (progCons prog)], (_, t) <- ciFields ci]
+      ++ [[t | (c, di) <- M.toList (progData prog), null (hkPositions prog c), k <- diCons di, Just ci <- [M.lookup k (progCons prog)], (_, t) <- ciFields ci]]
     found t = case zonk sub t of
       TCon c ts
         | not (null (hkPositions prog c)), Just di <- M.lookup c (progData prog), length ts == length (diParams di) ->
@@ -663,8 +667,8 @@ hkInstances prog = go [] (concatMap found allTypes)
       _ -> []
     go _ [] = []
     go seen (x : xs)
-      | x `elem` seen = go seen xs
-      | otherwise = x : go (x : seen) (xs ++ concatMap found (fieldTypes x))
+      | S.member x seen = go seen xs
+      | otherwise = x : go (S.insert x seen) (xs ++ concatMap found (fieldTypes x))
     fieldTypes (c, canon) =
       let di = progData prog M.! c
           s = M.fromList (zip [p | (p, k) <- zip (diParams di) (diKinds di), k > 0] canon)

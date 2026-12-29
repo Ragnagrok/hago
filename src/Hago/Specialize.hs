@@ -44,7 +44,7 @@ data Ent = Ent
 data Job = Job Ent Name (M.Map Name Type) (M.Map Name Dict) [Name] [(Name, Pred)]
 
 data SS = SS
-  { ssDone :: M.Map String Name
+  { ssDone :: M.Map Name (M.Map ([Type], [Dict]) Name) -- ^ the copies there are of each, by what they are for
   , ssUsed :: S.Set Name
   , ssQueue :: [Job]
   , ssOut :: [TopBind]
@@ -196,14 +196,16 @@ specializeWith seed prog = do
       hidden :: S.Set (Name, Name)
       hidden
         | all (null . ciExists) (progCons prog) = S.empty
-        | otherwise = grow (S.fromList [(eName e, v) | e <- M.elems ents, CCon k ts _ <- exprsIn (eBody e), Just ci <- [M.lookup k (progCons prog)], not (null (ciExists ci))
+        | otherwise = grow (S.fromList [(eName e, v) | e <- generic, CCon k ts _ <- exprsIn (eBody e), Just ci <- [M.lookup k (progCons prog)], not (null (ciExists ci))
                                                      , t <- drop (length (ciParams ci)) ts, v <- tyVarsOf (zonk sub t)])
         where
+          -- one with no type parameters gives none, and need not be read
+          generic = [e | e <- M.elems ents, not (null (eTParams e))]
           grow found =
             let found' = S.union found (S.fromList [(f, v) | (f, v, to) <- flows, to `S.member` found])
              in if S.size found' == S.size found then found else grow found'
           -- each type parameter a function gives to another's
-          flows = [(eName e, v, to) | e <- M.elems ents, CVar x ref _ <- exprsIn (eBody e), (t, to) <- given e x ref, v <- tyVarsOf (zonk sub t)]
+          flows = [(eName e, v, to) | e <- generic, CVar x ref _ <- exprsIn (eBody e), (t, to) <- given e x ref, v <- tyVarsOf (zonk sub t)]
           given e x = \case
             Inst ts _
               | Just g <- M.lookup x ents -> zip ts (map ((,) x) (eTParams g))
@@ -485,7 +487,6 @@ specializeWith seed prog = do
                   hkTs <- mapM (canonType . snd) [p | p@(v, _) <- tpairs, v `elem` hk]
                   sds <- mapM canonDict [d | ((_, IsIn c _), d) <- dpairs, isStatic c]
                   pure (hkTs, sds)
-                key = show (x, fst canon, snd canon)
                 restT = [a | (v, a) <- tpairs, v `notElem` hk]
                 runtimeD = [d | ((_, IsIn c _), d) <- dpairs, not (isStatic c)]
                 actualT = [a | (_, a) <- reverse extraT]
@@ -493,7 +494,7 @@ specializeWith seed prog = do
             when (any hasMeta (fst canon)) $
               lift (Left ("ambiguous type constructor in a call to " ++ x))
             done <- gets ssDone
-            name <- case M.lookup key done of
+            name <- case M.lookup x done >>= M.lookup canon of
               Just n -> pure n
               Nothing -> do
                 used <- gets ssUsed
@@ -506,7 +507,7 @@ specializeWith seed prog = do
                       (M.fromList (zip [dn | ((dn, IsIn c _), _) <- dpairs, isStatic c] (snd canon)))
                       [p | (p, _) <- reverse extraT]
                       [(p, pr) | (p, pr, _) <- reverse extraD]
-                modify (\s -> s {ssDone = M.insert key n (ssDone s), ssUsed = S.insert n (ssUsed s), ssQueue = ssQueue s ++ [job]})
+                modify (\s -> s {ssDone = M.insertWith M.union x (M.singleton canon n) (ssDone s), ssUsed = S.insert n (ssUsed s), ssQueue = ssQueue s ++ [job]})
                 pure n
             pure (CVar name (Inst (restT ++ actualT) (runtimeD ++ actualD)) t)
 

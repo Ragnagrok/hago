@@ -2538,6 +2538,15 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
 - [x] **Go does not make what only a debugger needs** (2026-12-29): the linker left it out already, and a failure says its line
       without it. `-dwarf=false` takes an eighth of the time from Go with a big program, and a quarter of what it keeps in its
       cache: `hago build` of the gift cards went from 20 s to 17.
+- [x] **The cache is read in a fraction of the time** (2026-12-29). Three quarters of what `hago check` did with nothing
+      changed was to read the interfaces of the modules, where each name and each type was written whole wherever it
+      was said. `Hago.Store` writes each one once, in a table, and a number where it is said: the Prelude's is 228 KB and not
+      1,582, and what is read shares them. The package `binary` is not needed any more. What is damaged is known by a sum of
+      its bytes. Of a module that the cache has, only the header is parsed; instances are compared only with those of
+      their class and type; and the names to separate, the types used and the instances are found in each definition on
+      whichever processor is free. The Go is the same to the byte. `hago check` of the gift cards after a change went
+      from 1.65 s to 0.65, `hago run` from 5.5 to 4.15 after one of `Domain`, and from 7.7 to 6.1 after one of `Server`. A program of
+      five lines is checked in 0.02 s and 39 MB, and not in 0.08 and 160.
 
 ## How to check
 

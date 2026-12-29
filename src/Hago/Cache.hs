@@ -13,9 +13,6 @@ module Hago.Cache (Iface (..), interfaceOf, interfaceKey, moduleKey, contentKey,
 
 import Control.Exception (IOException, bracketOnError, catch, try)
 import Control.Monad (filterM, forM, forM_, unless, when)
-import Data.Binary (Binary (..), Get, Put, decode, decodeFileOrFail, encode, encodeFile)
-import Data.Binary.Get (ByteOffset, getLazyByteString)
-import Data.Binary.Put (putLazyByteString)
 import Data.Bits (xor)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as B
@@ -28,6 +25,7 @@ import Data.Word (Word64)
 import GHC.Generics (Generic)
 import Hago.Core
 import Hago.Rename (Renamed (..), Table (..))
+import Hago.Store
 import Hago.Syntax
 import Hago.TcMonad (InstHead (..), Record (..))
 import Hago.Typecheck (Checked (..))
@@ -73,7 +71,7 @@ interfaceOf i = i {ifChecked = (ifChecked i) {ckBinds = [], ckInstInfos = [], ck
 -- | The key of an interface: while it is the same, what imports the module
 -- need not be checked again, whatever changed inside.
 interfaceKey :: Iface -> String
-interfaceKey = contentKey . B.toStrict . encode . interfaceOf
+interfaceKey = contentKey . B.toStrict . toBytes . interfaceOf
 
 -- | A key for the bytes of a file, by the same hash.
 contentKey :: BS.ByteString -> String
@@ -104,9 +102,9 @@ ifacePath dir m key = dir </> (m ++ "-" ++ key) <.> "hgi"
 -- | What a module gives, as it was kept, with the key of its interface.
 readIface :: FilePath -> Name -> String -> IO (Maybe (String, Iface))
 readIface dir m key = do
-  r <- try (decodeFileOrFail file) :: IO (Either IOException (Either (ByteOffset, String) (String, Iface)))
-  case r of
-    Right (Right iface) -> Just iface <$ used file
+  r <- try (BS.readFile file) :: IO (Either IOException BS.ByteString)
+  case fromBytes <$> r of
+    Right (Just iface) -> Just iface <$ used file
     _ -> pure Nothing
   where
     file = ifacePath dir m key
@@ -122,7 +120,7 @@ writeIface dir m key iface = do
   createDirectoryIfMissing True dir `catch` ignored
   -- a cache that cannot be written only makes the next compilation slower
   bracketOnError (openBinaryTempFile dir (m ++ "-" ++ key ++ ".tmp") >>= \(tmp, h) -> hClose h >> pure tmp) removeFile (\tmp -> do
-    encodeFile tmp iface
+    B.writeFile tmp (toBytes iface)
     renameFile tmp (ifacePath dir m key)) `catch` ignored
 
 -- | Notes that a file of the cache was used, by its time, which is what
@@ -192,32 +190,17 @@ programs dir = dir </> "programs"
 
 -- Serialisation, derived ------------------------------------------------------------
 
--- | The body of a definition, or of an instance's method, with its length
--- before it, so that it is decoded only if it is looked at: a program uses a
--- few of those of the modules it imports, and hago check fewer.
-putBody :: Binary a => a -> Put
-putBody x = let bytes = encode x in put (B.length bytes) <> putLazyByteString bytes
+-- | The body of a definition is decoded only if it is looked at, and so are
+-- those of an instance's methods: a program uses a few of those of the
+-- modules it imports, and hago check fewer.
+instance Store TopBind where
+  put (TopBind n vs ds t ar body shared l) = put n <> put vs <> put ds <> put t <> put ar <> later (put body) <> put shared <> put l
+  get = TopBind <$> get <*> get <*> get <*> get <*> get <*> laterGet get <*> get <*> get
 
-getBody :: Binary a => Get a
-getBody = decode <$> (get >>= getLazyByteString)
+instance Store InstInfo where
+  put (InstInfo i c vs ctx ts ms supers l) = put i <> put c <> put vs <> put ctx <> put ts <> later (put ms) <> put supers <> put l
+  get = InstInfo <$> get <*> get <*> get <*> get <*> get <*> laterGet get <*> get <*> get
 
-instance Binary TopBind where
-  put (TopBind n vs ds t ar body shared l) = put (n, vs, ds, t, ar) <> putBody body <> put (shared, l)
-  get = do
-    (n, vs, ds, t, ar) <- get
-    body <- getBody
-    (shared, l) <- get
-    pure (TopBind n vs ds t ar body shared l)
-
-instance Binary InstInfo where
-  put (InstInfo i c vs ctx ts ms supers l) = put (i, c, vs, ctx, ts) <> putBody ms <> put (supers, l)
-  get = do
-    (i, c, vs, ctx, ts) <- get
-    ms <- getBody
-    (supers, l) <- get
-    pure (InstInfo i c vs ctx ts ms supers l)
-
-deriving instance Generic Type
 deriving instance Generic Pred
 deriving instance Generic Scheme
 deriving instance Generic Dict
@@ -243,29 +226,28 @@ deriving instance Generic Checked
 deriving instance Generic Table
 deriving instance Generic Renamed
 
-instance Binary Type
-instance Binary Pred
-instance Binary Scheme
-instance Binary Dict
-instance Binary VRef
-instance Binary CExpr
-instance Binary CBind
-instance Binary CRow
-instance Binary CPat
-instance Binary CStmt
-instance Binary ConInfo
-instance Binary DataInfo
-instance Binary Foreign
-instance Binary Embed
-instance Binary ClassInfo
-instance Binary Lit
-instance Binary SType
-instance Binary DataDecl
-instance Binary ConDecl
-instance Binary Assoc
-instance Binary InstHead
-instance Binary Record
-instance Binary Checked
-instance Binary Table
-instance Binary Renamed
-instance Binary Iface
+instance Store Pred
+instance Store Scheme
+instance Store Dict
+instance Store VRef
+instance Store CExpr
+instance Store CBind
+instance Store CRow
+instance Store CPat
+instance Store CStmt
+instance Store ConInfo
+instance Store DataInfo
+instance Store Foreign
+instance Store Embed
+instance Store ClassInfo
+instance Store Lit
+instance Store SType
+instance Store DataDecl
+instance Store ConDecl
+instance Store Assoc
+instance Store InstHead
+instance Store Record
+instance Store Checked
+instance Store Table
+instance Store Renamed
+instance Store Iface

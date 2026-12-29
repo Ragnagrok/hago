@@ -718,6 +718,19 @@ else
   echo "FAIL the modules above one that changes:"; echo "$actual"; failures=1
 fi
 
+# what the cache has of a module, cut short, with a byte that is another, or
+# empty, is as if it were not there
+for damage in 'head -c 300 "$f" > "$f.new"' '{ head -c 200 "$f"; printf "\377\376"; tail -c +203 "$f"; } > "$f.new"' ': > "$f.new"'; do
+  find "$out/above/cache" -name '*.hgi' | while read -r f; do eval "$damage"; mv "$f.new" "$f"; done
+  rm -rf "$out/above/cache/programs"
+  above
+done > "$out/above/damaged"
+if [ "$(cut -d, -f1 "$out/above/damaged" | tr '\n' ' ')" == "22 22 22 " ]; then
+  echo "ok   what is damaged in the cache is made again"
+else
+  echo "FAIL with a damaged cache:"; cat "$out/above/damaged"; failures=1
+fi
+
 # hago api: a module of the library, one of the program, a name with its
 # module and one without, one that its module takes from the Prelude, and one
 # that is nowhere
