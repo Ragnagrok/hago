@@ -2547,6 +2547,13 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       whichever processor is free. The Go is the same to the byte. `hago check` of the gift cards after a change went
       from 1.65 s to 0.65, `hago run` from 5.5 to 4.15 after one of `Domain`, and from 7.7 to 6.1 after one of `Server`. A program of
       five lines is checked in 0.02 s and 39 MB, and not in 0.08 and 160.
+- [x] **A function used at few types has no type parameters** (2026-12-29), in `Hago.Concrete`. Go compiles a generic function
+      again in each package that uses it, and of the 421 that the gift cards had, 222 were used at one type in the whole
+      program: a query in a transaction of any failure, say. Those are written at that type, and one used at up to three is a
+      function for each. What `hago run` builds of the library for one module alone is a package apart from that
+      module's too, so a change in it leaves it as it was. After one of `Server`, which was 2.1 MB of Go to compile again and
+      is now 0.4, `hago run` went from 6.1 s to 4.3, and Go's part of it from 3.0 to 1.2. `hago build` takes the same,
+      and programs run as fast.
 
 ## How to check
 

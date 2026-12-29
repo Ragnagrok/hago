@@ -105,8 +105,10 @@ Hago in few turns:
 | `src/Hago/Inline.hs` | small functions copied into the code that calls them |
 | `src/Hago/Tail.hs` | `&&` and `\|\|` that end in a recursive call as `if`s, and polymorphic recursion found |
 | `src/Hago/Lift.hs` | local functions that are only called, moved to the top |
+| `src/Hago/Concrete.hs` | functions used at few types, written at those |
 | `src/Hago/CodeGen.hs` | Go generation |
 | `src/Hago/Cache.hs` | separate compilation: what each module gives, kept on disk |
+| `src/Hago/Store.hs` | how the cache writes a module |
 | `src/Hago/Driver.hs` | finding modules, compiling each, then the whole program |
 | `src/Hago/Files.hs` | `foreign import go embed`: which files a program has inside, and writing them in its Go |
 | `src/Hago/Doc.hs` | `hago doc`: the library's reference, from the type checker and the comments |

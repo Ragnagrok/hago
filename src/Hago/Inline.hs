@@ -34,12 +34,9 @@ module Hago.Inline (inlineSmall, knownByName) where
 
 import Control.Monad (when)
 import Control.Monad.State
-import Data.Data (Data, gmapT)
 import Data.Graph (flattenSCCs, stronglyConnComp)
 import qualified Data.Map as M
 import qualified Data.Set as S
-import Data.Type.Equality ((:~:) (..))
-import Data.Typeable (eqT)
 import Hago.Core
 import Hago.Parallel (sideBySide)
 import Hago.Syntax (Name)
@@ -269,7 +266,7 @@ app ret d f as0 = case f of
             absorb qs body = case body of
               CLam rs _ inner | length as >= length qs + length rs -> absorb (qs ++ rs) inner
               _ -> (qs, body)
-        (ps', b') <- lamParts <$> freshen (outermostT (substTV s) (CLam ps tUnit b))
+        (ps', b') <- lamParts <$> freshen (overTypes (substTV s) (CLam ps tUnit b))
         let (now, later) = splitAt (length ps') as
         r <- bindArgs (zip ps' now) b'
         case r of
@@ -388,7 +385,7 @@ specialiseOn tb ts j a = do
     Just name -> pure (Just (name, t'))
     Nothing
       | made >= 4 -> pure Nothing
-      | CLam ps r inner0 <- outermostT (substTV sub) (tbBody tb) -> do
+      | CLam ps r inner0 <- overTypes (substTV sub) (tbBody tb) -> do
           -- a local function inside may call its own parameters by the
           -- same names (_arg0): made new, they are not taken for this one's
           inner <- freshen inner0
@@ -603,13 +600,3 @@ freshen = renameBinders fresh
       n <- gets sNext
       modify (\s -> s {sNext = n + 1})
       pure (takeWhile (/= '#') x ++ "#" ++ show n)
-
--- | Applies f to every outermost type, without looking inside the result.
-outermostT :: forall a. Data a => (Type -> Type) -> a -> a
-outermostT f = go
-  where
-    go :: forall b. Data b => b -> b
-    go x = case eqT @b @Type of
-      Just Refl -> f x
-      Nothing | Just Refl <- eqT @b @String -> x
-              | otherwise -> gmapT go x

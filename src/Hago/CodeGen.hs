@@ -652,15 +652,18 @@ hkInstances :: Program -> [(Name, [Type])]
 hkInstances prog = go S.empty (concat (sideBySide (map (once . concatMap found) typesOf)))
   where
     sub = progSubst prog
+    -- those of each data type, looked for once
+    positionsOf = M.mapWithKey (\c _ -> hkPositions prog c) (progData prog)
+    positions c = M.findWithDefault [] c positionsOf
     -- each one's, the first of those that are the same
     once xs = let ys = nubOrd xs in length ys `seq` ys
     typesOf = [tbType b : exprTypes (tbBody b) | b <- progBinds prog]
       -- and the fields of the other data types, which may be all that uses one
-      ++ [[t | (c, di) <- M.toList (progData prog), null (hkPositions prog c), k <- diCons di, Just ci <- [M.lookup k (progCons prog)], (_, t) <- ciFields ci]]
+      ++ [[t | (c, di) <- M.toList (progData prog), null (positions c), k <- diCons di, Just ci <- [M.lookup k (progCons prog)], (_, t) <- ciFields ci]]
     found t = case zonk sub t of
       TCon c ts
-        | not (null (hkPositions prog c)), Just di <- M.lookup c (progData prog), length ts == length (diParams di) ->
-            (c, fst (canonArgs prog [x | (i, x) <- zip [0 :: Int ..] ts, i `elem` hkPositions prog c])) : concatMap found ts
+        | not (null (positions c)), Just di <- M.lookup c (progData prog), length ts == length (diParams di) ->
+            (c, fst (canonArgs prog [x | (i, x) <- zip [0 :: Int ..] ts, i `elem` positions c])) : concatMap found ts
         | otherwise -> concatMap found ts
       TFun a b -> found a ++ found b
       TApp f x -> found f ++ found x

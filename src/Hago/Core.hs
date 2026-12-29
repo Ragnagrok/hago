@@ -21,6 +21,8 @@ import Data.Typeable (Typeable, eqT)
 import qualified Data.IntMap as IM
 import qualified Data.Map as M
 import qualified Data.Set as S
+import Data.Containers.ListUtils (nubOrd)
+import Hago.Parallel (sideBySide)
 import Hago.Syntax (Lit (..), Loc, Name, tupleArity)
 
 data Type
@@ -802,9 +804,9 @@ patBinders = \case
 reachableFromMain :: Program -> Program
 reachableFromMain prog = prog {progBinds = filter ((`S.member` live) . tbName) (progBinds prog)}
   where
-    byName = M.fromList [(tbName b, b) | b <- progBinds prog]
+    byName = M.fromList (zip (map tbName (progBinds prog)) (sideBySide [length rs `seq` rs | b <- progBinds prog, let rs = refs b]))
     refs b =
-      let rs = coreRefs (tbBody b)
+      let rs = nubOrd (coreRefs (tbBody b))
           -- a copy of a producer is read as the producer given its function
           -- where its list is folded, so both are kept with it
           originals = concat [cpOf c : coreRefs (cpArg c) | r <- rs, Just c <- [M.lookup r (progCopies prog)]]
@@ -814,5 +816,5 @@ reachableFromMain prog = prog {progBinds = filter ((`S.member` live) . tbName) (
       [] -> seen
       n : rest
         | S.member n seen -> go seen rest
-        | Just b <- M.lookup n byName -> go (S.insert n seen) (refs b ++ rest)
+        | Just rs <- M.lookup n byName -> go (S.insert n seen) (rs ++ rest)
         | otherwise -> go seen rest

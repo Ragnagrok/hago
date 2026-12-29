@@ -235,7 +235,7 @@ A big one, whose Go is of half a megabyte or more without the runtime, `hago run
 build in parts, a package for the types and one for each module, and Go compiles again only those
 that changed: the gift cards of
 [Líf](https://github.com/Ragnagrok/lif/tree/main/examples/giftcards), 9,400 lines whose Go is of
-fifteen megabytes, run 6 s after a change of a module, and built as one take 17 s. What it loses is
+fifteen megabytes, run 4 s after a change of a module, and built as one take 16 s. What it loses is
 that Go copies no function of one part into another, nor uses a profile: most of the programs of
 [`bench/`](https://github.com/Ragnagrok/hago/tree/main/bench), built so, take up to a fifth
 more time, and the worst 80% more. One that takes a profile of itself is built as one, as is

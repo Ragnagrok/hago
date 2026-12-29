@@ -94,8 +94,10 @@ partsOf prefix ps =
       _ -> reverse (takeWhile (`notElem` ("/\"" :: String)) (drop 1 (reverse (filter (/= ' ') i))))
 
     -- the part each definition is in: that of its module; one of the
-    -- library that a single part uses, as what was made of a function for
-    -- its types, is in that one, so that a change there is of one part
+    -- library that a single module uses, as what was made of a function for
+    -- its types, is in another of that module's: a change there that needs
+    -- something else of the library is of those two parts, and most, which
+    -- do not, are of the module's own, often a tenth of both
     numbered = M.fromList (zip [0 :: Int ..] (piDefinitions ps))
     declared = M.fromList [(dcName d, (i, d)) | (i, df) <- M.toList numbered, d <- dfDecls df]
     scanned = M.fromDistinctAscList (zip [0 ..] (sideBySide [whole (exported False M.empty (dfText df)) | df <- piDefinitions ps]))
@@ -109,7 +111,7 @@ partsOf prefix ps =
     homeOf = M.mapWithKey home numbered
     home i df = case dfFile df of
       Just f | not (ofLibrary f) -> fileNames M.! f
-      other | Just (Just h) <- M.lookup i leadTo -> h
+      other | Just (Just h) <- M.lookup i leadTo -> "l" <> B.drop 1 h
             | otherwise -> maybe "generated" (fileNames M.!) other
     ofLibrary = isPrefixOf "<hago>/"
     -- the part whose definitions lead to each one of the library, if it is

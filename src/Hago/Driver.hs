@@ -37,6 +37,7 @@ import Hago.Eta (etaValues)
 import Hago.Specialize (endlessTypes, specialize)
 import Hago.Syntax
 import Hago.Typecheck (Checked (..), instanceText, overlappingHeads, programOf, typecheckModule)
+import Hago.Concrete (concrete)
 import Hago.Core (ClassInfo (..), ConInfo (..), Embed (..), everything, everywhere, Foreign (..), InstInfo (..), monoidTypes, Program (..), reachableFromMain, TopBind (..), Type (..))
 import Hago.TcMonad (InstHead (..), joinAnd)
 import System.Directory (canonicalizePath, doesFileExist, getCurrentDirectory, makeAbsolute)
@@ -732,7 +733,8 @@ generateLibrary lib optimise compiler lns file modules = do
     Just (_, True) -> mapM_ (\e -> Left (file ++ ": " ++ e)) (notForWasm prog)
     _ -> pure ()
   let passes = if optimise then floatStatics . liftLocals . inlineSmall . etaValues else uniqueBinders
-  pure (goSource (generate lib optimise (compiler /= Go) (runtimeFor compiler) lns (reachableFromMain (tailBools (passes (eraseNewtypes prog))))))
+      written = if optimise then concrete else id
+  pure (goSource (generate lib optimise (compiler /= Go) (runtimeFor compiler) lns (written (reachableFromMain (tailBools (passes (eraseNewtypes prog)))))))
   where
     goSource (text, files, pieces) = GoSource text files (if isJust lib || compiler /= Go then Nothing else Just pieces)
 
