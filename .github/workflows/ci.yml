@@ -1,5 +1,9 @@
 name: check
-on: [push, pull_request]
+on:
+  push:
+    # not a tag, whose commit was checked in its branch
+    branches: ["**"]
+  pull_request:
 jobs:
   check:
     name: ${{ matrix.name }}
