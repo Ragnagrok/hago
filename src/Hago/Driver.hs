@@ -891,11 +891,11 @@ quoteSource err = intercalate "\n\n" <$> mapM quote (splitErrors err)
 quoteIn :: String -> String -> String
 quoteIn src err = intercalate "\n\n" (map (quoteOne src) (splitErrors err))
 
--- | For a name that is not in scope and that the library has, where it is:
+-- | For a name that is not in scope, or that the module of an import has not, and that the library has, where it is:
 -- a common one of Haskell's is often in another module than the Prelude, and
 -- who writes the program, a person or a tool, need not look for it.
 inLibrary :: String -> String
-inLibrary headline = case mapMaybe (`after` headline) ["not in scope: ", "unknown type: "] of
+inLibrary headline = case mapMaybe (`after` headline) ["not in scope: ", "unknown type: ", " does not export "] of
   name : _ | Just instead <- lookup name haskellNames -> "\n\nHint: " ++ instead
   name : _ | all (\c -> isAlphaNum c || c `elem` "_'") name, m : others <- sortOn far (modulesWith name) ->
     "\n\nHint: " ++ name ++ " is in " ++ m ++ (if null others then "" else ", and in " ++ joinAnd (take 3 others)) ++ ":\n\n    import " ++ m ++ " (" ++ name ++ ")"

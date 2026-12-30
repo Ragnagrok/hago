@@ -11,3 +11,7 @@
 *** Failed! Exception: the list is empty (after 1 test):
 []
 (seed 2026)
++++ OK, passed 10 tests.
+*** Failed! Falsified (after 1 test and 5 shrinks):
+100
+(seed 2026)

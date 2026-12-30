@@ -54,6 +54,14 @@ prop_head xs = headOf xs == headOf xs
       y : _ -> y
       [] -> error "the list is empty"
 
+-- Of four things at once; and ten tests are enough.
+prop_four :: (Int, Bool, Char, [Int]) -> Property
+prop_four (a, b, c, d) = withMaxSuccess 10 ((d, (c, b), a) === (d, (c, b), a))
+
+-- Inside of forAll too, and it is shrunk as the others.
+prop_fewFail :: Property
+prop_fewFail = forAllShrink (choose (0, 1000)) shrink (\n -> withMaxSuccess 20 (n < (100 :: Int)))
+
 args :: Args
 args = stdArgs { replay = Just 2026 }
 
@@ -68,3 +76,5 @@ main = do
   quickCheckWith args prop_smallSquares
   quickCheckWith args prop_average
   quickCheckWith args prop_head
+  quickCheckWith args prop_four
+  quickCheckWith args prop_fewFail

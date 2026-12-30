@@ -1,0 +1,7 @@
+-- expects: Hint: encodeUtf8 is in Data.ByteString
+module Main where
+
+import Data.Char (encodeUtf8)
+
+main :: IO ()
+main = print (encodeUtf8 "a")

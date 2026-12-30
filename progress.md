@@ -2582,6 +2582,9 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       costs the same, and with 64 some 15% more.
 - [x] **A field may say its module between braces** (2026-12-30), `Http.defaultSettings {Http.maxBody = 5}`, as in Haskell: an agent
       that had never seen Líf wrote it so, and was told that Settings had no field Http.maxBody.
+- [x] **`withMaxSuccess`, and four values at once, in `Test.QuickCheck`** (2026-12-30): a property over a database makes one for each
+      test, and a hundred are too many. How many are enough goes with what the test gives (`Times`, in `Rose`), so it may be inside of
+      `forAll`. And an import of a name that is in another module of the library says which, as one that is in no import does.
 
 ## How to check
 

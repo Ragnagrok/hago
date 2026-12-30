@@ -283,6 +283,12 @@ tried after a failure. If it fails, with an error, the property does not
 hold. The arguments of a property it gives are not shrunk, since the
 action would not run again for them: take them outside.
 
+```haskell
+withMaxSuccess :: Testable p => Int -> p -> Property
+```
+
+As many tests as these are enough, and not a hundred: for a property that takes long, as one with a database.
+
 ## Running them
 
 ```haskell
@@ -337,6 +343,7 @@ does not hold: a test suite.
 instance Arbitrary ()
 instance (Arbitrary a, Arbitrary b) => Arbitrary (a, b)
 instance (Arbitrary a, Arbitrary b, Arbitrary c) => Arbitrary (a, b, c)
+instance (Arbitrary a, Arbitrary b, Arbitrary c, Arbitrary d) => Arbitrary (a, b, c, d)
 instance Arbitrary Bool
 instance Arbitrary Char
 instance Arbitrary Double

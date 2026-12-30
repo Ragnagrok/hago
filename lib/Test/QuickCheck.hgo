@@ -28,7 +28,7 @@ module Test.QuickCheck
   , listOf, listOf1, vectorOf, suchThat
   , Arbitrary (..), shrinkIntegral, shrinkList
   , Positive (..), NonNegative (..), NonZero (..), NonEmptyList (..)
-  , Property, Testable (..), forAll, forAllShrink, (==>), (===), (=/=), (.&&.), (.||.), conjoin, counterexample, ioProperty
+  , Property, Testable (..), forAll, forAllShrink, (==>), (===), (=/=), (.&&.), (.||.), conjoin, counterexample, ioProperty, withMaxSuccess
   , Args (..), stdArgs, Result (..), isSuccess
   , quickCheck, quickCheckWith, quickCheckResult, quickCheckWithResult, runTests
   ) where
@@ -226,6 +226,10 @@ instance (Arbitrary a, Arbitrary b, Arbitrary c) => Arbitrary (a, b, c) where
   shrink (a, b, c) =
     [(a', b, c) | a' <- shrink a] ++ [(a, b', c) | b' <- shrink b] ++ [(a, b, c') | c' <- shrink c]
 
+instance (Arbitrary a, Arbitrary b, Arbitrary c, Arbitrary d) => Arbitrary (a, b, c, d) where
+  arbitrary = (,,,) <$> arbitrary <*> arbitrary <*> arbitrary <*> arbitrary
+  shrink (a, b, c, d) = [(a', b', c', d') | ((a', b'), (c', d')) <- shrink ((a, b), (c, d))]
+
 -- Arguments that only have some of a type's values, as in Haskell's
 -- QuickCheck: a property of a (Positive n) is tested with an n above 0.
 newtype Positive a = Positive {getPositive :: a}
@@ -310,6 +314,7 @@ notesOf (Outcome _ _ _ ns) = ns
 -- A test, and the tests of the smaller arguments to try if it fails, made
 -- when they are looked at.
 data Rose = Rose Outcome (Lazy [Rose])
+  | Times Int Rose -- with how many tests are enough
 
 newtype Property = Property (Gen Rose)
 
@@ -346,8 +351,13 @@ forAllShrink gen shr f = Property (Gen (\n g -> let (g1, g2) = split g in tree n
     -- arguments come from the same generator g, so they stay as they were
     tree n g x =
       let inner = protect (runProperty (property (f x)) n g)
-       in Rose (withArg (show x) (rootOf inner))
-            (map (tree n g) (shr x) ++ map (mapRose (withArg (show x))) (childrenOf inner))
+       in asMany inner (Rose (withArg (show x) (rootOf inner))
+            (map (tree n g) (shr x) ++ map (mapRose (withArg (show x))) (childrenOf inner)))
+
+-- As many are enough of what was made of a test as of it.
+asMany :: Rose -> Rose -> Rose
+asMany (Times n _) t = Times n t
+asMany _ t = t
 
 -- A property that fails, as a test that does not hold.
 protect :: Lazy Rose -> Rose
@@ -357,9 +367,11 @@ protect r = case tryValue r of
 
 rootOf :: Rose -> Outcome
 rootOf (Rose o _) = o
+rootOf (Times _ t) = rootOf t
 
 childrenOf :: Rose -> [Rose]
 childrenOf (Rose _ cs) = cs
+childrenOf (Times _ t) = childrenOf t
 
 withArg :: Lazy String -> Outcome -> Outcome
 withArg a o = Outcome (verdictOf o) True (a : argsOf o) (notesOf o)
@@ -367,6 +379,7 @@ withArg a o = Outcome (verdictOf o) True (a : argsOf o) (notesOf o)
 -- The children are read inside Rose's lazy field, so that they are made
 -- only if they are looked at.
 mapRose :: (Outcome -> Outcome) -> Rose -> Rose
+mapRose f (Times n t) = Times n (mapRose f t)
 mapRose f t = Rose (f (rootOf t)) (map (mapRose f) (childrenOf t))
 
 -- The property, tested only where the condition holds: the others are
@@ -415,7 +428,7 @@ both a b = case verdictOf (rootOf a) of
     _ -> Rose (rootOf b) (map (\b' -> both a b') (childrenOf b))
   _ -> Rose (rootOf a) (map (\a' -> both a' b) (childrenOf a))
   where
-    varies (Rose (Outcome _ v _ _) _) = v
+    varies t = let Outcome _ v _ _ = rootOf t in v
 
 -- The property, with a line to show when it fails.
 counterexample :: Testable p => Lazy String -> p -> Property
@@ -441,7 +454,11 @@ addNote note (Outcome v varies as ns) = Outcome v varies as (ns ++ [note])
 -- hold. The arguments of a property it gives are not shrunk, since the
 -- action would not run again for them: take them outside.
 ioProperty :: Testable p => Lazy (IO p) -> Property
-ioProperty action = Property (Gen (\n g -> Rose (rootOf (protect (runProperty (property (primRunIO action)) n g))) []))
+ioProperty action = Property (Gen (\n g -> let t = protect (runProperty (property (primRunIO action)) n g) in asMany t (Rose (rootOf t) [])))
+
+-- As many tests as these are enough, and not a hundred: for a property that takes long, as one with a database.
+withMaxSuccess :: Testable p => Int -> p -> Property
+withMaxSuccess most p = let Property g = property p in Property (fmap (Times (max 1 most)) g)
 
 -- Running them ----------------------------------------------------------------------------
 
@@ -508,20 +525,21 @@ check args p = do
   seed <- case args.replay of
     Just s -> pure s
     Nothing -> randomRIO (0, 1000000000)
-  pure (loop seed 0 0 (mkStdGen seed))
+  pure (loop args.maxSuccess seed 0 0 (mkStdGen seed))
   where
-    loop seed passed discarded g
-      | passed >= args.maxSuccess = held passed discarded
-      | discarded >= 10 * args.maxSuccess = gaveUp passed discarded
+    loop most seed passed discarded g
+      | passed >= most = held passed discarded
+      | discarded >= 10 * most = gaveUp passed discarded
       | otherwise =
           let (g1, g2) = split g
-              size = min args.maxSize (div (passed * args.maxSize) (max 1 args.maxSuccess) + div discarded 10)
+              size = min args.maxSize (div (passed * args.maxSize) (max 1 most) + div discarded 10)
               t = protect (runProperty p size g1)
+              most' = case t of { Times n _ -> n; _ -> most }
            in case rootOf t of
                 Outcome Pass varies _ _ ->
-                  if varies then loop seed (passed + 1) discarded g2 else held (passed + 1) discarded
+                  if varies then loop most' seed (passed + 1) discarded g2 else held (passed + 1) discarded
                 Outcome Discard varies _ _ ->
-                  if varies then loop seed passed (discarded + 1) g2 else gaveUp passed (discarded + 1)
+                  if varies then loop most' seed passed (discarded + 1) g2 else gaveUp passed (discarded + 1)
                 _ ->
                   let (shrinks, Outcome v _ as ns) = smallest args.maxShrinks 0 t
                    in Failure (passed + 1) (unlines (failure v (passed + 1) shrinks : as ++ ns) ++ "(seed " ++ show seed ++ ")")
