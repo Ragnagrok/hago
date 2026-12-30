@@ -616,6 +616,12 @@ if output=$(cd "$tests" && eval "\"\$hago\" $repeated" 2>&1) || [ "$output" != "
 else
   echo "ok   hago test repeats a failure as it says"
 fi
+# one that dies with more to say than a pipe holds: it waited for somebody to read it
+if output=$(cd "$tests" && GOTRACEBACK=all timeout 60 "$hago" test -run EndsTest.overflows EndsTest.hgo 2>&1) || ! [[ $output == *"with status 2"* ]]; then
+  echo "FAIL hago test of a program that dies with a long trace gave:"; echo "$output" | head -20; failures=1
+else
+  echo "ok   hago test ends with a program that dies with a long trace"
+fi
 if output=$(GOPROXY=off "$hago" test -tests 20 -run 'side|circle' packages/shapes 2>&1) && [ "$output" == $'ok   ShapesTest.sides    20 tests\nok   ShapesTest.circle   1 test\n2 passed' ]; then
   echo "ok   hago test packages/shapes"
 else

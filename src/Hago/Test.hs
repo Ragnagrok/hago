@@ -448,11 +448,14 @@ withoutTrace :: (FilePath -> FilePath) -> [String] -> [String]
 withoutTrace shown = \case
   l : rest
     | any (`isPrefixOf` l) ["runtime: goroutine stack exceeds", "runtime: sp=0x", "stack=[0x"] -> withoutTrace shown rest
-    | "fatal error: " `isPrefixOf` l, (before, trace@(_ : _)) <- break isTrace rest, all null before -> l : take 1 (concatMap place trace)
+    | "fatal error: " `isPrefixOf` l, (before, trace@(_ : _)) <- break isTrace rest, all null before -> l : take 1 (concatMap place trace) ++ toTheEnd trace
     | Just at <- stripPrefix "  at " l, ".hgo:" `isInfixOf` at -> ("  at " ++ shown at) : withoutTrace shown rest
     | otherwise -> l : withoutTrace shown rest
   [] -> []
   where
+    -- nothing of it, but read: who writes it waits, for ever, if nobody does and the pipe has no room for it all, as those
+    -- of who has many open do not
+    toTheEnd trace = length trace `seq` []
     isTrace l = "goroutine " `isPrefixOf` l || "runtime stack:" `isPrefixOf` l
     place l
       | ".hgo:" `isInfixOf` l, not ("<hago>" `isInfixOf` l) = ["  at " ++ shown (takeWhile (/= ' ') (dropWhile (`elem` " \t") l))]

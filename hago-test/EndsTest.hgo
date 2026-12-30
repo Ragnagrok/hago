@@ -24,8 +24,8 @@ exitsWell n = ioProperty (if n > 5 then exitSuccess else pure (n <= 5))
 deep :: Int -> Int
 deep n = if n < 0 then 0 else 1 + deep (n + 1)
 
-overflows :: Property
-overflows = deep 0 === 0
+overflows :: Property -- beside so many threads that what Go says of them, if asked, is more than a pipe holds
+overflows = ioProperty (newEmptyMVar >>= \v -> mapM_ (\_ -> forkIO (takeMVar v)) [1 .. 1000 :: Int] >> pure (deep 0 === 0))
 
 thread :: Property
 thread = ioProperty $ do
