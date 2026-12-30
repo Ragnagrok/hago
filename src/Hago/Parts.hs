@@ -53,13 +53,12 @@ data Definition = Definition
 data Decl = Decl { dcName :: B.ByteString, dcGeneric :: Bool, dcHead :: B.ByteString }
 
 -- | A declaration of the text of one, whose first line is all but the body.
-declOf :: String -> Decl
-declOf text = Decl (utf8 name) (take 1 rest == "[") (utf8 (if kind == "func" then dropBrace l else l))
+declOf :: B.ByteString -> Decl
+declOf text = Decl name (B.take 1 rest == "[") (if kind == "func" then B.dropEnd 2 l else l)
   where
-    l = takeWhile (/= '\n') text
-    (kind, afterKind) = break (== ' ') l
-    (name, rest) = break (`elem` ("[( " :: String)) (drop 1 afterKind)
-    dropBrace = reverse . drop 2 . reverse
+    l = B.takeWhile (/= '\n') text
+    (kind, afterKind) = B.break (== ' ') l
+    (name, rest) = B.break (`elem` ("[( " :: String)) (B.drop 1 afterKind)
 
 utf8 :: String -> B.ByteString
 utf8 = BL.toStrict . BB.toLazyByteString . BB.stringUtf8
@@ -151,7 +150,8 @@ partsOf prefix ps =
     part h is =
       let own = [(t, ws) | i <- is, not (generic i), let (t, ws) = scanned M.! i]
           begun = [("func " <> n <> "() {\n" <> B.concat (map fst ts) <> "}\n", S.unions (map snd ts)) | (h', n, ts) <- segments, h' == h]
-       in (B.unpack h ++ "/part.go", package h [] (B.concat (map fst (own ++ begun)), S.unions (map snd (own ++ begun))))
+          text = package h [] (B.concat (map fst (own ++ begun)), S.unions (map snd (own ++ begun)))
+       in text `seq` (B.unpack h ++ "/part.go", text)
     generic i = any dcGeneric (dfDecls (numbered M.! i))
 
     -- a package's text, with what it uses of the others declared

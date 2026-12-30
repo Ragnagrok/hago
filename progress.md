@@ -2564,6 +2564,17 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       The Go is the same to the byte. Another type for names, with its number inside, was estimated and not made: what
       names still take is an eighth of `hago run` and a fifth of `hago check`, which it could cut to a third at best, for a
       change in every file.
+- [x] **The passes over a whole program use the processors that are free** (2026-12-29), and the Go is the same to the byte.
+      A profile by time said that `hago run` of the gift cards waited for passes done on one processor, and that half of what
+      it took to write the Go was to put the kept pieces back as Strings. Now a long piece is a `Text` from where it is kept,
+      and what is joined is bytes. A definition is inlined and lifted apart from the others: `inlineSmall` waits for another
+      only for what it needs to know of it, or for the copies made before (`Made`), and `Hago.Specialize` has a queue that
+      does not copy itself. The packages are really written side by side, which they were not, as only a pair was
+      computed; and the cache is written while the compiler goes on (`writesDone`). After a change of `Domain`, `hago run`
+      takes 2.8 s and not 3.9, 3.2 and not 4.15 with four processors, and 1.0 GB at most and not 1.4; `hago check`, 0.47 and
+      not 0.62. After one of `Server`, 3.1 and not 4.0, and 0.48 and not 0.54. Other flags for GHC's runtime gained 4% at
+      best, some of them for a third more memory, and are as they were. What is left on one processor is `Hago.Specialize`, and
+      in `Hago.Inline` the definitions that need a copy of a function, each of which waits for those before it.
 
 ## How to check
 

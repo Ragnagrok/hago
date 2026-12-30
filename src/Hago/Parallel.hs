@@ -4,13 +4,15 @@ module Hago.Parallel (sideBySide, manyProcessors) where
 import GHC.Conc (getNumCapabilities, getNumProcessors, par, pseq, setNumCapabilities)
 
 -- | A list with its elements computed, each on whichever processor is free.
--- They go in groups, as there is room for some thousands of tasks and a
--- program has more definitions. An element is computed as far as seq does.
+-- They go in groups if they are many, as there is room for some thousands of
+-- tasks and a program has more definitions. An element is computed as far as
+-- seq does.
 sideBySide :: [a] -> [a]
 sideBySide xs = foldr par () groups `pseq` concat groups
   where
     groups = grouped xs
-    grouped ys = case splitAt 16 ys of
+    size = 1 + length xs `div` 512
+    grouped ys = case splitAt size ys of
       ([], _) -> []
       (g, rest) -> foldr seq g g : grouped rest
 

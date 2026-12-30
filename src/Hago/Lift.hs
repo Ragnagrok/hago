@@ -28,13 +28,15 @@
 module Hago.Lift (liftLocals, floatStatics, uniqueBinders) where
 
 import Control.Monad (foldM, forM, forM_)
-import Control.Monad.State
+import Control.Monad.State.Strict
 import Data.Graph (flattenSCC, stronglyConnComp)
 import Data.List (nub)
 import qualified Data.Map as M
+import Data.Maybe (isJust)
 import qualified Data.Set as S
 import Hago.Core
 import qualified Hago.Names as N
+import Hago.Parallel (sideBySide)
 import Hago.Syntax (Name)
 import Hago.Typecheck (primSchemes)
 
@@ -57,9 +59,18 @@ uniqueBinders prog = prog {progBinds = [tb {tbBody = evalState (renameBinders fr
       put (n + 1)
       pure (takeWhile (`notElem` "#%") x ++ "#" ++ show n)
 
+-- | Each definition is done apart from the others, on whichever processor is
+-- free. The names of what each moves begin with its own, so that they are
+-- the same as those of another only by chance (f' with a local g, and f with
+-- a local 'g): then they are done one after the other, each with the names
+-- of those before.
 liftLocals :: Program -> Program
-liftLocals prog = prog {progBinds = concat (evalState (mapM top (progBinds prog)) s0)}
+liftLocals prog
+  | S.size (S.fromList moved) == length moved = prog {progBinds = concat apart}
+  | otherwise = prog {progBinds = concat (evalState (mapM top (progBinds prog)) s0)}
   where
+    apart = sideBySide [sum (map (length . coreRefs . tbBody) bs) `seq` bs | tb <- progBinds prog, let bs = evalState (top tb) s0]
+    moved = [tbName b | bs <- apart, b <- drop 1 (reverse bs)]
     s0 = S 0 [] (N.set (map tbName (progBinds prog) ++ M.keys (progForeign prog) ++ M.keys primSchemes))
     top tb0 = do
       let tb = etaExpand prog tb0
@@ -243,9 +254,11 @@ widenWith prog tb takes = case tbBody tb of
 floatStatics :: Program -> Program
 floatStatics prog = prog {progBinds = reverse new ++ binds'}
   where
-    (binds', (_, new, _)) = runState (mapM top (progBinds prog)) (M.empty, [], error "floatStatics: no definition")
-    top tb
-      | tbArity tb == 0 = pure tb
+    (binds', (_, new, _)) = runState (mapM top (zip (progBinds prog) some)) (M.empty, [], error "floatStatics: no definition")
+    -- most definitions have none, which is seen on whichever processor is free
+    some = sideBySide [tbArity tb > 0 && any (isJust . staticType) (exprsIn (tbBody tb)) | tb <- progBinds prog]
+    top (tb, has)
+      | not has = pure tb
       | otherwise = modify (\(seen, acc, _) -> (seen, acc, (tb, 1))) >> (\b -> tb {tbBody = b}) <$> go (tbBody tb)
     go :: CExpr -> State (M.Map String Name, [TopBind], (TopBind, Int)) CExpr
     go e

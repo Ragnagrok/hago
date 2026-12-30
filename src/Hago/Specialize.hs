@@ -18,11 +18,13 @@
 module Hago.Specialize (specialize, endlessTypes, instMethodName, typeTag) where
 
 import Control.Monad
-import Control.Monad.State
+import Control.Monad.State.Strict
 import qualified Data.IntMap as IM
+import qualified Data.IntSet as IS
 import Data.List (intercalate, isPrefixOf, stripPrefix, tails)
 import qualified Data.Map as M
 import Data.Maybe (fromMaybe, isJust, listToMaybe)
+import qualified Data.Sequence as Q
 import qualified Data.Set as S
 import Hago.Core
 import Hago.Inline (knownByName)
@@ -32,7 +34,8 @@ import Hago.TcMonad (pretty)
 
 -- | Something compiled to a Go function or variable.
 data Ent = Ent
-  { eName :: Name
+  { eIndex :: Int       -- ^ its place among them all
+  , eName :: Name
   , eTParams :: [Name]
   , eDicts :: [(Name, Pred)]
   , eType :: Type
@@ -47,12 +50,12 @@ data Ent = Ent
 data Job = Job Ent Name (M.Map Name Type) (M.Map Name Dict) [Name] [(Name, Pred)]
 
 data SS = SS
-  { ssDone :: M.Map Name (M.Map ([Type], [Dict]) Name) -- ^ the copies there are of each, by what they are for
+  { ssDone :: IM.IntMap (M.Map ([Type], [Dict]) Name) -- ^ the copies there are of each, by its place, and by what they are for
   , ssUsed :: N.Table ()
-  , ssQueue :: [Job]
+  , ssQueue :: Q.Seq Job
   , ssOut :: [TopBind]
   , ssJobs :: Int
-  , ssPlain :: N.Table ()     -- ^ functions that need no copy, emitted or about to be
+  , ssPlain :: IS.IntSet     -- ^ the places of the functions that need no copy, emitted or about to be
   , ssPlainQueue :: [Ent]
   , ssPacked :: Packed       -- ^ the types each constructor that hides types holds somewhere
   }
@@ -165,13 +168,12 @@ specializeWith seed prog = do
   let sub = progSubst prog
       classes = progClasses prog
       instMap = N.table [(instId i, i) | i <- progInsts prog]
-      methodClass = N.table [(m, c) | (c, ci) <- M.toList classes, (m, _) <- clsMethods ci]
       -- every constraint is resolved at compile time
       isStatic :: Name -> Bool
       isStatic _ = True
-      topEnts = [Ent n ps ds (zonk sub t) ar b sh l [] [] | TopBind n ps ds t ar b sh l <- progBinds prog]
+      topEnts = [Ent 0 n ps ds (zonk sub t) ar b sh l [] [] | TopBind n ps ds t ar b sh l <- progBinds prog]
       instEnts =
-        [ Ent (instMethodName (instId inst) m) (instVars inst ++ own)
+        [ Ent 0 (instMethodName (instId inst) m) (instVars inst ++ own)
               [(dictName p, p) | p <- instCtx inst ++ mpreds] t (arrows t)
               (fromMaybe (missing m t) mbody) False (instLoc inst) [] []
         | inst <- progInsts prog
@@ -181,9 +183,12 @@ specializeWith seed prog = do
         , let own = drop (length (clsVars ci)) vs
         , let mpreds = drop 1 ps
         , let t = norm (substTV (M.fromList (zip (clsVars ci) (instHead inst))) (zonk sub mt)) ]
-      allEnts = [e {eCopied = hkParams e, eHigher = higher e} | e <- topEnts ++ instEnts]
-      ents = N.table [(eName e, e) | e <- allEnts]
-      ent x = fromMaybe (error ("no definition of " ++ x)) (N.at x ents)
+      allEnts = [e {eIndex = i, eCopied = hkParams e, eHigher = higher e} | (i, e) <- zip [0 ..] (topEnts ++ instEnts)]
+      -- what each name is, all looked up at once, as it is for each name of
+      -- the program: a definition here, or a method and its class
+      meanings = N.table ([(eName e, Right e) | e <- allEnts] ++ [(m, Left c) | (c, ci) <- M.toList classes, (m, _) <- clsMethods ci])
+      entOf x = N.at x meanings >>= either (const Nothing) Just
+      ent x = fromMaybe (error ("no definition of " ++ x)) (entOf x)
       higher e = [v | v <- eTParams e, v `elem` headVars (eType e) || v `elem` dataHkVars (progData prog) (eType e)]
       hkParams e
         | eName e `elem` knownByName = needed
@@ -213,11 +218,11 @@ specializeWith seed prog = do
           flows = [(eName e, v, to) | e <- generic, CVar x ref _ <- exprsIn (eBody e), (t, to) <- given e x ref, v <- tyVarsOf (zonk sub t)]
           given e x = \case
             Inst ts _
-              | Just g <- N.at x ents -> zip ts (map ((,) x) (eTParams g))
+              | Just (Right g) <- N.at x meanings -> zip ts (map ((,) x) (eTParams g))
               -- a method: its own type parameters, in every instance
-              | Just c <- N.at x methodClass ->
+              | Just (Left c) <- N.at x meanings ->
                   [ (t, (eName g, p))
-                  | inst <- progInsts prog, instClass inst == c, Just g <- [N.at (instMethodName (instId inst) x) ents]
+                  | inst <- progInsts prog, instClass inst == c, Just g <- [entOf (instMethodName (instId inst) x)]
                   , (t, p) <- zip (drop (length (clsVars (classes M.! c))) ts) (drop (length (instVars inst)) (eTParams g)) ]
             Inst _ _ -> []
             SelfGroup -> [(TVar v, (x, v)) | v <- eTParams e]
@@ -289,14 +294,12 @@ specializeWith seed prog = do
                   -- a type of the call as it is written, for the error
                   -- where its copies would be without end
                   grown = listToMaybe [u | u <- map (zonk sub) ts, TVar v <- [u] ++ map TVar (tyVarsOf u), u /= TVar v]
-              case (N.at x methodClass, ds') of
-                (Just c, DInst i its subs : rest) ->
+              case (N.at x meanings, ds') of
+                (Just (Left c), DInst i its subs : rest) ->
                   useEnt grown (ent (instMethodName i x)) (its ++ drop (length (clsVars (classes M.! c))) ts') (subs ++ rest) t'
-                (Just c, _) | isStatic c -> lift (Left ("cannot resolve " ++ c ++ " for " ++ x ++ " in " ++ eName cur))
-                (Just _, _) -> pure (CVar x (Inst ts' ds') t')
-                (Nothing, _)
-                  | Just e <- N.at x ents -> useEnt grown e ts' ds' t'
-                  | otherwise -> pure (CVar x (Inst ts' ds') t')
+                (Just (Left c), _) | isStatic c -> lift (Left ("cannot resolve " ++ c ++ " for " ++ x ++ " in " ++ eName cur))
+                (Just (Right e), _) -> useEnt grown e ts' ds' t'
+                _ -> pure (CVar x (Inst ts' ds') t')
         CCon k ts t
           -- a value of a constructor that hides types: the constructor of
           -- the types it holds here
@@ -501,7 +504,7 @@ specializeWith seed prog = do
             when (any hasMeta (fst canon)) $
               lift (Left ("ambiguous type constructor in a call to " ++ x))
             done <- gets ssDone
-            name <- case M.lookup x done >>= M.lookup canon of
+            name <- case IM.lookup (eIndex e) done >>= M.lookup canon of
               Just n -> pure n
               Nothing -> do
                 used <- gets ssUsed
@@ -514,7 +517,7 @@ specializeWith seed prog = do
                       (M.fromList (zip [dn | ((dn, IsIn c _), _) <- dpairs, isStatic c] (snd canon)))
                       [p | (p, _) <- reverse extraT]
                       [(p, pr) | (p, pr, _) <- reverse extraD]
-                modify (\s -> s {ssDone = M.insertWith M.union x (M.singleton canon n) (ssDone s), ssUsed = N.add n () (ssUsed s), ssQueue = ssQueue s ++ [job]})
+                modify (\s -> s {ssDone = IM.insertWith M.union (eIndex e) (M.singleton canon n) (ssDone s), ssUsed = N.add n () (ssUsed s), ssQueue = ssQueue s Q.|> job})
                 pure n
             pure (CVar name (Inst (restT ++ actualT) (runtimeD ++ actualD)) t)
 
@@ -568,8 +571,8 @@ specializeWith seed prog = do
       -- only what main reaches is emitted
       needPlain e = do
         seen <- gets ssPlain
-        unless (N.has (eName e) seen) $
-          modify (\s -> s {ssPlain = N.add (eName e) () (ssPlain s), ssPlainQueue = e : ssPlainQueue s})
+        unless (IS.member (eIndex e) seen) $
+          modify (\s -> s {ssPlain = IS.insert (eIndex e) (ssPlain s), ssPlainQueue = e : ssPlainQueue s})
 
       drain = do
         pq <- gets ssPlainQueue
@@ -581,8 +584,8 @@ specializeWith seed prog = do
           [] -> do
             q <- gets ssQueue
             case q of
-              [] -> pure ()
-              (j : rest) -> do
+              Q.Empty -> pure ()
+              j Q.:<| rest -> do
                 n <- gets ssJobs
                 when (n > 5000) $ case j of
                   Job e _ _ _ _ _ -> lift (Left (endlessTypes (eName e) (eLoc e) Nothing))
@@ -591,19 +594,19 @@ specializeWith seed prog = do
                 drain
 
       -- main, and append, which code generation calls for ++ on lists
-      roots = [e | r <- ["main", "append"], Just e <- [N.at r ents], not (isTemplate e)]
+      roots = [e | r <- ["main", "append"], Just e <- [entOf r], not (isTemplate e)]
 
       -- main's type may have a variable nothing fixes (main = ... >> error
       -- "..." is IO b), which makes it a template: its copy at (), as
       -- everywhere else, is the main that runs
-      mainAtUnit = case N.at "main" ents of
+      mainAtUnit = case entOf "main" of
         Just e | isTemplate e ->
-          modify (\s -> s {ssUsed = N.add "main" () (ssUsed s), ssQueue = ssQueue s ++ [Job e "main" (M.fromList [(v, tUnit) | v <- eTParams e]) M.empty [] []]})
+          modify (\s -> s {ssUsed = N.add "main" () (ssUsed s), ssQueue = ssQueue s Q.|> Job e "main" (M.fromList [(v, tUnit) | v <- eTParams e]) M.empty [] []})
         _ -> pure ()
 
   final <- execStateT
     (mapM_ needPlain roots >> mainAtUnit >> drain)
-    (SS M.empty (N.set (map eName allEnts)) [] [] 0 (N.set []) [] seed)
+    (SS IM.empty (N.set (map eName allEnts)) Q.empty [] 0 IS.empty [] seed)
   pure
     ( prog
         { progBinds = reverse (ssOut final)

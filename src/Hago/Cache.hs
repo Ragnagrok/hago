@@ -9,14 +9,16 @@
 -- the interfaces of its imports. A module whose key has not changed is not renamed
 -- or type checked again; specialisation and code generation still see the
 -- whole program, as monomorphisation does in Rust.
-module Hago.Cache (Iface (..), interfaceOf, interfaceKey, moduleKey, contentKey, readIface, writeIface, trimCache, keptProgram, keepProgram, cacheDirectory, compilerStamp) where
+module Hago.Cache (Iface (..), interfaceOf, interfaceKey, moduleKey, contentKey, readIface, writeIface, writesDone, trimCache, keptProgram, keepProgram, cacheDirectory, compilerStamp) where
 
-import Control.Exception (IOException, bracketOnError, catch, try)
-import Control.Monad (filterM, forM, forM_, unless, when)
+import Control.Concurrent (MVar, forkIO, newEmptyMVar, putMVar, readMVar)
+import Control.Exception (IOException, bracketOnError, catch, finally, try)
+import Control.Monad (filterM, forM, forM_, unless, void, when)
 import Data.Bits (xor)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as B
 import Data.Char (ord)
+import Data.IORef (IORef, atomicModifyIORef', newIORef)
 import Data.List (isSuffixOf, sortOn)
 import qualified Data.Map as M
 import Data.Ord (Down (..))
@@ -34,6 +36,7 @@ import System.Directory (XdgDirectory (..), copyFile, createDirectoryIfMissing, 
 import System.Environment (getExecutablePath, lookupEnv)
 import System.FilePath ((<.>), (</>))
 import System.IO (hClose, openBinaryTempFile)
+import System.IO.Unsafe (unsafePerformIO)
 
 -- | What compiling a module gives the modules after it: its names, type
 -- synonyms and fixities, and its checked declarations.
@@ -115,13 +118,29 @@ readIface dir m key = do
 -- new build): with one temporary name for all, one truncated the file the
 -- other was writing and renaming, and a reader could decode the zeros left
 -- in it as an interface with things missing.
+--
+-- It is done while the compiler goes on: see 'writesDone'.
 writeIface :: FilePath -> Name -> String -> (String, Iface) -> IO ()
 writeIface dir m key iface = do
-  createDirectoryIfMissing True dir `catch` ignored
-  -- a cache that cannot be written only makes the next compilation slower
-  bracketOnError (openBinaryTempFile dir (m ++ "-" ++ key ++ ".tmp") >>= \(tmp, h) -> hClose h >> pure tmp) removeFile (\tmp -> do
-    B.writeFile tmp (toBytes iface)
-    renameFile tmp (ifacePath dir m key)) `catch` ignored
+  done <- newEmptyMVar
+  atomicModifyIORef' writing (\others -> (done : others, ()))
+  void (forkIO (write `finally` putMVar done ()))
+  where
+    write = do
+      createDirectoryIfMissing True dir `catch` ignored
+      -- a cache that cannot be written only makes the next compilation slower
+      bracketOnError (openBinaryTempFile dir (m ++ "-" ++ key ++ ".tmp") >>= \(tmp, h) -> hClose h >> pure tmp) removeFile (\tmp -> do
+        B.writeFile tmp (toBytes iface)
+        renameFile tmp (ifacePath dir m key)) `catch` ignored
+
+-- | Waits until nothing is being written in the cache: before hago ends, and
+-- before it reads what it may have written.
+writesDone :: IO ()
+writesDone = atomicModifyIORef' writing ((,) []) >>= mapM_ readMVar
+
+writing :: IORef [MVar ()]
+writing = unsafePerformIO (newIORef [])
+{-# NOINLINE writing #-}
 
 -- | Notes that a file of the cache was used, by its time, which is what
 -- 'trimCache' looks at: once a day is enough.

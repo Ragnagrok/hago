@@ -4,7 +4,7 @@ module Main (main) where
 
 import Hago.Diff (apiOf, packageModules, report, verdict)
 import Hago.Doc (documentLibrary, lookUp, signatures)
-import Hago.Cache (keepProgram, keptProgram)
+import Hago.Cache (keepProgram, keptProgram, writesDone)
 import Hago.Driver (Compiled (..), GoSource (..), SearchPath (..), checkFile, checkFiles, compileFile, interfacesOf, libraryInterfaces, moduleRoot, packageSearchPath, quoteSource, reportError, searchPath, writeGo)
 import Hago.Format (format)
 import Hago.GoModule (goBuildFast, goBuildParts, goModRoot, goPackageIn, importsOutside, modulePathOf, needsGoMod, tellOldGo)
@@ -64,7 +64,7 @@ usage = unlines
   , "Go packages outside Go's standard library needs one." ]
 
 main :: IO ()
-main = getArgs >>= \args -> case args of
+main = flip finally writesDone $ getArgs >>= \args -> case args of
   -- asked for: the usage on stdout, and success
   _ | wantsHelp args -> putStr usage
   -- an option no command has, which would be taken for a file

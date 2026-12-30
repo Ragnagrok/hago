@@ -811,11 +811,12 @@ specializeProgram file modules = do
 compileUnits :: [String] -> String -> Maybe FilePath -> [Unit] -> IO (Either String [(Name, String, Iface)])
 compileUnits loading stamp cache units = do
   mapM_ trimCache cache
+  writesDone
   when many manyProcessors
   results <- M.fromList <$> mapM (\(Unit _ name _ _) -> (,) name <$> newEmptyMVar) units
   forM_ units $ \unit@(Unit _ name _ _) -> forkIO (try (compile results unit) >>= putMVar (results M.! name))
   collect (reverse loading) [] [results M.! name | Unit _ name _ _ <- units]
-    -- none is left writing in the cache
+    -- none is left that will write in the cache
     <* mapM_ readMVar results
   where
     collect errors done = \case

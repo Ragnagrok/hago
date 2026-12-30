@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE ScopedTypeVariables #-}
@@ -6,7 +7,7 @@
 module Hago.CodeGen (generate, notForWasm, symbolPackage, Lines (..), noLines, Runtime (..), RuntimePart (..)) where
 
 import Control.Monad
-import Control.Monad.State
+import Control.Monad.State.Strict
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Builder as BB
 import qualified Data.ByteString.Char8 as BC
@@ -15,7 +16,7 @@ import Data.Char
 import Data.Functor.Identity (runIdentity)
 import Data.Graph (SCC (..), flattenSCCs, stronglyConnComp)
 import Data.Containers.ListUtils (nubOrd)
-import Data.List (find, intercalate, isPrefixOf, nub, sort, stripPrefix)
+import Data.List (find, intercalate, isPrefixOf, nub, stripPrefix)
 import qualified Data.IntMap as IM
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -87,27 +88,30 @@ varOf ctx x = maybe (N.at x (cxTops ctx)) Just (M.lookup x (cxVars ctx))
 -- the names for the next ones.
 -- gsKept: the Go of the long expressions, by the number that stands for each
 -- in what is around it (see 'keep').
-data GS = GS {gsNext :: Int, gsLoop :: Bool, gsJumped :: [(Int, Int)], gsHoisted :: [String], gsHoistNames :: [String], gsKept :: IM.IntMap String}
+data GS = GS {gsNext :: Int, gsLoop :: Bool, gsJumped :: [(Int, Int)], gsHoisted :: [String], gsHoistNames :: [String], gsKept :: IM.IntMap T.Text}
 
 -- | A long text by the number it is kept under, which 'whole' puts back: the
 -- Go of an expression goes inside that of the one around it, and that in
--- another's, and each would copy it again.
+-- another's, and each would copy it again. It is a Text from here on, a
+-- tenth of the size of the String.
 keep :: String -> Gen String
 keep s
   | null (drop 150 s) = pure s
   | otherwise = do
       n <- gets (IM.size . gsKept)
-      modify (\st -> st {gsKept = IM.insert n s (gsKept st)})
+      let !text = T.pack s
+      modify (\st -> st {gsKept = IM.insert n text (gsKept st)})
       pure ('\1' : show n ++ "\1")
 
--- | A text with those kept in it back in their places.
-whole :: IM.IntMap String -> String -> String
-whole kept text = go text ""
+-- | A text with those kept in it back in their places, in bytes.
+whole :: IM.IntMap T.Text -> String -> B.ByteString
+whole kept text = T.encodeUtf8 (T.concat (pieces (T.pack text) []))
   where
-    go s rest = case s of
-      [] -> rest
-      '\1' : more | (n, after) <- break (== '\1') more -> go (kept IM.! foldl (\i d -> 10 * i + digitToInt d) 0 n) (go (drop 1 after) rest)
-      c : more -> c : go more rest
+    pieces t rest = go (T.splitOn (T.singleton '\1') t)
+      where
+        go = \case
+          before : n : after -> before : pieces (kept IM.! T.foldl' (\i d -> 10 * i + digitToInt d) 0 n) (go after)
+          before -> before ++ rest
 
 -- | What the generation of a definition gives, and the functions it
 -- hoisted, in order. They are named after the definition, so that a change
@@ -212,17 +216,17 @@ generate lib optimise int64 runtime lns prog =
       ++ concurrentConsts ++ [rtCore runtime concurrent] ++ map rpSource parts ++ tupleDecls ++ dataDecls ++ hkDecls ++ foreignUses ++ filter (not . null) fileLists
     loopFns = loops ++ ploops ++ mainHoisted
     tops = map fst made'
-    starts = [s | (_, Just s) <- made'] ++ [(encoded cell, located (tbLoc b) ["_ = " ++ cell ++ ".force()"]) | b <- topBinds, S.member (tbName b) lazyValues, let cell = mangle (tbName b) ++ "__cell"]
+    starts = [s | (_, Just s) <- made'] ++ [(encoded cell, located (tbLoc b) [encoded ("_ = " ++ cell ++ ".force()")]) | b <- topBinds, S.member (tbName b) lazyValues, let cell = mangle (tbName b) ++ "__cell"]
     -- some statements or declarations, each line at its place in the source:
     -- a line directive in front of each, the first with the file. Go inlines
     -- across them, and keeps each position. The place is the one given, a
     -- definition's, until a mark says another.
-    located :: Maybe Loc -> [String] -> B.ByteString
+    located :: Maybe Loc -> [B.ByteString] -> B.ByteString
     located loc ls = BL.toStrict . BB.toLazyByteString $ case (loc, lineGenerated lns) of
       (Just (f, l, _), _) | Just p <- lineFile lns f -> directives p l True text
       (_, Just p) -> directives p (1 :: Int) True text
       _ -> mconcat [BB.byteString l <> BB.char7 '\n' | l <- BC.lines text, not (atLine `B.isPrefixOf` l)]
-      where text = encoded (unlines ls)
+      where text = BC.unlines ls
     atLine = BC.pack "\0line "
     directive = BC.pack "//go:"
     directives file line first text
@@ -253,8 +257,6 @@ generate lib optimise int64 runtime lns prog =
     -- Go's server
     written = grow (S.unions (consOf (map fType used) : sideBySide [consOf (tbType b : typesIn True (tbBody b) []) | b <- progBinds prog]))
     consOf = S.fromList . concatMap (typeCons . zonk (progSubst prog))
-    -- the types of the definitions, and then others
-    codeTypes others = foldr (\b rest -> tbType b : typesIn True (tbBody b) rest) others (progBinds prog)
     grow found =
       let more = S.fromList [c | n <- S.toList found, Just di <- [M.lookup n (progData prog)], k <- diCons di
                                 , Just ci <- [M.lookup k (progCons prog)], (_, t) <- ciFields ci, c <- typeCons (zonk (progSubst prog) t)]
@@ -361,10 +363,12 @@ generate lib optimise int64 runtime lns prog =
     tupleDecls =
       [ "type Tup" ++ show n ++ "[" ++ commas ["T" ++ show i | i <- [1 .. n]] ++ " any] struct{ "
           ++ intercalate "; " ["F" ++ show (i - 1) ++ " T" ++ show i | i <- [1 .. n]] ++ " }"
-      | n <- sort (nub (concatMap tupleSizes (codeTypes (map fType (M.elems (progForeign prog))
-        ++ concat [cpType c : cpTypes c ++ typesIn True (cpArg c) [] | c <- M.elems (progCopies prog)]
-        ++ [t | ci <- M.elems (progClasses prog), (_, Forall _ _ t) <- clsMethods ci]
-        ++ [t | (k, ci) <- M.toList (progCons prog), tupleArity k == Nothing, (_, t) <- ciFields ci])))) ]
+      | n <- S.toList (S.unions (sideBySide (map sizesIn (map fType (M.elems (progForeign prog))
+        : [cpType c : cpTypes c ++ typesIn True (cpArg c) [] | c <- M.elems (progCopies prog)]
+        ++ [[t | ci <- M.elems (progClasses prog), (_, Forall _ _ t) <- clsMethods ci]]
+        ++ [[t | (k, ci) <- M.toList (progCons prog), tupleArity k == Nothing, (_, t) <- ciFields ci]]
+        ++ [tbType b : typesIn True (tbBody b) [] | b <- progBinds prog])))) ]
+    sizesIn = foldl' (flip S.insert) S.empty . concatMap tupleSizes
     tupleSizes = \case
       TCon c ts -> maybe [] pure (tupleArity c) ++ concatMap tupleSizes ts
       TFun a b -> tupleSizes a ++ tupleSizes b
@@ -396,9 +400,9 @@ generate lib optimise int64 runtime lns prog =
       b0 : _ ->
         let name = "hgloop_" ++ mangle (tbName b0)
             ctx = ctx0 {cxGroup = groupOf (tbName b0), cxTParams = tbParams b0, cxLine = lineOf (tbLoc b0)}
-            (r, hs) = made (\f (x, ys) -> (fmap (\(fn, es) -> (f fn, [(n, f e) | (n, e) <- es])) x, map f ys)) (withHoisted name (genRunLoop pureOnes ctx name [(tbName b, ps, inner) | b <- bs, CLam ps _ inner <- [tbBody b]] (result b0)))
+            (r, hs) = made (\f (x, ys) -> (fmap (\(fn, es) -> (f fn, es)) x, map f ys)) (withHoisted name (genRunLoop pureOnes ctx name [(tbName b, ps, inner) | b <- bs, CLam ps _ inner <- [tbBody b]] (result b0)))
          in case r of
-              Just (fn, es) -> let code = definition (tbLoc b0) (("func " ++ name ++ tparamList (tbParams b0) ++ fn) : hs) in code `seq` Just (code, es)
+              Just (fn, es) -> let code = definition (tbLoc b0) (encoded ("func " ++ name ++ tparamList (tbParams b0)) <> fn : hs) in code `seq` Just (code, es)
               Nothing -> Nothing
     -- the functions a definition hoists, its value's included, are
     -- written after it, at its place in the source
