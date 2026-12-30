@@ -2580,6 +2580,8 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       parts take turns. To hand it over each time would cost a change of thread for each turn, so it is as Go's Mutex: who comes
       first has it, and when one has waited for more than a millisecond the others let it go first. A turn of 1, 2 or 8 threads
       costs the same, and with 64 some 15% more.
+- [x] **A field may say its module between braces** (2026-12-30), `Http.defaultSettings {Http.maxBody = 5}`, as in Haskell: an agent
+      that had never seen Líf wrote it so, and was told that Settings had no field Http.maxBody.
 
 ## How to check
 

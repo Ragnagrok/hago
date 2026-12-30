@@ -3,6 +3,7 @@
 module Main where
 
 import Fields.Item (Item, make)
+import qualified Fields.Item as I
 
 main :: IO ()
 main = do
@@ -11,6 +12,9 @@ main = do
   let big i = i.size > 3
       twice i = i {size = i.size + i.size}
   print (big (make 4), (twice (make 4)).size)
+  -- a field may say its module between braces, as in Haskell
+  let I.Item {I.size = n, I.label} = (I.Item {I.size = 6, I.label = "six"}) {I.size = 7}
+  print (n, label)
 
 double :: Item -> Item
 double i = i {size = i.size * 2}

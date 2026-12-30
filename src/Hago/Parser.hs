@@ -169,6 +169,11 @@ varId = satisfyT f <?> "identifier"
   where f (TVarId s) = Just s
         f _ = Nothing
 
+-- | A field between braces. It may be written with a module, as in Haskell
+-- (r {Http.maxBody = 5}), which says nothing here: the record says whose it is.
+fieldId :: Parser Name
+fieldId = unqual <$> varId <?> "a field"
+
 conId :: Parser Name
 conId = satisfyT f <?> "constructor"
   where f (TConId s) = Just s
@@ -846,7 +851,7 @@ aPat = locP $ choice
     listPat = foldr (\p acc -> PCon ":" [p, acc]) (PCon "[]" [])
     -- { x = p, y }: y alone binds a variable named like the field
     recordPat = between (special "{") (special "}") $ flip sepBy (special ",") $ do
-      l <- varId <?> "a field"
+      l <- fieldId
       option (l, PVar l) ((,) l <$> (key "=" *> pat))
 
 literal :: Parser Lit
@@ -1016,7 +1021,7 @@ aExpr = do
 recordBraces :: Parser [([Name], Expr)]
 recordBraces = between (special "{") (special "}") $ flip sepBy (special ",") $ do
   l <- here
-  x <- varId <?> "a field"
+  x <- fieldId
   path <- (x :) <$> many proj
   v <- optionMaybe (key "=" *> expr)
   case v of
