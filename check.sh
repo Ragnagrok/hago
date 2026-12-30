@@ -21,7 +21,8 @@
 # is random, and CHECK_FUZZ=only builds the compiler and runs nothing
 # else: CI runs the two halves as jobs of their own, side by side.
 set -euo pipefail
-cd "$(dirname "$0")"
+# where it is without links, which is how a program that fails says its place
+cd -P "$(dirname "$0")"
 fuzz=${CHECK_FUZZ:-yes}
 case $fuzz in
   yes | no | only) ;;
