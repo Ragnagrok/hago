@@ -1,0 +1,85 @@
+# A tag v* makes a release, with a hago for each system, which install.sh and
+# install.ps1 download. A push to the branch release-try makes them and tries them all the
+# same, and releases nothing.
+name: release
+on:
+  push:
+    tags: ['v*']
+    branches: [release-try]
+permissions:
+  contents: write
+jobs:
+  hago:
+    name: ${{ matrix.for }}
+    runs-on: ${{ matrix.on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { for: linux-amd64, on: ubuntu-latest }
+          - { for: linux-arm64, on: ubuntu-24.04-arm }
+          - { for: darwin-arm64, on: macos-latest }
+          - { for: darwin-amd64, on: macos-15-intel }
+          - { for: windows-amd64, on: windows-latest }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # the files as they are, without the \r that git adds in Windows
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - if: startsWith(matrix.for, 'linux')
+        run: tools/static/build.sh dist/hago
+      - if: ${{ !startsWith(matrix.for, 'linux') }}
+        uses: haskell-actions/setup@v2
+        with:
+          ghc-version: '9.12.2'
+          cabal-version: latest
+      - if: ${{ !startsWith(matrix.for, 'linux') }}
+        run: |
+          cabal build -v1 exe:hago
+          mkdir -p dist
+          exe=$(cabal list-bin hago)
+          cp "$exe" dist/
+          strip dist/hago*
+      - run: tools/smoke.sh dist/hago*
+      - run: |
+          cp LICENSE dist/
+          cd dist
+          case ${{ matrix.for }} in
+            windows*) 7z a ../hago-${{ matrix.for }}.zip hago.exe LICENSE ;;
+            *) tar -czf ../hago-${{ matrix.for }}.tar.gz hago LICENSE ;;
+          esac
+      # the installer, with what was made just now and no Go in the PATH
+      - name: install
+        env:
+          HAGO_VERSION: try
+          HAGO_HOME: ${{ runner.temp }}/installed
+        run: tools/tryinstall.sh hago-${{ matrix.for }}.*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hago-${{ matrix.for }}
+          path: hago-${{ matrix.for }}.*
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: hago
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: files
+      - run: |
+          [ "${GITHUB_REF_NAME#v}" = "$(sed -n 's/^version: *//p' hago.cabal)" ]
+          cd files
+          sha256sum hago-* >checksums.txt
+          cat checksums.txt
+          gh release create "$GITHUB_REF_NAME" --title "Hago ${GITHUB_REF_NAME#v}" --generate-notes ./*
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

@@ -61,20 +61,26 @@ here:
 
 ## Installing
 
-You need GHC (9.12 is tested) with cabal, and Go 1.27 or later. Nothing else: no C library
-has to be installed.
+In Linux and macOS, and in Windows' PowerShell:
 
 ```sh
-cabal build
-cabal run -v0 hago -- run examples/lazy.hgo                 # compile and run
-cabal run -v0 hago -- build examples/lazy.hgo -o lazy       # just compile (to Go: -o lazy.go)
-cabal run -v0 hago -- check examples/lazy.hgo              # just type check
-cabal run -v0 hago -- test                                  # run the tests under the current directory
-cabal run -v0 hago -- repl                                  # evaluate expressions as you type them
-cabal run -v0 hago -- fmt FILE...                           # lay out files, as gofmt does
-cabal run -v0 hago -- doc                                   # the library's reference, into docs/library
-cabal run -v0 hago -- diff v1.2.0                           # what a package's API changed since a tag
-./check.sh                                                  # every example and rejected program
+curl -fsSL https://hago.ragnagrok.com/install.sh | sh
+irm https://hago.ragnagrok.com/install.ps1 | iex
+```
+
+It leaves `hago` in `~/.hago/bin`, and beside it a Go of its own if there is no Go 1.27 or later;
+run it again for the newest version. The binaries are also in the
+[releases](https://github.com/Ragnagrok/hago/releases), and need nothing but Go. Then:
+
+```sh
+hago run examples/lazy.hgo                 # compile and run
+hago build examples/lazy.hgo -o lazy       # just compile (to Go: -o lazy.go)
+hago check examples/lazy.hgo               # just type check
+hago test                                  # run the tests under the current directory
+hago repl                                  # evaluate expressions as you type them
+hago fmt FILE...                           # lay out files, as gofmt does
+hago doc                                   # the library's reference, into docs/library
+hago diff v1.2.0                           # what a package's API changed since a tag
 ```
 
 [Using it](docs/guide/02-using-it.md) says what each command does, and how to set up an
@@ -86,6 +92,19 @@ Hago in few turns:
 ```
 /plugin install hago --marketplace Ragnagrok/hago
 ```
+
+## Building it
+
+With GHC (9.12 is tested), cabal, and Go 1.27 or later; no C library has to be installed.
+
+```sh
+cabal build
+cabal run -v0 hago -- run examples/lazy.hgo
+./check.sh                                 # every example and rejected program
+```
+
+A tag `v0.1.0`, the version that `hago.cabal` has, makes a release with the binaries of each system
+(`.github/workflows/release.yml`). The branch `release-try` makes and tries them, and releases nothing.
 
 ## Layout of the code
 

@@ -2598,6 +2598,11 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
 - [x] **`hago test` does not wait for ever for a program that dies** (2026-12-30): of Go's trace it read up to the first place in the program,
       and who had more to say than its pipe holds waited for somebody to read it. It was seen once in the whole check, with many pipes open:
       Linux gives then small ones. `overflows`, in `hago-test/EndsTest.hgo`, has a trace that fits in none.
+- [x] **Hago is installed with one command** (2026-12-30), without GHC: a tag makes a release with a binary for Linux (static, so for any),
+      macOS and Windows, and `install.sh` and `install.ps1` leave it in `~/.hago`, with a Go of its own if the machine has none, or an old
+      one. `tools/smoke.sh` goes through the commands in each system before the release, and `tools/tryinstall.sh` through the
+      installer. On the way: in the locale C, which containers have, hago failed at the first letter that was not ASCII
+      of a source, and with no Go it showed an exception of GHC's; `hago version` is new.
 
 ## How to check
 

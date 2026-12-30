@@ -27,9 +27,8 @@ shows the error it prints at the place it names, underlined as far as the marks 
 go. An error in a module the file imports is shown in that module, and also on the first line of
 the file that was saved. `hago check` stops at the first error, so there is at most one.
 
-It needs the `hago` binary. Build it with `cabal build` in the repository, and either put it on
-the `PATH` (`cabal install` copies it to `~/.cabal/bin`) or give its full path in the setting
-`hago.path` (`cabal list-bin hago` prints it).
+It needs [`hago`](https://github.com/Ragnagrok/hago#installing) in the `PATH`, or its full path in the setting
+`hago.path`.
 
 | Setting | Default | |
 | --- | --- | --- |

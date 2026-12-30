@@ -8,6 +8,7 @@ import Hago.Cache (keepProgram, keptProgram, writesDone)
 import Hago.Driver (Compiled (..), GoSource (..), SearchPath (..), checkFile, checkFiles, compileFile, interfacesOf, libraryInterfaces, moduleRoot, packageSearchPath, quoteSource, reportError, searchPath, writeGo)
 import Hago.Format (format)
 import Hago.GoModule (goBuildFast, goBuildParts, goModRoot, goPackageIn, importsOutside, modulePathOf, needsGoMod, tellOldGo)
+import Hago.Host (orNoGo, prepare, versions)
 import Hago.Parser (parseModule)
 import Hago.Repl (repl)
 import Hago.Syntax (Module (..), splitQual, unqual)
@@ -56,6 +57,7 @@ usage = unlines
   , "       hago diff --calls OLD [NEW]                   what of its calls (Network.HTTP.Call) stops working for"
   , "                                                     a client of OLD, as a page left open: exits with 1 if any"
   , "       hago repl [-i DIR]... [FILE.hgo]              evaluate expressions as they are typed"
+  , "       hago version                                  hago's version, and that of the Go it uses"
   , ""
   , "Modules are looked for next to FILE, then in each -i DIR, then in the directories"
   , "of HAGO_PATH (separated by ':'), then in the standard library, then in the"
@@ -64,9 +66,10 @@ usage = unlines
   , "Go packages outside Go's standard library needs one." ]
 
 main :: IO ()
-main = flip finally writesDone $ getArgs >>= \args -> case args of
+main = prepare >> flip finally writesDone (orNoGo $ getArgs >>= \args -> case args of
   -- asked for: the usage on stdout, and success
   _ | wantsHelp args -> putStr usage
+  [a] | a `elem` ["version", "--version"] -> versions >>= putStr
   -- an option no command has, which would be taken for a file
   _ | cmd : rest <- args, bad : _ <- [a | a <- ours cmd rest, "-" `isPrefixOf` a, a `notElem` ["-i", "-o", "--check"] ++ (case cmd of "test" -> ["-run", "-seed", "-tests"]; "diff" -> ["--calls"]; _ -> [])] ->
         hPutStrLn stderr ("hago " ++ cmd ++ ": unknown option " ++ bad) >> hPutStr stderr usage >> exitFailure
@@ -76,7 +79,7 @@ main = flip finally writesDone $ getArgs >>= \args -> case args of
     case absent of
       f : _ -> hPutStrLn stderr (f ++ ": no such file") >> exitFailure
       [] -> dispatch args
-  _ -> dispatch args
+  _ -> dispatch args)
 
 -- | Whether the arguments ask for the usage: --help, -h or help as the
 -- command, or among a command's own arguments (not a program's, after hago

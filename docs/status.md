@@ -1,6 +1,6 @@
 # Status
 
-What Hago has, what is next, and what it leaves out on purpose, as of 2026-12-27. This page is
+What Hago has, what is next, and what it leaves out on purpose, as of 2026-12-30. This page is
 updated in the same commit as the work it describes; [progress.md](../progress.md) is the log of
 how each piece was done.
 
@@ -106,6 +106,8 @@ added since, what fits a strict language compiled by specialisation.
   sequences, parser combinators, a pretty printer, regular expressions, time, hashes, HTTP,
   QuickCheck, random numbers and more ([The standard library](guide/09-the-standard-library.md),
   and [the reference](library/README.md)).
+- An installer for Linux, macOS and Windows, which needs neither GHC nor Go
+  ([Using it](guide/02-using-it.md)).
 - Tools: `hago build`, `run`, `check`, `test`, `repl`, `fmt`, `doc` and `diff`, and a VS Code
   extension ([Using it](guide/02-using-it.md)). `hago test` finds a project's QuickCheck
   properties by their type and runs them, and `Test.Model` goes through every state of a model

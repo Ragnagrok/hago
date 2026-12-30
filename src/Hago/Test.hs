@@ -29,6 +29,7 @@ import GHC.Clock (getMonotonicTimeNSec)
 import Hago.Cache (Iface (..), keepProgram, keptProgram)
 import Hago.Core (Pred (..), Scheme (..), TopBind (..), Type (..), substTV)
 import Hago.Driver (Compiled (..), GoSource (..), SearchPath (..), compileTests, moduleFile, moduleRoot, quoteSource, reportError, searchPath, testInterfaces, writeGo)
+import Hago.Host (nowhere)
 import Hago.GoModule (goBuild, goBuildParts, goModRoot, importsOutside, needsGoMod, tellOldGo)
 import Hago.Parser (parseModule)
 import Hago.Rename (Renamed (..), Table (..))
@@ -427,7 +428,7 @@ runFile run file tests selected
 -- Go's trace of a program it stops itself, and the lines not wanted. The places of its failures are
 -- relative to where it runs, and shown as the function given makes them.
 runThrough :: (String -> Bool) -> (FilePath -> FilePath) -> CreateProcess -> IO ExitCode
-runThrough wanted shown p = withFile "/dev/null" ReadMode $ \none -> do
+runThrough wanted shown p = withFile nowhere ReadMode $ \none -> do
   (r, w) <- createPipe
   -- bytes that are not UTF-8 go through as they are
   enc <- mkTextEncoding "UTF-8//ROUNDTRIP"

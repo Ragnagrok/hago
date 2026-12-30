@@ -1,26 +1,38 @@
 # Using it
 
-You need GHC (9.12 is tested) with cabal, and Go 1.27 or later (CI tests 1.27 and the newest).
-Nothing else: `cabal.project` builds haskeline, which edits the REPL's lines, without terminfo,
-so no C library has to be installed.
+In Linux and macOS:
 
 ```sh
-cabal build
-cabal run -v0 hago -- run examples/lazy.hgo                 # compile and run
-cabal run -v0 hago -- build examples/lazy.hgo -o lazy       # just compile, to an executable
-cabal run -v0 hago -- build examples/lazy.hgo -o lazy.go    # or to Go
-cabal run -v0 hago -- check examples/lazy.hgo              # just type check
-cabal run -v0 hago -- test                                  # run the tests under the current directory
-cabal run -v0 hago -- verify                                # lay out, check and test what is in this directory
-cabal run -v0 hago -- api Data.Map                          # what a module exports, or where a name is
-cabal run -v0 hago -- doc                                   # the library's reference, into docs/library
-cabal run -v0 hago -- fmt --check examples/*.hgo            # which files hago fmt would change
-cabal run -v0 hago -- diff v1.2.0                           # what a package's API changed since a tag
-cabal run -v0 hago -- diff --calls v1.2.0                   # what calls of a page left open would fail
-cabal run -v0 hago -- repl                                  # evaluate expressions as you type them
-./check.sh                                                  # every example and rejected program
-fuzz/fuzz.sh 1000                                           # a thousand random programs, both ways
-fuzz/library.sh 100                                         # fifteen thousand random calls to the library
+curl -fsSL https://hago.ragnagrok.com/install.sh | sh
+```
+
+and in Windows, in PowerShell:
+
+```powershell
+irm https://hago.ragnagrok.com/install.ps1 | iex
+```
+
+That leaves `hago` in `~/.hago/bin`, one file with the library inside. It compiles to Go, so it needs
+Go 1.27 or later: if there is none in the `PATH`, the installer leaves one in `~/.hago/go`, which
+only hago uses. Run it again to have the newest version, and delete `~/.hago` to take it out.
+The [releases](https://github.com/Ragnagrok/hago/releases) have the same binaries, for Linux and macOS on
+both processors and for Windows on x86-64; to build it from its source,
+see [the README](https://github.com/Ragnagrok/hago#building-it).
+
+```sh
+hago run examples/lazy.hgo                 # compile and run
+hago build examples/lazy.hgo -o lazy       # just compile, to an executable
+hago build examples/lazy.hgo -o lazy.go    # or to Go
+hago check examples/lazy.hgo               # just type check
+hago test                                  # run the tests under the current directory
+hago verify                                # lay out, check and test what is in this directory
+hago api Data.Map                          # what a module exports, or where a name is
+hago doc                                   # the library's reference, into docs/library
+hago fmt --check examples/*.hgo            # which files hago fmt would change
+hago diff v1.2.0                           # what a package's API changed since a tag
+hago diff --calls v1.2.0                   # what calls of a page left open would fail
+hago repl                                  # evaluate expressions as you type them
+hago version                               # hago's version, and that of the Go it uses
 ```
 
 `HAGO_OPTIMISE=0` compiles without optimising: no function copied into its callers, no local

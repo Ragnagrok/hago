@@ -295,6 +295,22 @@ else
   echo "ok   hago run says that Go is older than what it needs"
 fi
 
+# with the locale of a container, C, a source is UTF-8 all the same; with no Go,
+# hago says what is missing; and the Go that is installed beside hago is used
+mkdir -p "$out/alone/bin"
+cp "$hago" "$out/alone/bin/hago"
+printf 'main :: IO ()\nmain = putStrLn "ñandú"\n' >"$out/alone/Ñandú.hgo"
+bare() { env -i HOME="$out/alone" PATH="$out/alone/nothing" LC_ALL=C HAGO_CACHE="$out/alone/cache" "$out/alone/bin/hago" "$@" 2>&1; }
+without=$(bare run "$out/alone/Ñandú.hgo" || true)
+ln -s "$(go env GOROOT)" "$out/alone/go"
+if [ "$without" != "hago: there is no go in the PATH: Hago compiles to Go, and needs Go 1.27 or later, from go.dev/dl" ]; then
+  echo "FAIL hago run without Go gave:"; echo "$without"; failures=1
+elif actual=$(bare run "$out/alone/Ñandú.hgo") && [ "$actual" = "ñandú" ] && bare version | grep -q "^go1.*alone/go/bin"; then
+  echo "ok   hago runs in a bare machine, with the Go beside it"
+else
+  echo "FAIL hago with the Go beside it gave:"; echo "${actual:-}"; bare version || true; failures=1
+fi
+
 # separate compilation: what the cache keeps gives the same program
 cached() {
   name=$1
