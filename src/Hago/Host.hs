@@ -55,6 +55,6 @@ versions = do
     (Right (ExitSuccess, v, _), Just path) -> takeWhile (/= '\n') v ++ " (" ++ path ++ ")\n"
     _ -> "no go in the PATH: it needs Go 1.27 or later, from go.dev/dl\n"
 
--- | The file that is always empty.
+-- | The file that is always empty, in Windows by the name that GHC opens it by.
 nowhere :: FilePath
-nowhere = if os == "mingw32" then "NUL" else "/dev/null"
+nowhere = if os == "mingw32" then "\\\\.\\NUL" else "/dev/null"
