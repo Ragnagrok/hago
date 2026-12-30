@@ -5,7 +5,7 @@ module Hago.Host (prepare, orNoGo, versions, nowhere) where
 
 import Control.Exception (IOException, handleJust, try)
 import Control.Monad (guard)
-import GHC.IO.Encoding (mkTextEncoding, setFileSystemEncoding, setLocaleEncoding)
+import GHC.IO.Encoding (mkTextEncoding, setFileSystemEncoding, setForeignEncoding, setLocaleEncoding)
 import System.Directory (doesFileExist, exeExtension, findExecutable)
 import System.Environment (getExecutablePath, lookupEnv, setEnv)
 import System.Exit (ExitCode (..), exitFailure)
@@ -23,6 +23,8 @@ prepare = do
   setLocaleEncoding utf8
   names <- mkTextEncoding "UTF-8//ROUNDTRIP"
   setFileSystemEncoding names
+  -- and what is given to other programs, that would lose what is not ASCII
+  setForeignEncoding names
   mapM_ (`hSetEncoding` names) [stdin, stdout, stderr]
   own <- ownGo
   mapM_ (\dir -> lookupEnv "PATH" >>= setEnv "PATH" . maybe dir ((dir ++ [searchPathSeparator]) ++)) own

@@ -6,7 +6,7 @@ hago=$(realpath "$1")
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 export HAGO_CACHE="$dir/cache"
-cd "$dir"
+mkdir "$dir/ñandú" && cd "$dir/ñandú"
 
 # is WHAT EXPECTED COMMAND...: what the command prints, without the \r of Windows
 is() {
