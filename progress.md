@@ -2575,6 +2575,11 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       not 0.62. After one of `Server`, 3.1 and not 4.0, and 0.48 and not 0.54. Other flags for GHC's runtime gained 4% at
       best, some of them for a third more memory, and are as they were. What is left on one processor is `Hago.Specialize`, and
       in `Hago.Inline` the definitions that need a copy of a function, each of which waits for those before it.
+- [x] **Who waits for an MVar gets it** (2026-12-30), as GHC promises. A thread that put back what it took and took it again
+      did so before the one that it had woken, hundreds and up to nineteen thousand times in a row; found by a flow of Líf whose
+      parts take turns. To hand it over each time would cost a change of thread for each turn, so it is as Go's Mutex: who comes
+      first has it, and when one has waited for more than a millisecond the others let it go first. A turn of 1, 2 or 8 threads
+      costs the same, and with 64 some 15% more.
 
 ## How to check
 

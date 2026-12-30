@@ -803,12 +803,23 @@ func rt_numCapabilities() rt_Int { return rt_Int(rt_runtime.GOMAXPROCS(0)) }
 // one, or putting into a full one, waits.
 type rt_MVar[T any] struct {
 	mu      rt_sync.Mutex
-	filled  rt_sync.Cond // for who waits for a value: one is woken by each, or all if some of them only read it
-	emptied rt_sync.Cond // for who waits to put one
+	filled  rt_line // who waits for a value: one is woken by each, or all if some of them only read it
+	emptied rt_line // who waits to put one
 	readers int
 	full    bool
 	v       T
 }
+
+// Who comes takes what there is before one that waited and has yet to wake up,
+// which is fast, but one that puts back what it took and takes it again would
+// leave the others with nothing. So who waited for a while is hungry, as in
+// Go's Mutex, and then the others wait for it.
+type rt_line struct {
+	rt_sync.Cond
+	hungry int
+}
+
+const rt_untilHungry = rt_time.Millisecond
 
 func rt_newEmptyMVar[T any]() *rt_MVar[T] {
 	m := &rt_MVar[T]{}
@@ -822,33 +833,52 @@ func rt_newMVar[T any](v T) *rt_MVar[T] {
 	return m
 }
 
-// Waits until the box changes, holding its lock; under a context, until it is
-// full, or is not.
-func (m *rt_MVar[T]) wait(full bool) {
-	c := &m.emptied
-	if full {
-		c = &m.filled
+// Waits until the box is full, or is not, and does that before any other can,
+// holding its lock.
+func (m *rt_MVar[T]) turn(full bool, l *rt_line, then func()) {
+	var began rt_time.Time
+	hungry := false
+	defer func() {
+		if hungry {
+			l.hungry--
+			// it only read, or was cancelled: what is there is for the others
+			if l.hungry == 0 && m.full == full {
+				l.Broadcast()
+			}
+		}
+	}()
+	for m.full != full || l.hungry > 0 && !hungry {
+		if began.IsZero() {
+			began = rt_time.Now()
+		} else if !hungry && rt_time.Since(began) > rt_untilHungry {
+			hungry = true
+			l.hungry++
+			continue
+		}
+		m.wait(l)
 	}
-	if !rt_cancels || rt_current() == nil {
-		c.Wait()
-		return
-	}
-	m.waitUnder(full, c)
+	then()
 }
 
-// The end of the context wakes the box too. Who leaves for that was not
-// the one to be woken by a change: if there was one, it stays.
-func (m *rt_MVar[T]) waitUnder(full bool, c *rt_sync.Cond) {
+// Waits until the box may have changed, holding its lock, or the end of its
+// context, which wakes the box too. Who leaves for that was not the one to be
+// woken by a change: if there was one, it stays.
+func (m *rt_MVar[T]) wait(l *rt_line) {
+	if !rt_cancels || rt_current() == nil {
+		l.Wait()
+		return
+	}
 	s := rt_listen()
 	if s == nil {
+		l.Wait()
 		return
 	}
 	n := &rt_told{who: m}
 	s.add(n)
 	defer s.drop(n)
 	// if it ended before it had the box, nothing would wake it
-	for m.full != full && !s.ended.Load() {
-		c.Wait()
+	if !s.ended.Load() {
+		l.Wait()
 	}
 }
 
@@ -866,10 +896,16 @@ func rt_takeMVar[T any](m *rt_MVar[T]) T {
 	rt_listen()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for !m.full {
-		m.wait(true)
+	// most that wait have it when they are woken
+	if !m.full {
+		m.wait(&m.filled)
 	}
-	return m.empty()
+	if m.full && m.filled.hungry == 0 {
+		return m.empty()
+	}
+	var v T
+	m.turn(true, &m.filled, func() { v = m.empty() })
+	return v
 }
 
 // Empties a full MVar, holding its lock.
@@ -877,14 +913,18 @@ func (m *rt_MVar[T]) empty() T {
 	v := m.v
 	var zero T
 	m.v, m.full = zero, false
-	m.emptied.Signal()
+	if m.emptied.hungry > 0 {
+		m.emptied.Broadcast()
+	} else {
+		m.emptied.Signal()
+	}
 	return v
 }
 
 // Fills an empty one, holding its lock.
 func (m *rt_MVar[T]) fill(v T) {
 	m.v, m.full = v, true
-	if m.readers > 0 {
+	if m.readers > 0 || m.filled.hungry > 0 {
 		m.filled.Broadcast()
 	} else {
 		m.filled.Signal()
@@ -894,22 +934,32 @@ func (m *rt_MVar[T]) fill(v T) {
 func rt_putMVar[T any](m *rt_MVar[T], v T) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for m.full {
-		m.wait(false)
+	if m.full {
+		m.wait(&m.emptied)
 	}
-	m.fill(v)
+	if !m.full && m.emptied.hungry == 0 {
+		m.fill(v)
+		return
+	}
+	m.turn(false, &m.emptied, func() { m.fill(v) })
 }
 
 func rt_readMVar[T any](m *rt_MVar[T]) T {
 	rt_listen()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.full {
+		return m.v
+	}
 	m.readers++
 	defer func() { m.readers-- }()
-	for !m.full {
-		m.wait(true)
+	m.wait(&m.filled)
+	if m.full {
+		return m.v
 	}
-	return m.v
+	var v T
+	m.turn(true, &m.filled, func() { v = m.v })
+	return v
 }
 
 // Takes the value for the action, which puts another one when it ends. If
