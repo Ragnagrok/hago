@@ -1,0 +1,17 @@
+-- A url that somebody else wrote: send goes wherever it says, and sendOutside not to what is inside.
+import Control.Concurrent.Async (withAsync)
+import qualified Data.String as S
+import Network.HTTP (request, send, sendOutside)
+import Network.HTTP.Server hiding (request)
+
+main :: IO ()
+main = listen "127.0.0.1:0" >>= \case
+  Left why -> putStrLn why
+  Right l -> withAsync (serveOn defaultSettings l [route "GET /" (\_ -> pure (text "what only the machine may see"))]) $ \_ -> do
+    let port = S.takeWhileEnd (/= ':') (address l)
+        said = either (const "refused") (\r -> show r.status ++ " " ++ r.body)
+        inside = ["127.0.0.1", "localhost", "0.0.0.0", "[::1]", "[::ffff:127.0.0.1]", "[64:ff9b::7f00:1]", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "[fd00::1]", "[fe80::1]", "[2002:7f00:1::]"]
+    send (request "GET" ("http://127.0.0.1:" ++ port)) >>= putStrLn . said
+    forM_ inside $ \host -> do
+      r <- sendOutside (request "GET" ("http://" ++ host ++ ":" ++ port))
+      putStrLn (host ++ ": " ++ either (\why -> if S.isInfixOf "is not an address of the internet" why then "refused" else why) (const "it went") r)

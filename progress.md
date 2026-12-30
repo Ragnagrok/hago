@@ -2592,6 +2592,12 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
 - [x] **A file of the disk is known by its content** (2026-12-30): `directory`'s files had only their date to say whether they had changed,
       and Vercel gave one of 2018 to those of an image, whatever the version: a browser would be told that it has the last one. They have an
       ETag now, as those that go inside the program, and no date, up to 64 MB: `examples/http-files.hgo`.
+- [x] **`sendOutside`, for a url that somebody else wrote** (2026-12-30): a merchant of the gift cards writes where their shop is, and the
+      server asked there whatever it was, itself included. It is looked at where the connection is made, as a name may lead elsewhere the
+      second time and an answer may send to another place. `examples/http-outside.hgo`.
+- [x] **`hago test` does not wait for ever for a program that dies** (2026-12-30): of Go's trace it read up to the first place in the program,
+      and who had more to say than its pipe holds waited for somebody to read it. It was seen once in the whole check, with many pipes open:
+      Linux gives then small ones. `overflows`, in `hago-test/EndsTest.hgo`, has a trace that fits in none.
 
 ## How to check
 

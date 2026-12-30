@@ -12,7 +12,7 @@
 -- puts one. Network.HTTP.Server has the server, with these same Request and
 -- Response.
 module Network.HTTP
-  ( get, post, postBytes, send
+  ( get, post, postBytes, send, sendOutside
   , Request (..), request, withBody
   , Response (..), header, withHeader, bodyBytes
   , Origin, Source (..), Exchange
@@ -95,6 +95,21 @@ withBody contentType content r = withHeader "Content-Type" contentType (r {body 
 send :: Request -> IO (Either String Response)
 send r = goDo r.method r.url r.headers fst snd r.body (,) answered
   where answered status headers content = Response {status = status, headers = headers, body = content, source = Body}
+
+-- send, for a url that somebody else wrote, as where to tell of a sale: a
+-- server is where they are not, and would ask for them what only it may ask.
+-- It goes to the internet, and not to an address of the machine itself or of
+-- its network (localhost, 10.0.0.1, 169.254.169.254), whatever the name leads
+-- to and wherever the answer sends; and an answer of more than 10 MB is a
+-- failure. It takes as long as they want: put a timeout around it. Do not
+-- show them why it failed, which says what there is inside.
+sendOutside :: Request -> IO (Either String Response)
+sendOutside r = goDoOutside r.method r.url r.headers fst snd r.body (,) answered
+  where answered status headers content = Response {status = status, headers = headers, body = content, source = Body}
+
+foreign import go "rt_httpDoOutside" goDoOutside
+  :: String -> String -> [(String, String)] -> ((String, String) -> String) -> ((String, String) -> String) -> String
+  -> (String -> String -> (String, String)) -> (Int -> [(String, String)] -> String -> Response) -> IO (Either String Response)
 
 get :: String -> IO (Either String Response)
 get url = send (request "GET" url)

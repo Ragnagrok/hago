@@ -79,6 +79,18 @@ Makes the request, and gives the answer. One that sends somewhere else
 (301, 302, 303, 307, 308) is followed, as Go and browsers do, up to ten.
 
 ```haskell
+sendOutside :: Request -> IO (Either String Response)
+```
+
+send, for a url that somebody else wrote, as where to tell of a sale: a
+server is where they are not, and would ask for them what only it may ask.
+It goes to the internet, and not to an address of the machine itself or of
+its network (localhost, 10.0.0.1, 169.254.169.254), whatever the name leads
+to and wherever the answer sends; and an answer of more than 10 MB is a
+failure. It takes as long as they want: put a timeout around it. Do not
+show them why it failed, which says what there is inside.
+
+```haskell
 get :: String -> IO (Either String Response)
 ```
 

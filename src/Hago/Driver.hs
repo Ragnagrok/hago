@@ -186,6 +186,7 @@ runtimeFor compiler = Runtime
       , $(embedFile "runtime/lib_log.go")
       , $(embedFile "runtime/lib_process.go")
       , $(embedFile "runtime/lib_http.go")
+      , $(embedFile "runtime/lib_http_outside.go")
       , $(embedFile "runtime/lib_http_server.go")
       , $(embedFile "runtime/lib_mutable.go")
       , $(embedFile "runtime/lib_bits.go")

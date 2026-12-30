@@ -6,6 +6,7 @@ package main
 import (
 	rt_gzip "compress/gzip"
 	rt_context "context"
+	rt_fmt "fmt"
 	rt_io "io"
 	rt_http "net/http"
 	rt_slices "slices"
@@ -116,6 +117,12 @@ func rt_httpSameName(a, b string) bool { return rt_strings.EqualFold(a, b) }
 
 // A request, and what mk makes of its answer, with the whole body.
 func rt_httpDo[P, R any](method, url string, headers List[P], name, value func(P) string, body string, pair func(string, string) P, mk func(rt_Int, List[P], string) R) (R, error) {
+	return rt_httpAsk(rt_http.DefaultClient, -1, method, url, headers, name, value, body, pair, mk)
+}
+
+// The same by that client, and an answer with a longer body is an error, if
+// most is not -1.
+func rt_httpAsk[P, R any](client *rt_http.Client, most int64, method, url string, headers List[P], name, value func(P) string, body string, pair func(string, string) P, mk func(rt_Int, List[P], string) R) (R, error) {
 	ctx := rt_scoped(rt_context.Background())
 	var none R
 	q, err := rt_http.NewRequestWithContext(ctx, method, url, rt_strings.NewReader(body))
@@ -126,16 +133,23 @@ func rt_httpDo[P, R any](method, url string, headers List[P], name, value func(P
 	if host := q.Header.Get("Host"); host != "" {
 		q.Host = host
 	}
-	r, err := rt_http.DefaultClient.Do(q)
+	r, err := client.Do(q)
 	if err != nil {
 		rt_stopIfEnded(ctx)
 		return none, err
 	}
 	defer r.Body.Close()
-	b, err := rt_io.ReadAll(r.Body)
+	from := rt_io.Reader(r.Body)
+	if most >= 0 {
+		from = rt_io.LimitReader(from, most+1)
+	}
+	b, err := rt_io.ReadAll(from)
 	if err != nil {
 		rt_stopIfEnded(ctx)
 		return none, err
+	}
+	if most >= 0 && int64(len(b)) > most {
+		return none, rt_fmt.Errorf("the answer has more than %d MB", most>>20)
 	}
 	return mk(rt_Int(r.StatusCode), rt_httpHeaderList(r.Header, "", pair), rt_httpText(b)), nil
 }
