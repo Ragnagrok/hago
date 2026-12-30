@@ -177,8 +177,17 @@ server's own answers, and the certificate, for HTTPS (`defaultSettings {certific
 | `writeTimeout`, for the client to read each part of the answer | 60 s |
 | `idleTimeout`, between two requests of a connection | 120 s |
 | `stopTimeout`, for the requests in progress when the server stops | 10 s |
+| `stopDelay`, how long it goes on taking requests after SIGTERM | 0 s |
 
 None of them limits how long a handler takes: `timeout` (`System.Timeout`) does.
+
+Behind a proxy that shares out the requests among several servers, one can be stopped, and another version of it begun, with
+no request lost. The proxy looks every second at a route that says whether the server takes more, and `stopDelay`, of a few
+seconds, is the time that it has to see that it does not:
+
+```haskell
+ready r = isStopping r >>= \leaving -> pure (if leaving then withStatus 503 (text "leaving") else text "ready")
+```
 
 ## Streams
 

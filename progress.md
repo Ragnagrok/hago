@@ -2585,6 +2585,10 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
 - [x] **`withMaxSuccess`, and four values at once, in `Test.QuickCheck`** (2026-12-30): a property over a database makes one for each
       test, and a hundred are too many. How many are enough goes with what the test gives (`Times`, in `Rose`), so it may be inside of
       `forAll`. And an import of a name that is in another module of the library says which, as one that is in no import does.
+- [x] **A server that stops goes on for a while, if it is asked to** (2026-12-30, `stopDelay`): with two servers of Líf behind a proxy, one was
+      stopped and begun again after the other while 30 people bought, and of some 7,400 requests from 4 to 12 were lost: the proxy sent them by a
+      connection that was being closed, and what was a POST cannot be sent again. After SIGTERM it goes on
+      for so long, each answer says that its connection ends, and `isStopping` is for the route by which the proxy sees that it is leaving.
 
 ## How to check
 

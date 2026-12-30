@@ -47,7 +47,7 @@ module Network.HTTP.Server
   , Route, route, files, routes, Handler, logged, answer, stopsWhenGone
     -- what is asked
   , Request (..), request, withBody, header, pathValue, path, queryParam, queryParams
-  , formValue, formFile, cookie, bodyBytes, remoteAddress
+  , formValue, formFile, cookie, bodyBytes, remoteAddress, isStopping
     -- what is answered
   , Response (..), text, html, json, bytes, redirect, noContent, notFound, stream, events
   , withStatus, withHeader, withCookie, setCookie, CookieSettings (..), defaultCookie, SameSite (..)
@@ -71,7 +71,8 @@ import Network.HTTP
 -- and the headers; how long the headers may take to arrive, and then the body;
 -- how long the client may take to read each part of the answer; how long a
 -- connection is kept for its next request; how long those in progress have
--- when the server stops; whether answers are compressed; for HTTPS, the files with the certificate and its
+-- when the server stops, and how long it goes on as before when the system asks it to (SIGTERM), for a proxy that
+-- shares out the requests to give it no more of them; whether answers are compressed; for HTTPS, the files with the certificate and its
 -- key; and what is answered to a request that has no handler, or whose handler failed, with its status and what
 -- that is called ("page not found", "internal server error"). Times are in microseconds, as threadDelay's.
 data Settings = Settings
@@ -81,6 +82,7 @@ data Settings = Settings
   , writeTimeout :: Int      -- for the client to take each part of the answer, 60 s
   , idleTimeout  :: Int      -- a connection is kept for the next request, 120 s
   , stopTimeout  :: Int      -- when the server stops, for the requests in progress, 10 s
+  , stopDelay    :: Int      -- and before that, after SIGTERM, how long it goes on taking them, 0 s
   , compress     :: Bool     -- text, JSON, scripts and drawings, from 1 KB, for who takes them compressed (gzip)
   , certificate  :: Maybe (FilePath, FilePath) -- for HTTPS: the certificate's file, and its key's
   , refuse       :: Int -> String -> Response -- the server's own answers: 404, 405, 413, 500
@@ -97,6 +99,7 @@ defaultSettings = Settings
   , writeTimeout = 60000000
   , idleTimeout = 120000000
   , stopTimeout = 10000000
+  , stopDelay = 0
   , compress = True
   , certificate = Nothing
   , refuse = \status why -> withStatus status (withHeader "X-Content-Type-Options" "nosniff" (text (show status ++ " " ++ why ++ "\n")))
@@ -141,14 +144,14 @@ serveOn settings l rs = serving False settings l (newMux rs)
 serving :: Bool -> Settings -> Listener -> Mux Handler -> IO ()
 serving signals s l mux = do
   let (cert, key) = fromMaybe ("", "") s.certificate
-  goServe l s.maxHeaders s.readTimeout s.writeTimeout s.idleTimeout s.stopTimeout s.compress cert key signals (handle s mux) (\ex -> sendTo ex (s.refuse 500 "internal server error"))
+  goServe l s.maxHeaders s.readTimeout s.writeTimeout s.idleTimeout s.stopTimeout s.stopDelay s.compress cert key signals (handle s mux) (\ex -> sendTo ex (s.refuse 500 "internal server error"))
     >>= either (\why -> goFail ("the server stopped: " ++ why)) pure
 
 -- error, whose place is the program's.
 foreign import go "rt_httpFail" goFail :: String -> IO ()
 
 foreign import go "rt_httpServe" goServe
-  :: Listener -> Int -> Int -> Int -> Int -> Int -> Bool -> String -> String -> Bool -> (Exchange -> IO ()) -> (Exchange -> IO ()) -> IO (Either String ())
+  :: Listener -> Int -> Int -> Int -> Int -> Int -> Int -> Bool -> String -> String -> Bool -> (Exchange -> IO ()) -> (Exchange -> IO ()) -> IO (Either String ())
 
 handle :: Settings -> Mux Handler -> Exchange -> IO ()
 handle s mux ex = withContext (keptContext ex) $
@@ -320,6 +323,15 @@ remoteAddress :: Request -> Maybe String
 remoteAddress r = present (goRemote r.origin)
 
 foreign import go "rt_httpRemote" goRemote :: Origin -> Either String String
+
+-- Whether the server was asked to stop, and goes on for a while (stopDelay). It is for the route that a proxy looks at to know who can
+-- take requests, so that it gives no more of them to who is leaving:
+--
+--   route "GET /ready" (\r -> isStopping r >>= \leaving -> pure (if leaving then withStatus 503 (text "leaving") else text "ready"))
+isStopping :: Request -> IO Bool
+isStopping r = goIsStopping r.origin
+
+foreign import go "rt_httpIsStopping" goIsStopping :: Origin -> IO Bool
 
 present :: Either String a -> Maybe a
 present = either (const Nothing) Just

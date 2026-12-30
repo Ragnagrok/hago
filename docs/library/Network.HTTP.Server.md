@@ -48,14 +48,15 @@ Its source is [`lib/Network/HTTP/Server.hgo`](../../lib/Network/HTTP/Server.hgo)
 
 ```haskell
 data Settings
-  = Settings { maxBody :: Int, maxHeaders :: Int, readTimeout :: Int, writeTimeout :: Int, idleTimeout :: Int, stopTimeout :: Int, compress :: Bool, certificate :: Maybe (String, String), refuse :: Int -> String -> Response }
+  = Settings { maxBody :: Int, maxHeaders :: Int, readTimeout :: Int, writeTimeout :: Int, idleTimeout :: Int, stopTimeout :: Int, stopDelay :: Int, compress :: Bool, certificate :: Maybe (String, String), refuse :: Int -> String -> Response }
 ```
 
 What a server does with every client. The most bytes that a body may have,
 and the headers; how long the headers may take to arrive, and then the body;
 how long the client may take to read each part of the answer; how long a
 connection is kept for its next request; how long those in progress have
-when the server stops; whether answers are compressed; for HTTPS, the files with the certificate and its
+when the server stops, and how long it goes on as before when the system asks it to (SIGTERM), for a proxy that
+shares out the requests to give it no more of them; whether answers are compressed; for HTTPS, the files with the certificate and its
 key; and what is answered to a request that has no handler, or whose handler failed, with its status and what
 that is called ("page not found", "internal server error"). Times are in microseconds, as threadDelay's.
 
@@ -241,6 +242,15 @@ remoteAddress :: Request -> Maybe String
 The address and the port of who is connected, which is the proxy's when
 there is one (then X-Forwarded-For says the client's), and Nothing for a
 request that the program made.
+
+```haskell
+isStopping :: Request -> IO Bool
+```
+
+Whether the server was asked to stop, and goes on for a while (stopDelay). It is for the route that a proxy looks at to know who can
+take requests, so that it gives no more of them to who is leaving:
+
+  route "GET /ready" (\r -> isStopping r >>= \leaving -> pure (if leaving then withStatus 503 (text "leaving") else text "ready"))
 
 ## What is answered
 

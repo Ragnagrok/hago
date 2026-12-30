@@ -760,6 +760,7 @@ type rt_httpServer struct {
 	read, slow rt_time.Duration
 	compress   bool
 	running    rt_atomic.Int64
+	leaving    rt_atomic.Bool // it was asked to stop, and goes on for a while
 }
 
 var rt_httpStopping = rt_errors.New("the server is stopping")
@@ -768,7 +769,10 @@ var rt_httpStopping = rt_errors.New("the server is stopping")
 // SIGTERM. Then it takes no more requests, and waits for those in progress
 // so long as stop says; those left are cancelled, and have a second to clean up.
 // A second signal ends the program at once, as it does in any other.
-func rt_httpServe(l rt_net.Listener, maxHeader, read, write, idle, stop rt_Int, compress bool, cert, key string, signals bool, handle, failed func(*rt_httpExchange) IO[struct{}]) error {
+//
+// After SIGTERM it goes on as before for so long as delay says, for a proxy to see that it is leaving (isStopping), and
+// each answer tells that its connection is not to be used again: a proxy that keeps some open would send a request by one that is being closed, and not know if it was done.
+func rt_httpServe(l rt_net.Listener, maxHeader, read, write, idle, stop, delay rt_Int, compress bool, cert, key string, signals bool, handle, failed func(*rt_httpExchange) IO[struct{}]) error {
 	base, cancel := rt_context.WithCancel(rt_context.Background())
 	defer cancel()
 	stopping, begin := rt_context.WithCancelCause(base)
@@ -797,7 +801,16 @@ func rt_httpServe(l rt_net.Listener, maxHeader, read, write, idle, stop rt_Int, 
 	select {
 	case err = <-ended:
 	case <-thread.Done():
-	case <-asked:
+	case which := <-asked:
+		rt_signal.Stop(asked)
+		if which == rt_syscall.SIGTERM && delay > 0 {
+			s.leaving.Store(true)
+			select {
+			case err = <-ended:
+			case <-thread.Done():
+			case <-rt_time.After(rt_httpMicros(delay)):
+			}
+		}
 	}
 	rt_signal.Stop(asked)
 	begin(rt_httpStopping)
@@ -820,11 +833,27 @@ func rt_httpServe(l rt_net.Listener, maxHeader, read, write, idle, stop rt_Int, 
 	return err
 }
 
+// Whether the server of a request was asked to stop.
+func rt_httpIsStopping(o *rt_httpOrigin) bool {
+	if o == nil {
+		return false
+	}
+	if server, ok := o.r.Context().Value(rt_http.ServerContextKey).(*rt_http.Server); ok {
+		if s, ok := server.Handler.(*rt_httpServer); ok {
+			return s.leaving.Load() || s.stopping.Err() != nil
+		}
+	}
+	return false
+}
+
 func rt_httpMicros(n rt_Int) rt_time.Duration { return rt_time.Duration(n) * rt_time.Microsecond }
 
 func (s *rt_httpServer) ServeHTTP(w rt_http.ResponseWriter, r *rt_http.Request) {
 	s.running.Add(1)
 	defer s.running.Add(-1)
+	if s.leaving.Load() {
+		w.Header().Set("Connection", "close")
+	}
 	rt_httpHandle(s, &rt_httpExchange{w: w, r: r, stopping: s.stopping, kept: s.base, read: s.read, slow: s.slow, compress: s.compress})
 }
 
