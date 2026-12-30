@@ -2589,6 +2589,9 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       stopped and begun again after the other while 30 people bought, and of some 7,400 requests from 4 to 12 were lost: the proxy sent them by a
       connection that was being closed, and what was a POST cannot be sent again. After SIGTERM it goes on
       for so long, each answer says that its connection ends, and `isStopping` is for the route by which the proxy sees that it is leaving.
+- [x] **A file of the disk is known by its content** (2026-12-30): `directory`'s files had only their date to say whether they had changed,
+      and Vercel gave one of 2018 to those of an image, whatever the version: a browser would be told that it has the last one. They have an
+      ETag now, as those that go inside the program, and no date, up to 64 MB: `examples/http-files.hgo`.
 
 ## How to check
 

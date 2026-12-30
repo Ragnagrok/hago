@@ -1,0 +1,24 @@
+-- A file of the disk is known by its content: who has it is told that it is the same one, and who has that of the version
+-- before is sent the new one, though both have the same size and the same date, as in the images of some containers.
+import Data.Time (parse)
+import Network.HTTP.Server
+import System.Directory
+
+main :: IO ()
+main = do
+  dir <- (++ "/hago-http-files") <$> getTemporaryDirectory
+  let put version = do
+        let place = dir ++ "/" ++ version
+            name = place ++ "/page.js"
+        createDirectoryIfMissing True place >> writeFile name version
+        either putStrLn (\t -> () <$ setModificationTime name t) (parse "2006-01-02" "2018-10-20")
+        pure (\headers -> answer [files "/" (directory place)] ((request "GET" "/page.js") {headers = headers}))
+      tell r = putStrLn (unwords [show r.status, show r.body, fromMaybe "no date" (lookup "Last-Modified" r.headers)])
+      tagOf r = fromMaybe "" (lookup "Etag" r.headers)
+  one <- put "version 1"
+  two <- put "version 2"
+  had <- one []
+  tell had
+  one [("If-None-Match", tagOf had)] >>= tell
+  two [("If-None-Match", tagOf had)] >>= tell
+  () <$ removePathForcibly dir

@@ -147,8 +147,9 @@ files :: String -> Files -> Route
 
 The files below a path, with their content types, for GET and HEAD. A
 browser asks for a part of one, or whether it changed, as Go's
-ServeContent lets it. A directory is its index.html, and its files are not
-listed. See file for what is never sent.
+ServeContent lets it: by the content, in an ETag, and not by the date, that
+in an image of a container may be the same for every version. A directory is
+its index.html, and its files are not listed. See file for what is never sent.
 
   files "/static/" (directory "static")
 

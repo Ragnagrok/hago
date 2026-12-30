@@ -673,7 +673,53 @@ func (f *rt_httpFiles) open(name string) (content rt_io.ReadSeeker, modified rt_
 		}
 		return
 	}
+	if tag := rt_httpTagOf(rt_filepath.Join(f.dir, name), file, info); tag != "" {
+		return file, modified, tag, false // and no date: see below
+	}
 	return file, info.ModTime(), "", false
+}
+
+// A file of the disk is known by its content too, and not by its date: who
+// makes an image of a container may give all of them one date, of years ago,
+// and a browser would then keep the file of the version before. It is read for
+// that the first time, and when its date or its size are others. A larger one
+// has only its date, as it takes longer to read than it is worth.
+const rt_httpTagUpTo = 64 << 20
+
+type rt_httpTagged struct {
+	size     int64
+	modified rt_time.Time
+	tag      string
+}
+
+var rt_httpTags = struct {
+	rt_sync.Mutex
+	of map[string]rt_httpTagged
+}{of: map[string]rt_httpTagged{}}
+
+func rt_httpTagOf(path string, file *rt_os.File, info rt_fs.FileInfo) string {
+	if info.Size() > rt_httpTagUpTo {
+		return ""
+	}
+	rt_httpTags.Lock()
+	t, ok := rt_httpTags.of[path]
+	rt_httpTags.Unlock()
+	if ok && t.size == info.Size() && t.modified.Equal(info.ModTime()) {
+		return t.tag
+	}
+	h := rt_sha256.New()
+	n, err := rt_io.Copy(h, file)
+	if _, back := file.Seek(0, rt_io.SeekStart); err != nil || back != nil || n != info.Size() {
+		return ""
+	}
+	t = rt_httpTagged{info.Size(), info.ModTime(), `"` + rt_hex.EncodeToString(h.Sum(nil)[:16]) + `"`}
+	rt_httpTags.Lock()
+	if len(rt_httpTags.of) >= 10000 {
+		clear(rt_httpTags.of) // where people leave files there is no end of them
+	}
+	rt_httpTags.of[path] = t
+	rt_httpTags.Unlock()
+	return t.tag
 }
 
 // --- a request without a network ---
