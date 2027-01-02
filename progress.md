@@ -2638,6 +2638,8 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       where its branch computes it, so no `m ?? x` makes one.
 - [ ] `MV.modify v (\p -> p {x = …}) i` copies the whole record there and back, which Go does in memory where it has more than four fields: 2.3 s for
       200 million where writing the field takes 0.8.
+- [x] **`hago bench`** (2027-01-02, from Julia's `@time`): the time and the memory of what a file named as WordsBench.hgo exports
+      (`Test.Bench`, `runtime/lib_bench.go`), found and built as `hago test` does with tests.
 - [ ] `hago lsp`: to rename a name, and to find where it is used.
 
 ## How to check

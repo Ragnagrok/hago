@@ -104,6 +104,7 @@ libraryModules = M.fromList
   , ("Text.Pretty", $(embedFile "lib/Text/Pretty.hgo"))
   , ("Test.QuickCheck", $(embedFile "lib/Test/QuickCheck.hgo"))
   , ("Test.Model", $(embedFile "lib/Test/Model.hgo"))
+  , ("Test.Bench", $(embedFile "lib/Test/Bench.hgo"))
   , ("Data.String.Builder", $(embedFile "lib/Data/String/Builder.hgo"))
   , ("Crypto.Hash", $(embedFile "lib/Crypto/Hash.hgo"))
   , ("Data.Hashable", $(embedFile "lib/Data/Hashable.hgo"))
@@ -199,6 +200,7 @@ runtimeFor compiler = Runtime
       , $(embedFile "runtime/lib_debug.go")
       , $(embedFile "runtime/lib_symbol.go")
       , $(embedFile "runtime/lib_memo.go")
+      , $(embedFile "runtime/lib_bench.go")
       , $(embedFile "runtime/lib_json.go")
       , $(embedFile "runtime/lib_csv.go") ]
   }

@@ -112,7 +112,8 @@ added since, what fits a strict language compiled by specialisation.
 - Tools: `hago build`, `run`, `check`, `test`, `repl`, `fmt`, `doc` and `diff`, and `lsp`, for
   editors, with a VS Code extension ([Using it](guide/02-using-it.md#editors)). `hago test` finds a project's QuickCheck
   properties by their type and runs them, and `Test.Model` goes through every state of a model
-  ([Models](guide/02-using-it.md#models)). Errors quote the line, mark the place and say what to
+  ([Models](guide/02-using-it.md#models)). `hago bench` says the time and the memory of a function
+  ([Measuring a function](guide/16-performance.md#measuring-a-function)). Errors quote the line, mark the place and say what to
   do; a hole says what fits there; a warning says where an orphan instance is. Every line of the
   Go says which line of the source it comes
   from, so failures, traces and profiles point at the `.hgo` files.

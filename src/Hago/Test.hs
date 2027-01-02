@@ -16,7 +16,10 @@
 -- * a test that ends the process (an exit, a stack that overflows, a thread
 --   that fails) is seen in a file where the program writes each test it
 --   starts and finishes, and the process is run again from the next one.
-module Hago.Test (Options (..), options, runTests, isTestFile, filesUnder) where
+--
+-- hago bench is the same for what Test.Bench measures: the files named as
+-- QueueBench.hgo, and their values of type Benchmark ('Kind').
+module Hago.Test (Kind (..), Options (..), options, runTests, isTestFile, filesUnder) where
 
 import Control.Exception (finally)
 import Control.Monad (foldM, unless)
@@ -44,8 +47,21 @@ import System.IO
 import System.Process (CreateProcess (..), StdStream (..), createPipe, getCurrentPid, proc, readCreateProcessWithExitCode, waitForProcess, withCreateProcess)
 import Text.Read (readMaybe)
 
+-- | What is run: the tests, or what is measured.
+data Kind = Tests | Benches
+  deriving Eq
+
+-- | The command, what it runs, one of them, the end of the name of their
+-- files, and an example of one.
+commandOf, thingOf, endOf, exampleOf :: Kind -> String
+commandOf k = if k == Tests then "hago test" else "hago bench"
+thingOf k = if k == Tests then "test" else "benchmark"
+endOf k = if k == Tests then "Test" else "Bench"
+exampleOf k = "Queue" ++ endOf k ++ ".hgo"
+
 data Options = Options
-  { optDirs :: [FilePath]        -- ^ of -i
+  { optKind :: Kind
+  , optDirs :: [FilePath]        -- ^ of -i
   , optRun :: Maybe String       -- ^ the expression the names must match
   , optSeed :: Maybe Int
   , optTests :: Maybe Int        -- ^ how many cases, if not a hundred
@@ -54,8 +70,8 @@ data Options = Options
   }
 
 -- | The command's arguments, or what is wrong with them.
-options :: [String] -> Either String Options
-options = go (Options [] Nothing Nothing Nothing [] False)
+options :: Kind -> [String] -> Either String Options
+options kind = go (Options kind [] Nothing Nothing Nothing [] False)
   where
     go o = \case
       "-i" : dir : rest -> go o {optDirs = optDirs o ++ [dir]} rest
@@ -97,10 +113,10 @@ data Run = Run {ruOptions :: Options, ruDir :: FilePath, ruSeed :: Int}
 runTests :: Options -> IO ExitCode
 runTests opts = do
   let paths = if null (optPaths opts) then ["."] else optPaths opts
-  found <- mapM (filesUnder isTestFile) paths
+  found <- mapM (filesUnder wanted) paths
   case ([p | (p, Nothing) <- zip paths found], nub (concat [fs | Just fs <- found])) of
     (p : _, _) -> failWith (p ++ ": no such file or directory")
-    (_, []) -> failWith ("hago test: no test files in " ++ intercalate ", " paths ++ ": a test file is a module whose name ends in Test, as QueueTest.hgo")
+    (_, []) -> failWith (commandOf kind ++ ": no " ++ thingOf kind ++ " files in " ++ intercalate ", " paths ++ ": a " ++ thingOf kind ++ " file is a module whose name ends in " ++ endOf kind ++ ", as " ++ exampleOf kind)
     (_, files) -> do
       pid <- getCurrentPid
       tmp <- (</> ("hago-test-" ++ show pid)) <$> getTemporaryDirectory
@@ -108,12 +124,14 @@ runTests opts = do
       let run = Run opts tmp (fromMaybe (fromIntegral (clock `mod` 1000000000)) (optSeed opts))
       createDirectoryIfMissing True tmp
       tally <- (do
-          headers <- mapM headerOf files
+          headers <- mapM (headerOf kind) files
           groups <- grouped [f | Right f <- headers]
           (mconcat [t | Left t <- headers] <>) . mconcat <$> mapM (uncurry (runGroup run)) groups)
         `finally` removeDirectoryRecursive tmp
       summary tally
   where
+    kind = optKind opts
+    wanted = if kind == Tests then isTestFile else ((endOf kind ++ ".hgo") `isSuffixOf`)
     failWith msg = reportError msg >> pure (ExitFailure 1)
     -- the files of each directory whose modules are looked for from the same
     -- one, in the same Go module
@@ -123,13 +141,15 @@ runTests opts = do
         let fs = [f | (k', f) <- keyed, k' == k]
         path <- searchPath (optDirs opts) (maybe "." (takeDirectory . fiPath) (listToMaybe fs))
         pure (path {spDirs = fst k : spDirs path}, fs)) (nub (map fst keyed))
-    summary (Tally passed failed broken) = do
-      putStrLn . intercalate ", " $
-        [ if failed > 0 then show failed ++ " of " ++ show (passed + failed) ++ " failed"
-          else if passed > 0 then show passed ++ " passed"
-          else maybe "no tests" ("no tests match -run " ++) (optRun opts) ]
-        ++ [count broken "file" ++ " could not be tested" | broken > 0]
-      pure (if failed + broken > 0 then ExitFailure 1 else ExitSuccess)
+    summary (Tally passed failed broken)
+      | kind == Benches, failed == 0, passed > 0 = if broken > 0 then ExitFailure 1 <$ putStrLn (count broken "file" ++ " could not be measured") else pure ExitSuccess
+      | otherwise = do
+          putStrLn . intercalate ", " $
+            [ if failed > 0 then show failed ++ " of " ++ show (passed + failed) ++ " failed"
+              else if passed > 0 then show passed ++ " passed"
+              else maybe ("no " ++ thingOf kind ++ "s") (("no " ++ thingOf kind ++ "s match -run ") ++) (optRun opts) ]
+            ++ [count broken "file" ++ " could not be " ++ (if kind == Tests then "tested" else "measured") | broken > 0]
+          pure (if failed + broken > 0 then ExitFailure 1 else ExitSuccess)
 
 count :: Int -> String -> String
 count n thing = show n ++ " " ++ thing ++ (if n == 1 then "" else "s")
@@ -156,18 +176,18 @@ filesUnder wanted path = do
 
 -- | What a test file is, from its header; or that it cannot be tested,
 -- already said.
-headerOf :: FilePath -> IO (Either Tally File)
-headerOf path = do
+headerOf :: Kind -> FilePath -> IO (Either Tally File)
+headerOf kind path = do
   src <- readFile path
   here <- getCurrentDirectory
   full <- makeAbsolute path
   case parseModule path src of
     Left e -> refused =<< quoteSource e
     Right m
-      | name == "Main" -> refused (path ++ ": a test file is a module, so that hago test can import it: start it with\n  module " ++ takeBaseName path ++ " where\nand leave main out")
+      | name == "Main" -> refused (path ++ ": a " ++ thingOf kind ++ " file is a module, so that " ++ commandOf kind ++ " can import it: start it with\n  module " ++ takeBaseName path ++ " where\nand leave main out")
       | here </> file /= here </> path, full /= above </> moduleFile name -> refused (path ++ ": declares module " ++ name ++ ", which is looked for in " ++ file)
       | i : _ <- [i | i <- modImports m, impModule i == "Main"] ->
-          refused =<< quoteSource (showLoc (impLoc i) ++ ": a test cannot import a program's Main: hago test makes a program with a main of its own\n\nMove what it tests to a module, which the test and Main both import.")
+          refused =<< quoteSource (showLoc (impLoc i) ++ ": a " ++ thingOf kind ++ " cannot import a program's Main: " ++ commandOf kind ++ " makes a program with a main of its own\n\nMove what it " ++ (if kind == Tests then "tests" else "measures") ++ " to a module, which the " ++ thingOf kind ++ " and Main both import.")
       | otherwise -> pure (Right (File file name root))
       where
         name = modName m
@@ -200,19 +220,21 @@ type Unit = (Name, String, Iface)
 -- not compile are said, and the others make one program.
 runGroup :: Run -> SearchPath -> [File] -> IO Tally
 runGroup run path files = do
-  (broken, units) <- compileFiles path files
+  (broken, units) <- compileFiles kind path files
   said <- mapM (\(f, e) -> quoteSource e >>= brokenFile (fiPath f)) broken
   let good = [f | f <- files, fiPath f `notElem` map (fiPath . fst) broken]
   ((mconcat said) <>) <$> if null good then pure mempty else runProgram run path good units
+  where
+    kind = optKind (ruOptions run)
 
 -- | The files that do not compile, with their errors; and if all do, their
 -- modules and what they import.
-compileFiles :: SearchPath -> [File] -> IO ([(File, String)], Maybe [Unit])
-compileFiles path files =
-  testInterfaces path (map fiModule files ++ ["Test.QuickCheck", "System.Environment", "Data.Maybe"]) >>= \case
+compileFiles :: Kind -> SearchPath -> [File] -> IO ([(File, String)], Maybe [Unit])
+compileFiles kind path files =
+  testInterfaces path (map fiModule files ++ [if kind == Tests then "Test.QuickCheck" else "Test.Bench", "System.Environment", "Data.Maybe"]) >>= \case
     Right units -> pure ([], Just units)
     Left e | [f] <- files -> pure ([(f, e)], Nothing)
-           | otherwise -> (\(a, _) (b, _) -> (a ++ b, Nothing)) <$> compileFiles path before <*> compileFiles path after
+           | otherwise -> (\(a, _) (b, _) -> (a ++ b, Nothing)) <$> compileFiles kind path before <*> compileFiles kind path after
   where
     (before, after) = halves files
 
@@ -222,7 +244,7 @@ halves xs = splitAt (length xs `div` 2) xs
 -- | Tests files that compile as one program, or if that cannot be, as two.
 runProgram :: Run -> SearchPath -> [File] -> Maybe [Unit] -> IO Tally
 runProgram run path files known = do
-  units <- maybe (fromMaybe [] . snd <$> compileFiles path files) pure known
+  units <- maybe (fromMaybe [] . snd <$> compileFiles (optKind (ruOptions run)) path files) pure known
   built <- buildProgram run path files units
   case (built, files) of
     (Right (tests, selected), _) -> mconcat <$> mapM (\f -> runFile run f [(i, t) | (i, t) <- zip [0 ..] tests, fiPath (teFile t) == fiPath f] selected) files
@@ -235,7 +257,7 @@ buildProgram :: Run -> SearchPath -> [File] -> [Unit] -> IO (Either String ([Tes
 buildProgram run path files units
   | null tests = pure (Right ([], S.empty))
   | otherwise =
-      compileTests path units (S.fromList (map teName tests)) (mainSource tests) >>= \case
+      compileTests path units (S.fromList (map teName tests)) ((if kind == Tests then mainSource else benchSource) tests) >>= \case
         Left e -> pure (Left e)
         Right compiled -> maybe (pure Nothing) keptProgram (coKey compiled) >>= \case
           Just kept -> copyFile kept exe >> matched
@@ -243,9 +265,10 @@ buildProgram run path files units
             Left e -> pure (Left e)
             Right () -> mapM_ (`keepProgram` exe) (coKey compiled) >> matched
   where
+    kind = optKind (ruOptions run)
     matched = fmap ((,) tests) <$> matching
     everything = mconcat [ifChecked i | (_, _, i) <- units]
-    tests = concat [testsOf everything i f | f <- files, (n, _, i) <- units, n == fiModule f]
+    tests = concat [(if kind == Tests then testsOf everything i f else benchesOf i f) | f <- files, (n, _, i) <- units, n == fiModule f]
     exe = ruDir run </> "tests"
     label = intercalate ", " (map fiPath files)
     build go = case (spRoot path, importsOutside (goText go)) of
@@ -263,15 +286,15 @@ buildProgram run path files units
             ExitFailure _ -> Left (label ++ ": go build failed:\n" ++ strip (out ++ err))
     -- not optimised much for a few cases of each test, which take less than
     -- what go takes to copy functions into their callers
-    few = maybe True (<= 1000) (optTests (ruOptions run))
+    few = kind == Tests && maybe True (<= 1000) (optTests (ruOptions run))
     matching = do
       (code, out, err) <- readCreateProcessWithExitCode (proc exe ["-match", fromMaybe "" (optRun (ruOptions run))]) ""
       case (code, words out) of
         (ExitSuccess, is)
           | all (all isDigit) is -> pure (Right (S.fromList (map read is)))
           -- the expression is wrong, for every file
-          | otherwise -> reportError ("hago test: -run: " ++ strip out) >> exitFailure
-        _ -> pure (Left (label ++ ": failed before its tests could run:\n" ++ strip (unlines (withoutTrace id (lines err)))))
+          | otherwise -> reportError (commandOf kind ++ ": -run: " ++ strip out) >> exitFailure
+        _ -> pure (Left (label ++ ": failed before its " ++ thingOf kind ++ "s could run:\n" ++ strip (unlines (withoutTrace id (lines err)))))
     strip = reverse . dropWhile (`elem` "\n ") . reverse
 
 -- | The tests of a module, in the order of its source: what it defines and
@@ -322,6 +345,64 @@ testsOf everything iface file = tests
       (TCon a as, TCon b bs) | a == b, length as == length bs -> foldM match s (zip as bs)
       (TFun a b, TFun c d) -> match s (a, c) >>= \s' -> match s' (b, d)
       _ -> Nothing
+
+-- | What a module has to measure, in the order of its source: the values of
+-- type Benchmark that it defines and exports.
+benchesOf :: Iface -> File -> [Test]
+benchesOf iface file =
+  [ Test n (maybe (fiPath file) (\(p, l, _) -> p ++ ":" ++ show l) (M.lookup n places)) file (if given t then Nothing else Just (taking n))
+  | n <- sortOn (\x -> (\(_, l, c) -> (l, c)) <$> M.lookup x places) exported, Just (Forall _ _ t) <- [M.lookup n (ckVars own)], isBench t ]
+  where
+    own = ifChecked iface
+    exported = [n | Just t <- [M.lookup (fiModule file) (rnExports (ifRenamed iface))], (x, n) <- M.toList (tVals t), n == fiModule file ++ "." ++ x]
+    places = M.fromList [(tbName b, l) | b <- ckBinds own, Just l <- [tbLoc b]]
+    isBench = \case
+      TFun _ b -> isBench b
+      t -> given t
+    given t = case t of
+      TCon "Test.Bench.Benchmark" [] -> True
+      _ -> False
+    taking n = unlines
+      [ unqual n ++ " takes an argument, and hago bench does not know which to give it: export one"
+      , "for each that is to be measured, as " ++ unqual n ++ "1000 = " ++ unqual n ++ " 1000" ]
+
+-- | The program's Main for what is measured, as 'mainSource' is for tests.
+benchSource :: [Test] -> String
+benchSource benches = unlines $
+  [ "module Main where"
+  , "import Test.Bench"
+  , "import qualified Data.String as S"
+  , "import System.Environment (getArgs)"
+  , "import Data.Maybe (mapMaybe)" ]
+  ++ ["import qualified " ++ m | m <- nub (map (fiModule . teFile) benches)]
+  ++
+  [ "foreign import go \"regexp.MatchString\" matches :: String -> String -> Either String Bool"
+  , "name :: Int -> String"
+  , "name i = case i of" ]
+  ++ ["  " ++ show i ++ " -> " ++ show (teName t) | (i, t) <- numbered]
+  ++
+  [ "  _ -> \"\""
+  , "benchmark :: Int -> Benchmark"
+  , "benchmark i = case i of" ]
+  ++ ["  " ++ show i ++ " -> " ++ teName t | (i, t) <- numbered, not (isJust (teProblem t))]
+  ++
+  [ "  _ -> error \"no such benchmark\""
+  , "main :: IO ()"
+  , "main = getArgs >>= \\args -> case args of"
+  , "  [\"-match\", e] -> case matches e \"\" of"
+  , "    Left why -> putStrLn why"
+  , "    Right _ -> forM_ [0 .. " ++ show (length benches - 1) ++ "] (\\i -> when (matches e (name i) == Right True) (print i))"
+  , "  events : chosen -> mapM_ (run events) (mapMaybe read chosen)"
+  , "  _ -> pure ()"
+  , "run :: String -> Int -> IO ()"
+  , "run events i = do"
+  , "  _ <- appendFile events (\"\\n\" ++ show i)"
+  , "  m <- measure (benchmark i)"
+  , "  putStrLn (S.justifyLeft " ++ show (maximum (map (length . teName) benches)) ++ " ' ' (name i) ++ \"   \" ++ show m)"
+  , "  _ <- appendFile events \" ok\""
+  , "  pure ()" ]
+  where
+    numbered = zip [0 :: Int ..] benches
 
 -- | The program's Main. With -match and an expression, it prints the numbers
 -- of the tests whose name matches. Otherwise its arguments are a file to
@@ -385,15 +466,16 @@ quoted s
 -- in another from the next test each time one ends it.
 runFile :: Run -> File -> [(Int, Test)] -> S.Set Int -> IO Tally
 runFile run file tests selected
-  | null tests = mempty <$ say ("?    " ++ fiModule file ++ "   no tests: a test is a Property, or a function that gives one, that the module exports")
+  | null tests = mempty <$ say ("?    " ++ fiModule file ++ "   " ++ (if kind == Tests then "no tests: a test is a Property, or a function that gives one, that the module exports" else "no benchmarks: one is a Benchmark of Test.Bench that the module exports, as sorting = bench sort [3, 1, 2]"))
   | otherwise = do
       let (bad, good) = partition (isJust . teProblem . snd) [(i, t) | (i, t) <- tests, S.member i selected]
       mapM_ (\(_, t) -> failed t (lines (fromMaybe "" (teProblem t)))) bad
       (Tally 0 (length bad) 0 <>) <$> go good
   where
     opts = ruOptions run
+    kind = optKind opts
     events = ruDir run </> "events"
-    command = unwords (["hago test"] ++ concat [["-i", quoted d] | d <- optDirs opts] ++ maybe [] (\n -> ["-tests", show n]) (optTests opts) ++ ["-seed", show (ruSeed run)])
+    command = unwords ([commandOf kind] ++ concat [["-i", quoted d] | d <- optDirs opts] ++ maybe [] (\n -> ["-tests", show n]) (optTests opts) ++ (if kind == Tests then ["-seed", show (ruSeed run)] else []))
     say l = putStrLn l >> hFlush stdout
     failed t ls = do
       say ("FAIL " ++ padded (map snd tests) t ++ "   " ++ teAt t)
@@ -403,7 +485,7 @@ runFile run file tests selected
       exe <- makeAbsolute (ruDir run </> "tests")
       here <- getCurrentDirectory
       writeFile events ""
-      code <- runThrough (\l -> not (optQuiet opts && "ok   " `isPrefixOf` l)) (makeRelative here . normalise . (takeDirectory (fiPath file) </>)) (proc exe ([events, show (ruSeed run), show (fromMaybe 100 (optTests opts)), command] ++ map (show . fst) ts))
+      code <- runThrough (\l -> not (optQuiet opts && "ok   " `isPrefixOf` l)) (makeRelative here . normalise . (takeDirectory (fiPath file) </>)) (proc exe ([events] ++ (if kind == Tests then [show (ruSeed run), show (fromMaybe 100 (optTests opts)), command] else []) ++ map (show . fst) ts))
         {cwd = case takeDirectory (fiPath file) of { "" -> Nothing; d -> Just d }}
       done <- map words . filter (not . null) . lines <$> readFile events
       let passedN = length [() | [_, "ok"] <- done]
@@ -420,7 +502,7 @@ runFile run file tests selected
         -- what a test that had finished left running did
         _ | code /= ExitSuccess -> do
               say ("FAIL " ++ fiPath file)
-              say ("     Something its tests left running, as a thread, ended the program after " ++ maybe "they started" (maybe "one" teName . (`lookup` ts)) lastOne ++ ".")
+              say ("     Something its " ++ thingOf kind ++ "s left running, as a thread, ended the program after " ++ maybe "they started" (maybe "one" teName . (`lookup` ts)) lastOne ++ ".")
               ((tally <> Tally 0 1 0) <>) <$> go (if null done then [] else after lastOne)
           | otherwise -> pure tally
 

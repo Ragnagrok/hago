@@ -1,0 +1,9 @@
+module GoodBench (goesThroughLists, inARecord, anAction, nothingAsked) where
+
+import Test.Bench
+
+goesThroughLists, inARecord, anAction, nothingAsked :: Benchmark
+goesThroughLists = bench (map (+ 1)) [1 .. 100000 :: Int]
+inARecord = bench (\n -> Just (1 :: Int, [1 .. n :: Int])) 100000
+anAction = benchIO (readFile "GoodBench.hgo")
+nothingAsked = bench (\(a, b) -> a * b + 1) (6, 7 :: Int)

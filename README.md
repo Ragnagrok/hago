@@ -77,6 +77,7 @@ hago run examples/lazy.hgo                 # compile and run
 hago build examples/lazy.hgo -o lazy       # just compile (to Go: -o lazy.go)
 hago check examples/lazy.hgo               # just type check
 hago test                                  # run the tests under the current directory
+hago bench                                 # measure what the *Bench.hgo under it export
 hago repl                                  # evaluate expressions as you type them
 hago fmt FILE...                           # lay out files, as gofmt does
 hago doc                                   # the library's reference, into docs/library
@@ -148,6 +149,7 @@ A tag `v0.1.0`, the version that `hago.cabal` has, makes a release with the bina
 | `editors/vscode/` | the VS Code extension: the TextMate grammar, and a client of `hago lsp`; `editors/README.md` says how other editors use it |
 | `search-path/` | a program whose modules are found through `-i` and `HAGO_PATH`, run in its own Go module |
 | `packages/` | a program that uses a package its `go.mod` requires (`app/`, `shapes/`), and three versions of another for `hago diff` (`diff/`) |
+| `hago-bench/` | what `hago bench` can measure and what it cannot, and what it says |
 | `hago-test/` | test files that fail in each way a test can, and what `hago test` says of them |
 | `verify/` | a project with an error in each file and one without any, and what `hago verify` and `hago api` say of them |
 | `bench/json-input.go` | writes the JSON of the benchmark in [Performance](docs/guide/16-performance.md) |

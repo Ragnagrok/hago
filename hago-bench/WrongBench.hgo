@@ -1,0 +1,10 @@
+module WrongBench (atSize, notRun, fine) where
+
+import Test.Bench
+
+atSize :: Int -> Benchmark
+atSize n = bench (* 2) n
+
+notRun, fine :: Benchmark
+notRun = bench readFile "GoodBench.hgo"
+fine = bench (* 2) (21 :: Int)

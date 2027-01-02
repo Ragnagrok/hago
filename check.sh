@@ -643,6 +643,15 @@ if output=$(cd "$tests" && eval "\"\$hago\" $repeated" 2>&1) || [ "$output" != "
 else
   echo "ok   hago test repeats a failure as it says"
 fi
+# hago bench: what hago-bench/ has to measure, with its times and figures left
+# out; what asks for memory and what does not; and what cannot be measured
+status=0
+actual=$(cd hago-bench && "$hago" bench 2>&1 | sed -E 's/[0-9.]+ (ns|µs|ms|s) +±[0-9]+% */TIME /; s/[0-9.]+ (B|KB|MB) in [0-9]+ allocations?/MEMORY/'; exit "${PIPESTATUS[0]}") || status=$?
+if [ $status == 1 ] && [ "$actual" == "$(cat hago-bench/all.out)" ]; then
+  echo "ok   hago-bench/, what hago bench measures and what it says it cannot"
+else
+  echo "FAIL hago-bench/ exited with $status and gave:"; diff <(echo "$actual") hago-bench/all.out || true; failures=1
+fi
 # one that dies with more to say than a pipe holds: it waited for somebody to read it
 if output=$(cd "$tests" && GOTRACEBACK=all timeout 60 "$hago" test -run EndsTest.overflows EndsTest.hgo 2>&1) || ! [[ $output == *"with status 2"* ]]; then
   echo "FAIL hago test of a program that dies with a long trace gave:"; echo "$output" | head -20; failures=1

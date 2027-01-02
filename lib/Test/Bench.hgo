@@ -1,0 +1,74 @@
+-- How long a function takes, and how much memory it asks for. hago bench
+-- measures each Benchmark that a module whose name ends in Bench exports:
+--
+--   module WordsBench (counting, reading) where
+--
+--   import Test.Bench
+--   import Words (count)
+--
+--   counting, reading :: Benchmark
+--   counting = bench count (unwords (replicate 1000 "the cat sat"))
+--   reading = benchIO (readFile "words.txt")
+--
+-- says, a line for each, the time of one run, how much it changed from one
+-- round of runs to another, and what it asked memory for:
+--
+--   counting    61.2 µs  ±1%    24.1 KB in 312 allocations
+--   reading     8.45 µs  ±2%    1.2 KB in 7 allocations
+--
+-- Memory asked for at each step of a loop is most often what makes it slow,
+-- and less of it is less for the garbage collector to do later.
+module Test.Bench (Benchmark, bench, benchIO, Measured (..), measure) where
+
+import qualified Data.String as S
+import Data.Vector (Vector)
+import qualified Data.Vector as V
+import Numeric (showFFloat)
+
+-- Something to measure.
+foreign import go type "rt_Benchmark" Benchmark
+
+-- | A function given an argument, which is computed before, and is not
+-- measured. Of what it gives, a list is gone through to its end, also one in
+-- a record, a tuple or a Maybe. One of two arguments is given the first, as in
+-- bench (Map.lookup 7) m, or both, as in bench (uncurry add) (1, 2).
+foreign import go "rt_bench" bench :: (a -> b) -> a -> Benchmark
+
+-- | An action, run each time.
+foreign import go "rt_benchIO" benchIO :: IO a -> Benchmark
+
+foreign import go "rt_benchMeasure" goMeasure :: Benchmark -> IO (Vector Double)
+
+-- What one run took: its time in nanoseconds, how far from it the middle
+-- half of the rounds goes, as a part of it (0.02 is ±2%), and the bytes of
+-- memory it asked for, in how many allocations.
+data Measured = Measured {nanoseconds :: Double, spread :: Double, bytes :: Int, allocations :: Int}
+  deriving Eq
+
+instance Show Measured where
+  show m = S.justifyLeft 9 ' ' (time m.nanoseconds) ++ S.justifyLeft 7 ' ' ("±" ++ show (round (m.spread * 100) :: Int) ++ "%") ++ memory
+    where
+      memory = if m.allocations == 0 then "no memory" else size m.bytes ++ " in " ++ show m.allocations ++ (if m.allocations == 1 then " allocation" else " allocations")
+
+-- | Measures it, in a second or so; more, if one run takes more than half of
+-- one.
+measure :: Benchmark -> IO Measured
+measure b = (\v -> let at i = v V.!? i ?? 0 in Measured {nanoseconds = at 0, spread = at 1, bytes = round (at 2), allocations = round (at 3)}) <$> goMeasure b
+
+time :: Double -> String
+time t
+  | t < 1e3 = three t ++ " ns"
+  | t < 1e6 = three (t / 1e3) ++ " µs"
+  | t < 1e9 = three (t / 1e6) ++ " ms"
+  | otherwise = three (t / 1e9) ++ " s"
+
+size :: Int -> String
+size n
+  | n < 1000 = show n ++ " B"
+  | n < 1000000 = three (fromIntegral n / 1e3) ++ " KB"
+  | n < 1000000000 = three (fromIntegral n / 1e6) ++ " MB"
+  | otherwise = three (fromIntegral n / 1e9) ++ " GB"
+
+-- Three figures, as more would change at the next run.
+three :: Double -> String
+three x = showFFloat (Just (if x < 9.995 then 2 else if x < 99.95 then 1 else 0)) x ""

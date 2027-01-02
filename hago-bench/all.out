@@ -1,0 +1,18 @@
+MainBench.hgo: a benchmark file is a module, so that hago bench can import it: start it with
+  module MainBench where
+and leave main out
+FAIL MainBench.hgo
+GoodBench.goesThroughLists   TIME MEMORY
+GoodBench.inARecord          TIME MEMORY
+GoodBench.anAction           TIME MEMORY
+GoodBench.nothingAsked       TIME no memory
+FAIL WrongBench.atSize   WrongBench.hgo:6
+     atSize takes an argument, and hago bench does not know which to give it: export one
+     for each that is to be measured, as atSize1000 = atSize 1000
+error: what is measured gives a function or an action, and nothing of it runs: give the function all it takes, and measure an action with benchIO
+  at WrongBench.hgo:9
+FAIL WrongBench.notRun   WrongBench.hgo:9
+     It ended the program, with status 1.
+     repeat it: hago bench -run WrongBench.notRun WrongBench.hgo
+WrongBench.fine              TIME no memory
+2 of 7 failed, 1 file could not be measured

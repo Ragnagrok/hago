@@ -15,7 +15,8 @@ hago run Main.hgo ARGS           # compiles and runs
 
 `verify` says the errors of every file at once, up to twelve, each with its place, what is wrong, and often what to
 write instead: believe its hint. Write the whole program and its tests, and then run it. Its parts are commands too:
-`hago fmt FILE...`, `hago check FILE`, `hago test` and `hago build FILE -o OUT`.
+`hago fmt FILE...`, `hago check FILE`, `hago test` and `hago build FILE -o OUT`. To make something faster, `hago bench` says the time and
+the memory of each `Benchmark` (`sorting = bench sort xs`, of `Test.Bench`) that a `...Bench.hgo` exports.
 
 ## What is not as in Haskell
 

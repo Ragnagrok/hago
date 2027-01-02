@@ -42,6 +42,10 @@ usage = unlines
   , "                                                     the current directory if none is given: those whose name"
   , "                                                     matches REGEX, with N cases each (100), repeating a run"
   , "                                                     by its seed"
+  , "       hago bench [-i DIR]... [-run REGEX] [FILE.hgo|DIR]..."
+  , "                                                     measure what the files named as QueueBench.hgo export,"
+  , "                                                     with Test.Bench: the time of a run and the memory it"
+  , "                                                     asks for"
   , "       hago verify [-i DIR]... [-o OUT] [FILE.hgo|DIR]..."
   , "                                                     all that a change needs: lays out the files under the"
   , "                                                     current directory, if none is given, checks them and runs"
@@ -74,7 +78,7 @@ main = prepare >> flip finally writesDone (orNoGo $ getArgs >>= \args -> case ar
   _ | wantsHelp args -> putStr usage
   [a] | a `elem` ["version", "--version"] -> versions >>= putStr
   -- an option no command has, which would be taken for a file
-  _ | cmd : rest <- args, bad : _ <- [a | a <- ours cmd rest, "-" `isPrefixOf` a, a `notElem` ["-i", "-o", "--check"] ++ (case cmd of "test" -> ["-run", "-seed", "-tests"]; "diff" -> ["--calls"]; "lsp" -> ["--stdio"]; _ -> [])] ->
+  _ | cmd : rest <- args, bad : _ <- [a | a <- ours cmd rest, "-" `isPrefixOf` a, a `notElem` ["-i", "-o", "--check"] ++ (case cmd of "test" -> ["-run", "-seed", "-tests"]; "bench" -> ["-run"]; "diff" -> ["--calls"]; "lsp" -> ["--stdio"]; _ -> [])] ->
         hPutStrLn stderr ("hago " ++ cmd ++ ": unknown option " ++ bad) >> hPutStr stderr usage >> exitFailure
   -- a file that is not there, said so before anything reads it
   cmd : rest | missing@(_ : _) <- filesOf cmd rest -> do
@@ -125,7 +129,8 @@ dispatch args = case args of
     if takeExtension out == ".go" then build path file out else buildExecutable path file out
   "run" : rest | (dirs, file : progArgs) <- leadingIncludes rest, not ("-" `isPrefixOf` file) -> withPath dirs file $ \path -> run path file progArgs
   "check" : rest | (dirs, [file]) <- includes rest -> withPath dirs file $ \path -> checkFile path file >>= either (\err -> reportError err >> exitFailure) pure
-  "test" : rest -> either (\e -> reportError ("hago test: " ++ e) >> exitFailure) (\o -> Test.runTests o >>= exitWith) (Test.options rest)
+  "test" : rest -> either (\e -> reportError ("hago test: " ++ e) >> exitFailure) (\o -> Test.runTests o >>= exitWith) (Test.options Test.Tests rest)
+  "bench" : rest -> either (\e -> reportError ("hago bench: " ++ e) >> exitFailure) (\o -> Test.runTests o >>= exitWith) (Test.options Test.Benches rest)
   "verify" : rest | (dirs, others) <- includes rest, (files, Right out) <- outOf others -> verify dirs files out
   "api" : rest | (dirs, names@(_ : _)) <- includes rest -> searchPath dirs "." >>= \path -> api path names
   ["doc"] -> doc ("docs" </> "library")
@@ -456,7 +461,7 @@ verify dirs paths out = do
     (Just _, several) -> failVerify ("-o builds one program, and here are several: " ++ intercalate ", " several ++ "; name its file, and build it with hago build")
   let tests = filter Test.isTestFile files
   tested <- if null tests then putStrLn "no tests" >> pure ExitSuccess else
-    Test.runTests (Test.Options dirs Nothing Nothing Nothing tests True)
+    Test.runTests (Test.Options Test.Tests dirs Nothing Nothing Nothing tests True)
   case building of
     Nothing -> exitWith tested
     Just (o, exe, partial, wait) -> do

@@ -25,6 +25,7 @@ hago build examples/lazy.hgo -o lazy       # just compile, to an executable
 hago build examples/lazy.hgo -o lazy.go    # or to Go
 hago check examples/lazy.hgo               # just type check
 hago test                                  # run the tests under the current directory
+hago bench                                 # measure what the *Bench.hgo under it export
 hago verify                                # lay out, check and test what is in this directory
 hago api Data.Map                          # what a module exports, or where a name is
 hago doc                                   # the library's reference, into docs/library

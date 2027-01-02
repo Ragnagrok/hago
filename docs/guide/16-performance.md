@@ -152,6 +152,46 @@ input.json`.
   a lock on each access, unless no other thread can reach it, which the sieve's cannot (0.03 s
   alone, 0.04 s in a program with threads).
 
+## Measuring a function
+
+`hago bench` measures what the files named as `WordsBench.hgo` export, each value of type
+`Benchmark`, of `Test.Bench`:
+
+```haskell
+module WordsBench (sorted, hashed) where
+
+import qualified Data.HashMap.Strict as HashMap
+import qualified Data.Map as Map
+import Test.Bench
+
+sorted, hashed :: Benchmark
+sorted = bench (foldl' (\m w -> Map.insertWith (+) w (1 :: Int) m) Map.empty) text
+hashed = bench (foldl' (\m w -> HashMap.insertWith (+) w (1 :: Int) m) HashMap.empty) text
+
+text :: [String]
+text = [show (n * n `mod` 1009) | n <- [1 .. 10000 :: Int]]
+```
+
+```
+$ hago bench
+WordsBench.sorted   2.07 ms  ±6%    5.48 MB in 93094 allocations
+WordsBench.hashed   1.87 ms  ±7%    6.87 MB in 67723 allocations
+```
+
+Each line has the time of one run, how far from it the middle half of the rounds goes, and the
+memory it asked for. **Look at the memory first:** in a loop, what is asked for at each step is most
+often what makes it slow, and a function that should ask for none and does has something to find.
+
+- `bench f x` measures the function, and not what it takes to make `x`. Of what it gives, a list is
+  gone through to its end, since the rest of one is computed only when something asks for it.
+- `benchIO action` runs an action each time.
+- `hago bench -run sorted` measures those whose name matches, as with `hago test`.
+- `measure`, of the same module, gives the figures to a program of your own.
+
+Measure with the machine at rest: a difference smaller than the `±` of the two is none. And a
+function measured alone is not the program: where the time of a whole program goes is what a
+profile says.
+
 ## Profiles
 
 `withCPUProfile` (`Debug.Profile`) runs an action and writes where its time went:
