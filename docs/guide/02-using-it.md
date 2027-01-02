@@ -374,10 +374,20 @@ With it both tests pass.
 
 ## Editors
 
-`hago lsp` is what an editor talks to, by the Language Server Protocol: it says the errors of what
-is being typed, in the open files and in the modules they import, without saving them, and gives the
-layout of `hago fmt` and the outline of a file. An editor starts it, so there is nothing to run, nor
-anything to install besides `hago`.
+`hago lsp` is what an editor talks to, by the Language Server Protocol. An editor starts it, so there
+is nothing to run, nor anything to install besides `hago`. With it, an editor has:
+
+- **The errors** of what is being typed, in the open files and in the modules they import, without
+  saving them.
+- **What a name is:** its type, the one it has in that place, and the comment that its definition has.
+- **Where it is defined:** in the same file, in another module, or in the library, whose source opens.
+- **What can be written:** first what has the type that is missing there, and then the rest. After a
+  dot, the fields of what is before it; after `import`, the modules, and what each one exports.
+- **Changes ready to make:** the import that is missing, the name that was meant, and the signature
+  of a definition that has none.
+- The layout of `hago fmt`, and the outline of a file.
+
+While there is an error, all of this goes on with what is known of the rest of the file.
 
 [`editors/vscode`](https://github.com/Ragnagrok/hago/tree/main/editors/vscode) is the VS Code
 extension, plain JavaScript that installs from the folder (see [its

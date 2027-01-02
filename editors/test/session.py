@@ -100,6 +100,120 @@ def same(what, got, expected):
         print('FAIL %s:\n  got      %r\n  expected %r' % (what, got, expected))
 
 
+STORE = """module Store (Item (..), total) where
+
+-- | What is sold.
+data Item = Item {name :: String, price :: Int}
+  deriving (Eq, Show)
+
+-- | The price of everything.
+total :: [Item] -> Int
+total = sum . map (.price)
+"""
+
+BUY = """module Main where
+
+import Data.List (sortOn)
+import qualified Data.Map as Map
+import Store
+
+byName :: [Item] -> Map.Map String Item
+byName items = foldr add Map.empty items
+  where
+    add item known = Map.insert item.name item known
+
+twice x = x + x
+
+main :: IO ()
+main = do
+  let items = [Item "pen" 3, Item {name = "ink", price = 7}]
+      dear = filter (\\i -> i.price > 5) items
+  line <- getLine
+  putStrLn (line ++ show (twice (total dear)))
+  print (map (.name) (sortOn (.price) items), byName items)
+"""
+
+
+def questions(e, write):
+    """What a name is, where it is defined, what fits, and what can be done about a problem."""
+    write('Store.hgo', STORE)
+    write('Buy.hgo', BUY)
+    same('the program that is asked about', e.open('Buy.hgo'), [])
+
+    def ask(method, up, **more):
+        """About the place where a start of the program ends."""
+        return e.ask('textDocument/' + method, {'textDocument': {'uri': e.uri('Buy.hgo')}, **more,
+                                                'position': {'line': up.count('\n'), 'character': len(up) - up.rfind('\n') - 1}})
+
+    def upto(text, before, after=''):
+        """The program until between two texts that are together once in it."""
+        assert text.count(before + after) == 1, before + after
+        return text[:text.index(before + after) + len(before)]
+
+    def hover(before, after=''):
+        r = ask('hover', upto(BUY, before, after))
+        return r and r['contents']['value'].replace('```haskell\n', '').replace('\n```', '').strip().split('\n')
+
+    def definition(before, after=''):
+        r = ask('definition', upto(BUY, before, after))
+        return r and (os.path.basename(r['uri']), r['range']['start']['line'], r['range']['start']['character'])
+
+    same('a variable', hover('(twice (total de', 'ar'), ['dear :: [Item]'])
+    same('where it is bound', definition('(twice (total de', 'ar'), ('Buy.hgo', 16, 6))
+    same('a variable of a lambda, by its binding', hover('(\\', 'i ->'), ['i :: Item'])
+    same('a local function, before its definition', definition('foldr ', 'add'), ('Buy.hgo', 9, 4))
+    same('one that a bind has', definition('putStrLn (', 'line'), ('Buy.hgo', 17, 2))
+    same('a function of another module', hover('(twice (to', 'tal'), ['total :: [Item] -> Int', '', 'The price of everything.', '', '*Store*'])
+    same('which is there', definition('(twice (to', 'tal'), ('Store.hgo', 7, 0))
+    same('a field', hover('i.pri', 'ce >'), ['.price :: Int', '', 'A field of Item.'])
+    same('which is there', definition('i.pri', 'ce >'), ('Store.hgo', 3, 34))
+    same('a constructor', hover('[It', 'em "pen"')[:4], ['data Item = Item { name :: String, price :: Int }', '', '-- here', 'Item :: String -> Int -> Item'])
+    same('the library, and its type here', hover('(sort', 'On (')[:4],
+         ['sortOn :: Ord b => (a -> b) -> [a] -> [a]', '', '-- here', 'sortOn :: (Item -> Int) -> [Item] -> [Item]'])
+    there = ask('definition', upto(BUY, 'Map.ins', 'ert'))
+    path, at = there['uri'][len('file://'):], there['range']['start']['line']
+    same('its source', open(path, encoding='utf-8').read().split('\n')[at].startswith('insert ::'), True)
+    same('one without a signature', hover('tw', 'ice x'), ['twice :: Num a => a -> a'])
+    same('a type that no source declares', hover('main :: ', 'IO')[:1], ['type IO'])
+    same('nothing', (hover('main = ', 'do'), definition('"in', 'k"')), (None, None))
+
+    def completion(old, new, after=''):
+        """What is offered after new, written in place of old."""
+        up = upto(BUY, '', old) + new
+        e.change('Buy.hgo', up + after + BUY[len(upto(BUY, old)):])
+        r = ask('completion', up)
+        return r and [i['label'] for i in r['items']]
+
+    same('what fits goes first', completion('twice (total dear)', 'twice (', ')')[:2], ['total', 'toInt'])
+    same('and what is of that type', completion('twice (total dear)', 'twice (total it', ')')[:1], ['items'])
+    same('of a module', completion('Map.insert', 'Map.ins'), ['insert', 'insertWith', 'insertWithKey', 'insertLookupWithKey'])
+    same('first what fits there', completion('Map.insert', 'Map.')[:1], ['insert'])
+    same('the fields', completion('i.price', 'i.'), ['name', 'price'])
+    same('of a list, none', completion('i.price', 'items.'), [])
+    same('a module', completion('import Store', 'import Data.Mayb'), ['Data.Maybe'])
+    same('what it exports', completion('import Store', 'import Store (to', ')'), ['total'])
+    same('with an error of syntax after it', completion('print (map (.name)', 'print (let in map (.na')[:1], ['name'])
+    same('in a text, nothing', completion('"pen"', '"pen to'), None)
+
+    def fixes(text, line):
+        found = e.change('Buy.hgo', text)
+        problems = [{'range': {'start': {'line': l, 'character': a}, 'end': {'line': l, 'character': b}}, 'message': m} for l, a, b, _, m in found]
+        at = {'line': line, 'character': 0}
+        r = e.ask('textDocument/codeAction', {'textDocument': {'uri': e.uri('Buy.hgo')}, 'range': {'start': at, 'end': at}, 'context': {'diagnostics': problems}})
+        return [(x['title'], [(c['range']['start']['line'], c['range']['end']['line'], c['newText']) for c in x['edit']['changes'][e.uri('Buy.hgo')]]) for x in r]
+
+    same('a signature', fixes(BUY, 11), [('Add the signature twice :: Num a => a -> a', [(11, 11, 'twice :: Num a => a -> a\n')])])
+    same('a name to correct', fixes(BUY.replace('filter (', 'filtr ('), 16), [('Write filter', [(16, 16, 'filter')])])
+    same('an import', fixes(BUY.replace('print (map', 'print (isJust (Just 1)) >> print (map'), 19),
+         [('Import isJust from Data.Maybe', [(5, 5, 'import Data.Maybe (isJust)\n')])])
+    same('one more name of an import', fixes(BUY.replace('filter (', 'partition ('), 16)[:1],
+         [('Import partition from Data.List', [(2, 2, 'import Data.List (sortOn, partition)')])])
+    # a definition with an error keeps what is known of it, and of the others
+    wrong = BUY.replace('show (twice', 'not (twice')
+    same('with an error', len(e.change('Buy.hgo', wrong)) > 0, True)
+    same('the type of a variable of it', ask('hover', upto(wrong, '(total de', 'ar'))['contents']['value'].split('\n')[1], 'dear :: [Item]')
+
+
 def session(hago, root):
     def write(name, text):
         with open(os.path.join(root, name), 'w', encoding='utf-8') as f:
@@ -143,14 +257,17 @@ def session(hago, root):
     same('the outline', [(s['name'], s['range']['start']['line'], s['range']['end']['line']) for s in e.ask('textDocument/documentSymbol', at)],
          [('main', 2, 3), ('Size', 5, 5)])
 
+    questions(e, write)
+
     same('what it does not have', e.ask('textDocument/nothing', at)['code'], -32601)
     same('shutdown', e.ask('shutdown', None), None)
     e.notify('exit', None)
     same('its exit code', e.server.wait(timeout=20), 0)
 
 
-with tempfile.TemporaryDirectory() as directory:
-    session(os.path.abspath(sys.argv[1]), os.path.realpath(directory))
-if failures:
-    sys.exit(1)
-print('a session with hago lsp is as expected')
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as directory:
+        session(os.path.abspath(sys.argv[1]), os.path.realpath(directory))
+    if failures:
+        sys.exit(1)
+    print('a session with hago lsp is as expected')

@@ -84,7 +84,24 @@ data St = St
   , stFields :: M.Map Name [Name]          -- ^ the record types whose fields are visible here, by field
   , stOpened :: S.Set Name                 -- ^ the types whose constructors their modules export: their fields can be used
                                            --   where the type is known, though this module does not import the constructors
+  , stSeen :: Maybe [Seen]                 -- ^ what an editor can ask of, last first, if one is to
   }
+
+-- | A name in the source, for an editor: where it is, its internal name, its
+-- type there; of a field, the type it is of; and of a hole, the local
+-- variables in scope.
+data Seen = Seen {snLoc :: Loc, snName :: Name, snType :: Type, snOf :: Maybe Type, snLocals :: [(Name, Scheme)]}
+
+-- | Keeps a name where the checker is, if an editor is to ask.
+see :: Name -> Type -> Maybe Type -> [(Name, Scheme)] -> TC ()
+see x t of' locals = modify $ \s -> case (stSeen s, stLoc s) of
+  (Just seen, Just l) -> s {stSeen = Just (Seen l x t of' locals : seen)}
+  _ -> s
+
+-- | What was seen, with what is known of the types by now.
+seenSoFar :: St -> [Seen]
+seenSoFar s = [n {snType = z (snType n), snOf = z <$> snOf n, snLocals = [(v, Forall vs ps (z t)) | (v, Forall vs ps t) <- snLocals n]} | n <- concat (stSeen s)]
+  where z = zonk (stSub s)
 
 -- | What a pattern of an existential constructor opens: the rigid type
 -- variables that stand for what it hides, the constraints its context gives
@@ -100,25 +117,30 @@ isHiddenVar :: Name -> Bool
 isHiddenVar = isPrefixOf "ex'"
 
 -- | The state checking starts from.
-initialSt :: Bool -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> S.Set Name -> St
-initialSt marks m spelt fields opened = St
+initialSt :: Bool -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> S.Set Name -> Bool -> St
+initialSt marks m spelt fields opened looking = St
   { stNext = 0, stSub = IM.empty, stWanted = [], stSolved = IM.empty, stLoc = Nothing, stLifted = [], stTaken = S.empty
   , stModule = m, stSpellings = spelt, stHoles = [], stArg = Nothing, stArgOf = IM.empty, stLiterals = IS.empty, stTypeArgs = IS.empty, stSayType = IM.empty, stHidden = Nothing, stBigLiterals = [], stQualifiers = M.empty, stIn = []
-  , stReports = [], stDebug = [], stFields = fields, stOpened = opened, stMarks = marks }
+  , stReports = [], stDebug = [], stFields = fields, stOpened = opened, stMarks = marks
+  , stSeen = if looking then Just [] else Nothing }
 
 -- | A hole, _ or _name where an expression goes: where, its name, its type,
 -- and the local variables in scope there.
 data Hole = Hole (Maybe Loc) Name Type [(Name, Scheme)]
 
 -- | An error: where, inside which definitions (outermost first), and what.
-data TcErr = TcErr (Maybe Loc) [Name] String [TcErr] -- the last, those kept when it was thrown (see 'recovering')
+data TcErr = TcErr (Maybe Loc) [Name] String Kept
+
+-- | What was known when an error was thrown, which the state loses: the
+-- errors kept (see 'recovering'), and what an editor can ask of.
+data Kept = Kept {kpReports :: [TcErr], kpSeen :: [Seen]}
 
 type TC = StateT St (Either TcErr)
 
 throw :: String -> TC a
 throw msg = do
   l <- gets stLoc
-  kept <- gets stReports
+  kept <- gets (\s -> Kept (stReports s) (seenSoFar s))
   throwError (TcErr l [] msg kept)
 
 -- | Checks a part of the module that others do not need checked to be: if it
@@ -135,7 +157,8 @@ recoveringIf sound other act = act `catchError` \(TcErr l cs m kept) -> do
   before <- gets stReports
   within <- gets (reverse . stIn)
   here <- gets stLoc
-  modify (\s -> s {stReports = if length kept > length before then kept else if not sound && not ("not in scope: " `isPrefixOf` m) then before else TcErr (maybe here Just l) (within ++ cs) m [] : before})
+  modify (\s -> s { stReports = if length (kpReports kept) > length before then kpReports kept else if not sound && not ("not in scope: " `isPrefixOf` m) then before else TcErr (maybe here Just l) (within ++ cs) m (Kept [] []) : before
+                  , stSeen = kpSeen kept <$ stSeen s })
   pure other
 
 withCtx :: Name -> TC a -> TC a

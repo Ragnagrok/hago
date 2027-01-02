@@ -4,7 +4,7 @@
 -- | From a source file to Go source: loading modules, renaming, type
 -- synonyms, deriving, type checking, specialisation, newtype erasure, code
 -- generation.
-module Hago.Driver (Virtual, SearchPath (..), Package (..), GoSource (..), GoCompiler (..), Compiled (..), writeGo, compileFile, checkFile, checkFiles, Problem (..), problemsIn, tokenWidth, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, testInterfaces, compileTests, moduleFile, moduleRoot, searchPath, packageSearchPath) where
+module Hago.Driver (Virtual, SearchPath (..), Package (..), GoSource (..), GoCompiler (..), Compiled (..), writeGo, compileFile, checkFile, checkFiles, Problem (..), problemsIn, Looker (..), Looked (..), lookAt, isLibraryFile, libraryModules, libraryExporting, tokenWidth, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, testInterfaces, compileTests, moduleFile, moduleRoot, searchPath, packageSearchPath) where
 
 import Control.Applicative ((<|>))
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, readMVar)
@@ -31,7 +31,7 @@ import Hago.Parts (Pieces)
 import Hago.Parallel (manyProcessors)
 import Hago.Parser (fixityConflict, fixitiesOf, parseModule, resolveFixity)
 import Hago.Cache
-import Hago.Rename (Renamed (..), Table (..), renameModule)
+import Hago.Rename (Renamed (..), Spelled, Table (..), renameModule)
 import Hago.Sink (sinkLocals)
 import Hago.Eta (etaValues)
 import Hago.Specialize (endlessTypes, specialize)
@@ -39,7 +39,7 @@ import Hago.Syntax
 import Hago.Typecheck (Checked (..), instanceText, overlappingHeads, programOf, typecheckModule)
 import Hago.Concrete (concrete)
 import Hago.Core (ClassInfo (..), ConInfo (..), Embed (..), everything, everywhere, Foreign (..), InstInfo (..), monoidTypes, Program (..), reachableFromMain, TopBind (..), Type (..))
-import Hago.TcMonad (InstHead (..), joinAnd)
+import Hago.TcMonad (InstHead (..), joinAnd, Seen)
 import System.Directory (canonicalizePath, doesFileExist, getCurrentDirectory, makeAbsolute)
 import System.Environment (lookupEnv)
 import System.Exit (ExitCode (..))
@@ -253,24 +253,25 @@ tupleInstances = unlines (concatMap instances [2 .. maxTuple])
 
 -- | Compiles one module, given what its imports give.
 compileModule :: Iface -> (FilePath, Module) -> Either String Iface
-compileModule before m = case compileWhatCan before m of
-  (Nothing, Just iface) -> Right iface
-  (err, _) -> Left (fromMaybe "" err)
+compileModule before m = case compileWhatCan False before m of
+  (Nothing, Just iface, _) -> Right iface
+  (err, _, _) -> Left (fromMaybe "" err)
 
 -- | compileModule, which for a module with errors gives them, and what is
 -- known of it all the same, for the modules that import it to be checked.
-compileWhatCan :: Iface -> (FilePath, Module) -> (Maybe String, Maybe Iface)
-compileWhatCan before (path, m) = either (\e -> (Just e, Nothing)) id $ do
+-- Looking, also what an editor can ask of it.
+compileWhatCan :: Bool -> Iface -> (FilePath, Module) -> (Maybe String, Maybe Iface, Maybe (Spelled, [Seen]))
+compileWhatCan looking before (path, m) = either (\e -> (Just e, Nothing, Nothing)) id $ do
   maybe (pure ()) Left (declaredTwice path (modDecls m))
-  (renamed, rn, spelt, visibleFields) <- renameModule (ifRenamed before) m
+  (renamed, rn, spelt, visibleFields, spelled) <- renameModule (ifRenamed before) m
   expanded <- expandSynonyms (ifSynonyms before) renamed
   decls <- expandDeriving (ifDatas before) expanded
   maybe (pure ()) Left (fixityConflict (ifFixities before) decls)
-  let (wrong, checked) = typecheckModule (not (isLibraryFile path)) path (modName m) spelt visibleFields (M.keysSet (ifDatas before)) (ifChecked before) (resolveFixity (ifFixities before) decls)
+  let (wrong, checked, seen) = typecheckModule looking (not (isLibraryFile path)) path (modName m) spelt visibleFields (M.keysSet (ifDatas before)) (ifChecked before) (resolveFixity (ifFixities before) decls)
   -- the types whose constructors the module exports, for deriving instance elsewhere
       exported = maybe S.empty (S.fromList . M.elems . tVals) (M.lookup (modName m) (rnExports rn))
       datas = M.fromList [(ddName d, d) | DData d <- expanded, ddForeign d == Nothing, not (null (ddCons d)), and [S.member k exported | ConDecl k _ _ <- ddCons d]]
-  pure (wrong, (\ck -> Iface rn (synonymsOf renamed) (fixitiesOf renamed) ck datas) <$> checked)
+  pure (wrong, (\ck -> Iface rn (synonymsOf renamed) (fixitiesOf renamed) ck datas) <$> checked, Just (spelled, seen))
 
 -- | A type or class declared twice in a module: the second would take the
 -- place of the first.
@@ -307,7 +308,23 @@ type Virtual = M.Map Name (FilePath, String)
 -- In an editor (see "Hago.Lsp"), the text of the files that are not saved,
 -- by their paths, which is read in place of what the disk has; and then
 -- nothing is written next to the program.
-data SearchPath = SearchPath {spDirs :: [FilePath], spPackages :: IO (Either String [Package]), spRoot :: Maybe FilePath, spUnsaved :: Maybe (M.Map FilePath String)}
+data SearchPath = SearchPath {spDirs :: [FilePath], spPackages :: IO (Either String [Package]), spRoot :: Maybe FilePath, spUnsaved :: Maybe (M.Map FilePath String), spLook :: Maybe Looker}
+
+-- | Who looks at the modules as they are checked, which is an editor:
+-- whether it wants to look at a file, whose key in the cache is given, and
+-- what to do with what is seen in it.
+data Looker = Looker {loWants :: FilePath -> String -> IO Bool, loSees :: FilePath -> String -> Looked -> IO ()}
+
+-- | A module as it was checked: its source, its parse, how each name can be
+-- written in it, the names in it with their types, and it and the modules
+-- below it, those without errors, each with its file and its source.
+data Looked = Looked
+  { lkSource :: String
+  , lkModule :: Module
+  , lkSpelled :: Spelled
+  , lkSeen :: [Seen]
+  , lkUnits :: [(Name, FilePath, String, Iface)]
+  }
 
 -- | The text of a source file, which an editor may not have saved.
 sourceAt :: SearchPath -> FilePath -> IO String
@@ -334,14 +351,14 @@ searchPath given from = do
   env <- lookupEnv "HAGO_PATH"
   root <- makeAbsolute from >>= goModRoot
   packages <- once (maybe (pure (Right [])) packagesAt root)
-  pure (SearchPath (given ++ filter (not . null) (maybe [] splitSearchPath env)) packages root Nothing)
+  pure (SearchPath (given ++ filter (not . null) (maybe [] splitSearchPath env)) packages root Nothing Nothing)
 
 -- | The search path of a package's own modules, at the root of its Go
 -- module: that directory, and the packages its go.mod requires.
 packageSearchPath :: FilePath -> IO SearchPath
 packageSearchPath dir = do
   packages <- once (packagesAt dir)
-  pure (SearchPath [dir] packages (Just dir) Nothing)
+  pure (SearchPath [dir] packages (Just dir) Nothing Nothing)
 
 noPackages :: IO (Either String [Package])
 noPackages = pure (Right [])
@@ -571,7 +588,7 @@ checkUnitsKeyed (preludePath, prelude) virtual name roots file = do
   cache <- cacheDirectory
   let preludeUnit = Unit preludePath "Prelude" (prelude ++ tupleInstances) Nothing
       (wrong, mods) = either (\(es, some) -> (es, some)) ((,) []) loaded
-  compileUnits (isNothing . unsaved roots) wrong stamp cache (preludeUnit : [Unit path (modName m) src (Just m) | (path, src, m) <- mods])
+  compileUnits roots wrong stamp cache (preludeUnit : [Unit path (modName m) src (Just m) | (path, src, m) <- mods])
     >>= either (pure . Left) locateEmbeds
 
 -- | Finds the files the modules embed. Not part of compiling a module, whose
@@ -653,6 +670,15 @@ problemsIn pathOf files = (\(errors, warned) -> nub (map problem (errors ++ warn
       Just (path, l, c) -> dropWhile isSpace (drop (length path + length (show l) + length (show c) + 3) msg)
       Nothing -> msg
 
+-- | Checks a file as it is, for who looks, and not the program it is of.
+lookAt :: SearchPath -> FilePath -> IO ()
+lookAt dirs file = do
+  src <- sourceAt dirs file
+  case parseModule file src of
+    Left _ -> pure ()
+    Right m -> () <$ checkUnits ("Prelude.hgo", preludeSource) M.empty (modName m)
+      dirs {spDirs = (if modName m == "Main" then takeDirectory file else moduleRoot (modName m) file) : spDirs dirs} file
+
 -- | checkFile, with errors that are not quoted, and the warnings.
 checkRaw :: SearchPath -> FilePath -> IO (Either String (), [String])
 checkRaw dirs file = do
@@ -661,7 +687,7 @@ checkRaw dirs file = do
     Left e -> pure (Left e, [])
     Right m -> case modName m of
       -- the Prelude has no header
-      "Main" | takeFileName file == "Prelude.hgo" -> alone . fmap (const ()) <$> checkUnits (file, src) M.empty "Prelude" (SearchPath [takeDirectory file] noPackages Nothing (spUnsaved dirs)) file
+      "Main" | takeFileName file == "Prelude.hgo" -> alone . fmap (const ()) <$> checkUnits (file, src) M.empty "Prelude" (SearchPath [takeDirectory file] noPackages Nothing (spUnsaved dirs) (spLook dirs)) file
       "Main" -> do
         checked <- checkProgram dirs M.empty file
         pure (checked >>= fmap (const ()) . specializeProgram file, either (const []) (warnings dirs file) checked)
@@ -689,7 +715,7 @@ moduleRoot name file =
 -- hago, dependencies first: each module's name, file, source, and what it
 -- gives. For hago doc.
 libraryInterfaces :: IO (Either String [(Name, FilePath, String, Iface)])
-libraryInterfaces = interfacesOf (SearchPath [] noPackages Nothing Nothing) (M.keys libraryModules)
+libraryInterfaces = interfacesOf (SearchPath [] noPackages Nothing Nothing Nothing) (M.keys libraryModules)
 
 -- | The modules named, found on the search path, with every module they
 -- import and the Prelude, compiled, dependencies first: each one's name,
@@ -715,7 +741,7 @@ interfacesWith whenLoaded roots names = do
       mods' = [(p, modName m, src, m) | (p, src, m) <- mods, modName m /= "Main"]
       units = Unit "Prelude.hgo" "Prelude" (preludeSource ++ tupleInstances) Nothing : [Unit p n src (Just m) | (p, n, src, m) <- mods']
       sources = M.fromList (("Prelude", ("prelude/Prelude.hgo", preludeSource)) : [(n, (p, src)) | (p, n, src, _) <- mods'])
-  result <- compileUnits (const True) wrong stamp cache units
+  result <- compileUnits roots wrong stamp cache units
   pure (fmap (\done -> [(n, p, src, key, iface) | (n, key, iface) <- done, Just (p, src) <- [M.lookup n sources]]) result)
 
 -- | The Go of a program made of modules compiled already (what
@@ -855,13 +881,14 @@ specializeProgram file modules = do
 --
 -- The errors are those of every module, with the ones given, of loading
 -- them. With each module goes its key in the cache. A module that imports one with errors is checked with what is known
--- of it, and left out if nothing is: its errors would come from there. The
--- first argument says which files may be kept: not one that is being typed.
-compileUnits :: (FilePath -> Bool) -> [String] -> String -> Maybe FilePath -> [Unit] -> IO (Either String [(Name, String, Iface)])
-compileUnits keeps loading stamp cache units = do
+-- of it, and left out if nothing is: its errors would come from there. A file
+-- that is being typed is not kept in the cache.
+compileUnits :: SearchPath -> [String] -> String -> Maybe FilePath -> [Unit] -> IO (Either String [(Name, String, Iface)])
+compileUnits roots loading stamp cache units = do
   mapM_ trimCache cache
   writesDone
-  when many manyProcessors
+  -- each takes its memory, which what stays open all day, as an editor, is not to hold
+  when (many && isNothing (spLook roots)) manyProcessors
   results <- M.fromList <$> mapM (\(Unit _ name _ _) -> (,) name <$> newEmptyMVar) units
   forM_ units $ \unit@(Unit _ name _ _) -> forkIO (try (compile results unit) >>= putMVar (results M.! name))
   collect (reverse loading) [] [results M.! name | Unit _ name _ _ <- units]
@@ -891,7 +918,8 @@ compileUnits keeps loading stamp cache units = do
           with (k, iface) = M.insert name (k, interfaceOf iface) below
           clean = null loading && all unClean given
       if name /= "Prelude" && any (`S.notMember` known') imports then pure nothing else do
-        kept <- if "<" `isPrefixOf` path then pure Nothing else maybe (pure Nothing) (\dir -> readIface dir name key') cache
+        looking <- maybe (pure False) (\l -> loWants l path key') (spLook roots)
+        kept <- if looking || "<" `isPrefixOf` path then pure Nothing else maybe (pure Nothing) (\dir -> readIface dir name key') cache
         case kept of
           Just (k, iface) -> do
             -- they are decoded when they are looked at, one after the other: with a big program there is who does it before
@@ -900,11 +928,15 @@ compileUnits keeps loading stamp cache units = do
           Nothing -> case maybe (whole parsed <$> parseModule path src) Right (parsed >>= \m -> if null (modDecls m) then Nothing else Just m) of
             Left e -> pure (Checking (Just e) Nothing M.empty False)
             Right m -> do
-              let (wrong, known) = compileWhatCan before (path, m {modName = name})
+              let (wrong, known, looked) = compileWhatCan looking before (path, m {modName = name})
                   withKey = (\iface -> (interfaceKey iface, iface)) <$> known
+              case (spLook roots, looked) of
+                (Just l, Just (spelled, seen)) | looking -> loSees l path key' $ Looked src m {modName = name} spelled seen
+                  [(n, p, if n == "Prelude" then preludeSource else s, i) | Unit p n s _ <- units, Just i <- [if n == name then known else snd <$> M.lookup n below]]
+                _ -> pure ()
               -- the prompt's module changes with every line, and one checked
               -- with another that has errors may have more than it seems
-              when (null wrong && clean && keeps path && not ("<" `isPrefixOf` path)) $
+              when (null wrong && clean && isNothing (unsaved roots path) && not ("<" `isPrefixOf` path)) $
                 sequence_ [writeIface dir name key' iface | Just dir <- [cache], Just iface <- [withKey]]
               pure (Checking wrong (fmap ((,,) name key') known) (maybe below with withKey) (null wrong && clean))
 
@@ -946,7 +978,7 @@ quoteIn src err = intercalate "\n\n" (map (quoteOne src) (splitErrors err))
 inLibrary :: String -> String
 inLibrary headline = case mapMaybe (`after` headline) ["not in scope: ", "unknown type: ", " does not export "] of
   name : _ | Just instead <- lookup name haskellNames -> "\n\nHint: " ++ instead
-  name : _ | all (\c -> isAlphaNum c || c `elem` "_'") name, m : others <- sortOn far (modulesWith name) ->
+  name : _ | all (\c -> isAlphaNum c || c `elem` "_'") name, m : others <- libraryExporting name ->
     "\n\nHint: " ++ name ++ " is in " ++ m ++ (if null others then "" else ", and in " ++ joinAnd (take 3 others)) ++ ":\n\n    import " ++ m ++ " (" ++ name ++ ")"
   _ -> ""
   where
@@ -954,10 +986,14 @@ inLibrary headline = case mapMaybe (`after` headline) ["not in scope: ", "unknow
       [] -> Nothing
       _ | Just rest <- stripPrefix word t -> Just rest
       _ : rest -> after word rest
-    -- of a list's and a map's, the list's; and the shortest name
+
+-- | The modules of the library that export a name, the likeliest first: of a
+-- list's and a map's, the list's; and the shortest name.
+libraryExporting :: Name -> [Name]
+libraryExporting name = sortOn far [m | (m, src) <- M.toList libraryModules, Right header <- [parseHeader m src], Just items <- [modExports header], any gives items]
+  where
     far m = (m `notElem` ["Data.List", "Data.Maybe", "Data.Char", "Control.Monad", "Text.Parser"], length m, m)
-    modulesWith name = [m | (m, src) <- M.toList libraryModules, Right header <- [parseHeader m src], Just items <- [modExports header], any (gives name) items]
-    gives name = \case
+    gives = \case
       IVar v -> v == name
       IType t (SubSome cs) -> t == name || name `elem` cs
       IType t _ -> t == name

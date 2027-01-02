@@ -1,5 +1,6 @@
 // The Hago extension: starts `hago lsp` and shows what it says: the errors of
-// what is typed, the layout of hago fmt and the outline of a file. Plain
+// what is typed, what a name is and where it is defined, what can be written,
+// the layout of hago fmt and the outline of a file. Plain
 // JavaScript with no dependencies, so the folder can be installed as it is.
 'use strict';
 
@@ -48,6 +49,45 @@ async function activate(context) {
           // the protocol counts kinds from 1, and VS Code from 0
           new vscode.DocumentSymbol(s.name, '', s.kind - 1, rangeOf(s.range), rangeOf(s.selectionRange))),
     }),
+    vscode.languages.registerHoverProvider(files, {
+      provideHover: async (doc, position) => {
+        const r = await ask('textDocument/hover', { ...where(doc), position });
+        return r && new vscode.Hover(new vscode.MarkdownString(r.contents.value), rangeOf(r.range));
+      },
+    }),
+    vscode.languages.registerDefinitionProvider(files, {
+      provideDefinition: async (doc, position) => {
+        const r = await ask('textDocument/definition', { ...where(doc), position });
+        return r && new vscode.Location(vscode.Uri.parse(r.uri), rangeOf(r.range));
+      },
+    }),
+    vscode.languages.registerCompletionItemProvider(files, {
+      provideCompletionItems: async (doc, position) => {
+        const r = await ask('textDocument/completion', { ...where(doc), position });
+        return r && new vscode.CompletionList(r.items.map(i => {
+          const item = new vscode.CompletionItem(i.label, i.kind - 1);
+          item.detail = i.detail;
+          item.sortText = i.sortText;
+          item.range = rangeOf(i.textEdit.range);
+          item.insertText = i.textEdit.newText;
+          return item;
+        }), r.isIncomplete);
+      },
+    }, '.'),
+    vscode.languages.registerCodeActionsProvider(files, {
+      provideCodeActions: async (doc, range, context) => {
+        const problems = context.diagnostics.filter(d => d.source === 'hago').map(d => ({ range: d.range, message: d.message }));
+        const r = await ask('textDocument/codeAction', { ...where(doc), range, context: { diagnostics: problems } });
+        return (r || []).map(a => {
+          const action = new vscode.CodeAction(a.title, vscode.CodeActionKind.QuickFix);
+          action.edit = new vscode.WorkspaceEdit();
+          for (const [uri, edits] of Object.entries(a.edit.changes)) {
+            action.edit.set(vscode.Uri.parse(uri), edits.map(e => vscode.TextEdit.replace(rangeOf(e.range), e.newText)));
+          }
+          return action;
+        });
+      },
+    }, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
   );
   await start();
 }

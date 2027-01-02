@@ -2612,7 +2612,12 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       is checked when nothing comes for 0.1 s, with the text that is not saved in place of the disk's (`spUnsaved`): it is `hago check`,
       0.05 s for a small program and 0.17 s for the gift cards, so nothing is kept in memory for it. Errors, layout and outline; the VS Code
       extension is a client of it, without dependencies. Errors of a file with a drive of Windows's in its path had no place.
-- [ ] `hago lsp`: the type and the comment of what is under the cursor, where it is defined, completion, missing imports and signatures.
+- [x] **`hago lsp`, its second part** (2027-01-02): the type and the comment of a name, where it is defined (the library's sources are written beside the
+      cache), completion, missing imports, names and signatures. The checker notes the type of each name only when an editor looks (`spLook`, `Seen`),
+      and keeps what it saw before an error. To complete, the file is checked with a hole where the word is, whose type says what goes
+      first. In the gift cards' largest file (1,100 lines), 0.3 s for a change or a completion and 0.01 s for a question; 500 MB,
+      since it uses two processors and not all, each of which takes its memory. 9,800 names of the examples were asked about: none stopped it.
+- [ ] `hago lsp`: to rename a name, and to find where it is used.
 
 ## How to check
 

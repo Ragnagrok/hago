@@ -5,7 +5,7 @@
 -- the program into the typed core. Laziness is type-directed: an expression
 -- checked against @Lazy t@ is suspended, and a variable of type @Lazy t@ used
 -- where a @t@ is expected is forced. Constraints become dictionaries.
-module Hago.Typecheck (Checked (..), typecheckModule, programOf, primSchemes, pretty, instanceText, overlappingHeads) where
+module Hago.Typecheck (Checked (..), typecheckModule, programOf, primSchemes, pretty, instanceText, overlappingHeads, firstLoc) where
 
 import Data.Char (isAlphaNum, isAscii, isDigit, isUpper)
 import Hago.Suggest (didYouMean)
@@ -348,8 +348,11 @@ inferField env x l visible = do
       (cg, tg) <- inferVarRaw env (fieldGet l)
       a <- fresh
       unify tg (TFun tx' a)
+      see l a (Just tx') []
       pure (CApp cg [cx], a)
-    else inferFieldOf env cx tx' l cands
+    else do
+      (c, t) <- inferFieldOf env cx tx' l cands
+      (c, t) <$ see l t (Just tx') []
 
 inferFieldOf :: Env -> CExpr -> Type -> Name -> [Name] -> TC (CExpr, Type)
 inferFieldOf env cx tx l cands = do
@@ -529,6 +532,7 @@ inferVarAt env x tyArgs = case M.lookup x (envVars env) of
     t <- fresh
     l <- gets stLoc
     let locals = [(v, sc) | v <- S.toList (envLocal env), Just (sc, _) <- [M.lookup v (envVars env)], shownLocal v]
+    see x t Nothing locals
     modify (\s -> s {stHoles = Hole l x t locals : stHoles s})
     pure (CVar x (Inst [] []) t, t)
   Nothing -> do
@@ -546,6 +550,7 @@ inferVarAt env x tyArgs = case M.lookup x (envVars env) of
         (asWritten x ++ " has no signature, and a type argument is for a type variable of one: give " ++ asWritten x
           ++ " a signature, or write the type with ::")
       (Nothing, []) -> instantiate sc
+    see x t Nothing []
     case M.lookup x (envCalls env) of
       -- a local function moved to the top, called with the variables it uses
       Just (lifted, passed) ->
@@ -572,6 +577,7 @@ inferConAt env k tyArgs = do
   -- is made; nothing is kept in the value, since every type the program
   -- hides there is known when it is compiled (see Hago.Specialize)
   (t, targs, _) <- instantiateAt env (asWritten k) [(v, TVar v) | v <- ciOrder ci] tyArgs (typeArgument env (asWritten k)) sc
+  see k t Nothing []
   pure (CCon k targs t, t)
 
 infer :: Env -> Expr -> TC (CExpr, Type)
@@ -821,7 +827,7 @@ reportHoles env defining = do
           _ -> "\n\nWhat fits:\n\n" ++ L.intercalate "\n" ["    " ++ f | f <- fits]
     within <- gets (reverse . stIn)
     here <- gets stLoc
-    let report = TcErr (maybe here Just l) within ("hole: " ++ x ++ " :: " ++ pretty (named t') ++ inScope ++ fitting) []
+    let report = TcErr (maybe here Just l) within ("hole: " ++ x ++ " :: " ++ pretty (named t') ++ inScope ++ fitting) (Kept [] [])
     modify (\s -> s {stReports = report : stReports s})
 
 -- | What has a hole's type: local variables, then the definitions of the
@@ -1158,8 +1164,11 @@ checkLam env0 ps body ex = do
       case unLocP p of
         PSig q st | PVar x <- unLocP q -> do
           atLoc (firstLoc p) (patSig env st pt)
+          atLoc (firstLoc q) (see x pt Nothing [])
           pure ((x, pt) : params, toMatch, (x, pt) : bs, r)
-        PVar x -> pure ((x, pt) : params, toMatch, (x, pt) : bs, r)
+        PVar x -> do
+          atLoc (firstLoc p) (see x pt Nothing [])
+          pure ((x, pt) : params, toMatch, (x, pt) : bs, r)
         _ -> do
           let n = "_lam" ++ show i
           (cp, pbs) <- checkPat env p pt
@@ -1170,13 +1179,14 @@ checkPat env p t = do
   t' <- zonkT t
   case (p, t') of
     (PLoc l q, _) -> withLoc l (checkPat env q t')
-    (PVar x, _) -> pure (CPVar x t', [(x, t')])
+    (PVar x, _) -> (CPVar x t', [(x, t')]) <$ see x t' Nothing []
     (PWild, _) -> pure (CPWild, [])
     (PSig q st, _) -> patSig env st t' >> checkPat env q t'
     (_, TCon "Lazy" [i]) -> do
       (cp, bs) <- checkPat env p i
       pure (CPForce cp, bs)
     (PAs x q, _) -> do
+      see x t' Nothing []
       (cq, bs) <- checkPat env q t'
       pure (CPAs x t' cq, (x, t') : bs)
     (PLit (LInt n), _) -> do
@@ -1197,6 +1207,7 @@ checkPat env p t = do
       pure (CPOr cps, [])
     (PCon k ps, _) -> do
       ci <- lookupCon env k
+      see k t' Nothing []
       when (length ps /= length (ciFields ci)) $
         throw ("constructor " ++ k ++ " expects " ++ show (length (ciFields ci)) ++ " arguments")
       targs <- mapM (const fresh) (ciParams ci)
@@ -1795,16 +1806,18 @@ instance Monoid Checked where
 --
 -- The types before whose constructors their modules export (opened) are
 -- those deriving via can look into.
-typecheckModule :: Bool -> FilePath -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> S.Set Name -> Checked -> [Decl] -> (Maybe String, Maybe Checked)
-typecheckModule marks file m spelt visible opened before ds =
-  case runStateT (tcModule (file == "<interactive>") m opened before' (ds ++ fieldInstances ds)) (initialSt marks m spelt visible opened) of
-    Left e@(TcErr _ _ _ kept) -> (Just (said (e : kept)), Nothing)
+--
+-- The last of what it gives is for an editor, if it is asked for (looking).
+typecheckModule :: Bool -> Bool -> FilePath -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> S.Set Name -> Checked -> [Decl] -> (Maybe String, Maybe Checked, [Seen])
+typecheckModule looking marks file m spelt visible opened before ds =
+  case runStateT (tcModule (file == "<interactive>") m opened before' (ds ++ fieldInstances ds)) (initialSt marks m spelt visible opened looking) of
+    Left e@(TcErr _ _ _ kept) -> (Just (said (e : kpReports kept)), Nothing, kpSeen kept)
     Right (ck, st) -> case stReports st of
-      [] -> (Nothing, Just (whole ck) {ckDebug = reverse (stDebug st)})
+      [] -> (Nothing, Just (whole ck) {ckDebug = reverse (stDebug st)}, seenSoFar st)
       -- what is typed at the prompt goes in several definitions, each with its
       -- error: the first is enough
-      errors | file == "<interactive>", others@(_ : _) <- filter (not . isHoleErr) (reverse errors) -> (Just (said (take 1 others)), Nothing)
-             | otherwise -> (Just (said errors), Just (whole ck) {ckBinds = []})
+      errors | file == "<interactive>", others@(_ : _) <- filter (not . isHoleErr) (reverse errors) -> (Just (said (take 1 others)), Nothing, seenSoFar st)
+             | otherwise -> (Just (said errors), Just (whole ck) {ckBinds = []}, seenSoFar st)
   where
     whole ck = ck {ckClasses = M.union (ckClasses ck) made, ckVars = M.union (ckVars ck) methods}
     -- in the order of the source, and no more than can be read at once

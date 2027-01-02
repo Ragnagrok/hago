@@ -11,7 +11,7 @@
 -- program's own modules give, then the library's and the packages', then the
 -- Prelude. Two of the same distance with different meanings are ambiguous.
 -- Instances are global, as in Haskell.
-module Hago.Rename (Table (..), Renamed (..), builtins, renameModule, moduleQualify) where
+module Hago.Rename (Table (..), Renamed (..), builtins, renameModule, moduleQualify, Spelled, tableOf, imported) where
 
 import Control.Monad
 import Data.Char (isAlphaNum, isUpper)
@@ -169,7 +169,7 @@ instance Monoid Renamed where
 -- | The declarations renamed, what the module gives the ones after it, and
 -- every way a value in scope at its top can be written, for errors to
 -- suggest.
-renameModule :: Renamed -> Module -> Rn ([Decl], Renamed, ([Name], [Name]), M.Map Name [Name])
+renameModule :: Renamed -> Module -> Rn ([Decl], Renamed, ([Name], [Name]), M.Map Name [Name], Spelled)
 renameModule before m = do
   let ownTable = tableOf m
       q = moduleQualify (modName m)
@@ -182,9 +182,9 @@ renameModule before m = do
       fields = M.unionWith (++) (rnFields before) ownFields
   brought <- importsOf (rnExports before) m
   exports <- (if modName m == "Prelude" then withBuiltins else id) <$> exportsOf children brought ownTable m
-  (ds, spelt, visibleFields) <- renameDecls (M.insert (modName m) exports (rnExports before)) brought fields ownTable m
+  (ds, spelt, visibleFields, spelled) <- renameDecls (M.insert (modName m) exports (rnExports before)) brought fields ownTable m
   let given = if modName m == "Prelude" then M.union ownChildren (tChildren builtins) else ownChildren
-  pure (ds, Renamed (M.singleton (modName m) exports) given ownFields, spelt, visibleFields)
+  pure (ds, Renamed (M.singleton (modName m) exports) given ownFields, spelt, visibleFields, spelled)
 
 -- | What the Prelude exports besides what it defines: the compiler's own
 -- types, Bool's constructors, and the primitives a program calls. Their
@@ -230,7 +230,7 @@ importsOf exportTables m = do
 
 -- | The fields of a record type can be used wherever one of its constructors
 -- is in scope, qualified or not: a type exported abstractly keeps them hidden.
-renameDecls :: M.Map Name Table -> [(Import, (M.Map Name Name, M.Map Name Name))] -> M.Map Name [(Name, [Name])] -> Table -> Module -> Rn ([Decl], ([Name], [Name]), M.Map Name [Name])
+renameDecls :: M.Map Name Table -> [(Import, (M.Map Name Name, M.Map Name Name))] -> M.Map Name [(Name, [Name])] -> Table -> Module -> Rn ([Decl], ([Name], [Name]), M.Map Name [Name], Spelled)
 renameDecls exportTables brought fields ownTable m = do
   let prelude = M.findWithDefault (Table M.empty M.empty M.empty) "Prelude" exportTables
       unq = nearest brought
@@ -253,7 +253,7 @@ renameDecls exportTables brought fields ownTable m = do
         }
       visible = S.fromList (M.elems (tVals ownTable) ++ concat (M.elems (unq fst)) ++ M.elems (qual fst))
   ds <- together (map (topDecl scope) (modDecls m))
-  pure (ds, spellings scope, scFields scope)
+  pure (ds, spellings scope, scFields scope, spelledIn scope)
 
 -- | What is wrong in each declaration, all of it.
 together :: [Rn a] -> Rn [a]
@@ -267,6 +267,14 @@ spellings :: Scope -> ([Name], [Name])
 spellings sc =
   ( M.keys (scOwnVals sc) ++ M.keys (scVals sc) ++ [q ++ "." ++ n | (q, n) <- M.keys (scQVals sc)]
   , M.keys (scOwnTypes sc) ++ M.keys (scTypes sc) ++ [q ++ "." ++ n | (q, n) <- M.keys (scQTypes sc)] )
+
+-- | The same, with the internal name of each: of the values, and of the
+-- types and classes. Of what is ambiguous, any.
+type Spelled = (M.Map Name Name, M.Map Name Name)
+
+spelledIn :: Scope -> Spelled
+spelledIn sc = (of' (scOwnVals sc) (scVals sc) (scQVals sc), of' (scOwnTypes sc) (scTypes sc) (scQTypes sc))
+  where of' owns brought qualified = M.unions [owns, M.mapMaybe (\is -> case is of { i : _ -> Just i; [] -> Nothing }) brought, M.fromList [(q ++ "." ++ n, i) | ((q, n), i) <- M.toList qualified]]
 
 -- Resolution ----------------------------------------------------------------------
 

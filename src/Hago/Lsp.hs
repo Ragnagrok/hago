@@ -15,21 +15,22 @@ import Control.Exception (IOException, SomeException, evaluate, try)
 import Control.Monad (filterM, forM, forM_)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Char8 as B
-import Data.Char (chr, isAlpha, isAlphaNum, isAscii, isHexDigit, isSpace, ord, toLower)
+import Data.Char (chr, isAlpha, isAlphaNum, isAscii, isDigit, isHexDigit, isSpace, isUpper, ord, toLower)
 import Data.IORef
-import Data.List (isPrefixOf, stripPrefix)
+import Data.List (dropWhileEnd, intercalate, isPrefixOf, stripPrefix)
 import qualified Data.Map as M
 import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as T
 import Hago.Doc (Kind (..))
-import Hago.Driver (Problem (..), SearchPath (..), problemsIn, searchPath, tokenWidth)
-import Hago.Format (format)
+import Hago.Cache (cacheDirectory)
+import Hago.Driver (Looked (..), Looker (..), Problem (..), SearchPath (..), isLibraryFile, libraryModules, lookAt, problemsIn, searchPath, tokenWidth)
+import Hago.Format (format, isCodeAt)
 import Hago.GoModule (goModRoot)
 import Hago.Json
-import Hago.Look (Outline (..), outline)
+import Hago.Look
 import Numeric (readHex, showHex)
-import System.Directory (doesFileExist, getModificationTime)
+import System.Directory (createDirectoryIfMissing, doesFileExist, getModificationTime)
 import System.Exit (ExitCode (..), exitWith)
 import System.FilePath (normalise, takeDirectory, (</>))
 import System.IO
@@ -44,6 +45,8 @@ data Server = Server
   , svShown :: IORef [FilePath]           -- ^ the files that the editor has problems of
   , svPaths :: IORef (M.Map FilePath (Maybe String, SearchPath))
     -- ^ the search path of each directory, with the state of its go.mod: to ask go for the packages takes long
+  , svLooked :: IORef (M.Map FilePath (String, Looked))
+    -- ^ each file open, as it was the last time that it could be checked, with its key in the cache
   , svGiven :: [FilePath]                 -- ^ the directories given to hago lsp with -i
   , svStopped :: IORef Bool               -- ^ whether the editor asked to shut down
   }
@@ -54,14 +57,17 @@ serve given version = do
   hSetBinaryMode stdin True
   hSetBinaryMode stdout True
   hSetBuffering stdout (BlockBuffering Nothing)
-  server <- Server <$> newIORef M.empty <*> newIORef [] <*> newIORef M.empty <*> pure given <*> newIORef False
+  server <- Server <$> newIORef M.empty <*> newIORef [] <*> newIORef M.empty <*> newIORef M.empty <*> pure given <*> newIORef False
   inbox <- newChan
   _ <- forkIO (let go = receive >>= \m -> writeChan inbox m >> maybe (pure ()) (const go) m in go)
   let -- what changed is checked when nothing comes for a tenth of a second
       loop changed = (if changed then timeout 100000 (readChan inbox) else Just <$> readChan inbox) >>= \case
         Nothing -> checkOpen server >> loop False
         Just Nothing -> pure ()
-        Just (Just m) -> handle server version m >>= \c -> loop (changed || c)
+        -- a question is about what was typed before it
+        Just (Just m) | changed, asks m -> checkOpen server >> handle server version m >>= loop
+                      | otherwise -> handle server version m >>= \c -> loop (changed || c)
+      asks m = maybe False (`elem` ["textDocument/hover", "textDocument/definition", "textDocument/completion", "textDocument/codeAction"]) (textOf (m .: "method"))
   loop False
 
 -- | The next message, or Nothing at the end of the input. One that is not
@@ -119,7 +125,11 @@ handle server version m = case (textOf (m .: "method"), m .: "id") of
             [ ("positionEncoding", Text "utf-16")
             , ("textDocumentSync", Object [("openClose", Bool True), ("change", Number 1), ("save", Bool True)])
             , ("documentFormattingProvider", Bool True)
-            , ("documentSymbolProvider", Bool True) ])
+            , ("documentSymbolProvider", Bool True)
+            , ("hoverProvider", Bool True)
+            , ("definitionProvider", Bool True)
+            , ("completionProvider", Object [("triggerCharacters", List [Text "."])])
+            , ("codeActionProvider", Object [("codeActionKinds", List [Text "quickfix"])]) ])
         , ("serverInfo", Object [("name", Text "hago"), ("version", Text version)]) ]))
       "shutdown" -> Right Null <$ writeIORef (svStopped server) True
       "textDocument/formatting" -> withDoc $ \d -> case format path (docText d) of
@@ -127,7 +137,35 @@ handle server version m = case (textOf (m .: "method"), m .: "id") of
         Left _ -> Null
         Right new -> List (edits (docText d) new)
       "textDocument/documentSymbol" -> withDoc (List . symbols . docText)
+      "textDocument/hover" -> atName $ \d lk f -> pure $ case describe lk f of
+        ([], []) -> Null
+        (code, doc) -> Object
+          [ ("contents", Object [("kind", Text "markdown"), ("value", Text (intercalate "\n" (["```haskell" | not (null code)] ++ code ++ ["```" | not (null code)] ++ [""] ++ doc)))])
+          , ("range", rangeOn d f) ]
+      "textDocument/definition" -> atName $ \d lk f -> case definitionIn lk (fdTarget f) of
+        Nothing -> pure Null
+        Just (home, (l, c)) -> do
+          target <- maybe (pure (Just (path, docText d))) (sourceOf lk) home
+          pure $ case target of
+            Nothing -> Null
+            Just (file, src) ->
+              let line = lineOf (lines src) l
+                  from = indexAt line c
+               in Object [("uri", Text (if file == path then docUri d else uriOf file)), ("range", range (l - 1, units (take from line)) (l - 1, units (take (from + tokenWidth (drop from line)) line)))]
+      "textDocument/completion" -> withDocIO (\d -> complete server path d (placeIn d (params .: "position")))
+      "textDocument/codeAction" -> withDocIO (\d -> do
+        lk <- fmap snd . M.lookup path <$> readIORef (svLooked server)
+        pure (List (actions d lk (params .: "range" .: "start" .: "line") (listOf (params .: "context" .: "diagnostics")))))
       _ -> pure (Left (-32601, "hago lsp does not have " ++ method))
+    withDocIO f = Right <$> (maybe (pure Null) f . M.lookup path =<< readIORef docs)
+    -- the name that is asked about, in the file as it was looked at
+    atName f = withDocIO $ \d -> (M.lookup path <$> readIORef (svLooked server)) >>= \case
+      Just (_, lk) | Just found <- nameAt lk (docText d) (placeIn d (params .: "position")) -> f d lk found
+      _ -> pure Null
+    rangeOn d f = range (at (fdFrom f)) (at (fdTo f))
+      where
+        line = lineOf (lines (docText d)) (fdLine f)
+        at c = (fdLine f - 1, units (take (indexAt line c) line))
     withDoc f = Right . maybe Null f . M.lookup path <$> readIORef docs
 
     notified = \case
@@ -137,7 +175,7 @@ handle server version m = case (textOf (m .: "method"), m .: "id") of
       "textDocument/didChange" -> case mapMaybe (textOf . (.: "text")) (listOf (params .: "contentChanges")) of
         [] -> pure False
         texts -> True <$ modifyIORef' docs (M.adjust (\d -> d {docText = last texts, docVersion = params .: "textDocument" .: "version"}) path)
-      "textDocument/didClose" -> True <$ modifyIORef' docs (M.delete path)
+      "textDocument/didClose" -> True <$ modifyIORef' docs (M.delete path) <* modifyIORef' (svLooked server) (M.delete path)
       "textDocument/didSave" -> pure True
       "workspace/didChangeWatchedFiles" -> pure True
       "exit" -> readIORef (svStopped server) >>= \s -> hFlush stdout >> exitWith (if s then ExitSuccess else ExitFailure 1)
@@ -151,7 +189,11 @@ checkOpen :: Server -> IO ()
 checkOpen server = do
   docs <- readIORef (svDocs server)
   differs <- M.fromList <$> filterM (\(f, d) -> (/= Just (docText d)) <$> onDisk f) (M.toList docs)
-  let pathFor f = (\p -> p {spUnsaved = Just (fmap docText differs)}) <$> searchPathOf server (takeDirectory f)
+  let pathFor f = (\p -> p {spUnsaved = Just (fmap docText differs), spLook = Just looker}) <$> searchPathOf server (takeDirectory f)
+      -- what an editor will ask of a file, kept until it changes
+      looker = Looker
+        { loWants = \f key -> if M.member f docs then maybe True ((/= key) . fst) . M.lookup f <$> readIORef (svLooked server) else pure False
+        , loSees = \f key lk -> atomicModifyIORef' (svLooked server) (\m -> (M.insert f (key, lk) m, ())) }
   result <- try (problemsIn pathFor (M.keys docs) >>= \ps -> ps <$ evaluate (length (show ps)))
   case result of
     Left (e :: SomeException) -> notify "window/logMessage" (Object [("type", Number 1), ("message", Text ("hago lsp: the check failed: " ++ show e))])
@@ -174,6 +216,96 @@ checkOpen server = do
         (f, rest) : _ -> Just (f, p {prText = rest})
         [] | "and " `isPrefixOf` prText p -> Nothing
            | otherwise -> (\f -> (f, p)) <$> listToMaybe open
+
+-- | The file of a module that what was looked at uses, with its source: of
+-- one that is compiled into hago, a copy beside what it keeps.
+sourceOf :: Looked -> String -> IO (Maybe (FilePath, String))
+sourceOf lk m = case [(p, s) | (n, p, s, _) <- lkUnits lk, n == m] of
+  (p, s) : _ | isLibraryFile p -> cacheDirectory >>= \case
+    Nothing -> pure Nothing
+    Just dir -> do
+      let file = dir </> "sources" </> p
+      there <- onDisk file
+      written <- if there == Just s then pure (Right ()) else try (createDirectoryIfMissing True (takeDirectory file) >> BS.writeFile file (T.encodeUtf8 (T.pack s)))
+      pure (case written of { Left (_ :: IOException) -> Nothing; Right () -> Just (file, s) })
+             | otherwise -> pure (Just (p, s))
+  [] -> pure Nothing
+
+-- Completion ------------------------------------------------------------------------
+
+-- | What can be written at a place. The file is checked with a hole there,
+-- whose type says what fits; while it has errors of syntax, what was in
+-- scope the last time is offered.
+complete :: Server -> FilePath -> Doc -> (Int, Int) -> IO Json
+complete server path d (l, column)
+  | not (isCodeAt (docText d) (length (unlines before) + cursor - 1)) || any isDigit (take 1 word) = pure Null
+  | "import " `isPrefixOf` line = withLast $ \lk -> case break (== '(') upTo of
+      (_, "") -> offer start (moduleNames (M.keys libraryModules) word)
+      (h, _) -> offer start (exportsOfModule lk (concat (take 1 [w | w <- drop 1 (words h), w /= "qualified"])) start)
+  -- a field, of what is before the dot, which is looked at without it
+  | (_, '.' : base) <- break (== '.') (reverse word), not (any isUpper (take 1 word)) = do
+      let from = cursor - length word
+          at = from + maybe 0 id (listToMaybe [i | (i, '.') <- reverse (zip [0 ..] (reverse base))])
+      looked <- lookWith (take (cursor - length start - 1) line ++ rest)
+      withLast' looked (\lk -> offer start (fieldsAt lk (l, columnAt line at) start))
+  | otherwise = do
+      looked <- lookWith (take (cursor - length word) line ++ holeName ++ rest)
+      withLast' looked (\lk -> offer start (completions lk word))
+  where
+    ls = lines (docText d)
+    (before, line) = (take (l - 1) ls, lineOf ls l)
+    cursor = indexAt line column
+    (upTo, after) = splitAt cursor line
+    isWord c = isAlphaNum c || c `elem` "_'"
+    word = reverse (takeWhile (\c -> isWord c || c == '.') (reverse upTo))
+    start = reverse (takeWhile isWord (reverse word))
+    rest = dropWhile isWord after
+    withLast f = maybe Null (f . snd) . M.lookup path <$> readIORef (svLooked server)
+    withLast' looked f = maybe (withLast f) (pure . f) looked
+    lookWith text = do
+      seen <- newIORef Nothing
+      dirs <- searchPathOf server (takeDirectory path)
+      docs <- readIORef (svDocs server)
+      lookAt dirs { spUnsaved = Just (M.insert path (unlines (before ++ [text] ++ drop l ls)) (fmap docText docs))
+                  , spLook = Just (Looker (\f _ -> pure (f == path)) (\_ _ lk -> writeIORef seen (Just lk))) } path
+      readIORef seen
+    offer typed items = Object
+      [ ("isIncomplete", Bool (length items > most))
+      , ("items", List
+          [ Object ([ ("label", Text (itText i)), ("kind", Number (kindOf (itKind i))), ("sortText", Text (replicate (4 - length (show n)) '0' ++ show n))
+                    , ("textEdit", Object [("range", range (l - 1, units (take (cursor - length typed) line)) (l - 1, units (take (length line - length rest) line))), ("newText", Text (itText i))]) ]
+                    ++ [("detail", Text (itType i)) | not (null (itType i))])
+          | (n, i) <- zip [0 :: Int ..] (take most items) ]) ]
+    most = 200
+    kindOf = \case { AFunction -> 3; AConstructor -> 4; AField -> 5; AVariable -> 6; AClass -> 8; AModule -> 9; AKeyword -> 14; AType -> 22 }
+
+-- Changes ---------------------------------------------------------------------------
+
+-- | What can be done about the problems at a place, out of what they say
+-- themselves, and a signature for a definition there that has none.
+actions :: Doc -> Maybe Looked -> Json -> [Json] -> [Json]
+actions d looked at problems = concatMap ofProblem problems ++
+  [ action ("Add the signature " ++ sig) [] [insertAt line (sig ++ "\n")] | Just lk <- [looked], lkSource lk == docText d, (_, line, sig) <- unsigned lk, Just (line - 1) == intOf at ]
+  where
+    src = docText d
+    ofProblem p =
+      let said = lines (fromMaybe "" (textOf (p .: "message")))
+          imports = [(m, name) | l <- said, Just r <- [stripPrefix "    import " l], (m, ' ' : '(' : name') <- [break (== ' ') r], let name = takeWhile (/= ')') name']
+          near = concat [commas (dropWhileEnd (== '?') r) | l <- said, start <- ["Did you mean one of these? ", "Did you mean "], Just r <- [stripPrefix start l], start /= "Did you mean " || not ("one of these" `isPrefixOf` r)]
+       in [action ("Import " ++ name ++ " from " ++ m) [p] [if there then replaceLine line text else insertAt line (text ++ "\n")] | (m, name) <- imports, let (line, there, text) = importing src m name]
+            ++ [action ("Write " ++ n) [p] [Object [("range", p .: "range"), ("newText", Text n)]] | n <- near, marked p `elem` concatMap words (take 1 said), not (null (marked p))]
+    commas s = case break (== ',') s of
+      (a, ',' : ' ' : r) -> a : commas r
+      (a, _) -> [a]
+    -- the text that a problem marks
+    marked p = case (intOf (p .: "range" .: "start" .: "line"), intOf (p .: "range" .: "start" .: "character"), intOf (p .: "range" .: "end" .: "character")) of
+      (Just l, Just a, Just b) -> let line = lineOf (lines src) (l + 1) in take (fromUnits line b - fromUnits line a) (drop (fromUnits line a) line)
+      _ -> ""
+    insertAt line text = Object [("range", range (line - 1, 0) (line - 1, 0)), ("newText", Text text)]
+    replaceLine line text = Object [("range", range (line - 1, 0) (line - 1, units (lineOf (lines src) line))), ("newText", Text text)]
+    action title ps es = Object ([("title", Text title), ("kind", Text "quickfix"), ("edit", Object [("changes", Object [(docUri d, List es)])])] ++ [("diagnostics", List ps) | not (null ps)])
+
+-- Problems, in the protocol ---------------------------------------------------------
 
 diagnostic :: [String] -> Problem -> Json
 diagnostic ls p = Object
@@ -219,6 +351,21 @@ lineOf ls l = fromMaybe "" (listToMaybe (drop (l - 1) ls))
 indexAt :: String -> Int -> Int
 indexAt line column = length (takeWhile (< column) (take (length line) (scanl step 1 line)))
   where step c ch = if ch == '\t' then ((c - 1) `div` 8 + 1) * 8 + 1 else c + 1
+
+-- | The column of hago's of a character of a line, from 0.
+columnAt :: String -> Int -> Int
+columnAt line i = foldl (\c ch -> if ch == '\t' then ((c - 1) `div` 8 + 1) * 8 + 1 else c + 1) 1 (take i line)
+
+-- | How many characters are in the first units of a line.
+fromUnits :: String -> Int -> Int
+fromUnits line n = length (takeWhile (<= n) (drop 1 (scanl (\u c -> u + units [c]) 0 line)))
+
+-- | The line and column of hago's of a position of the protocol.
+placeIn :: Doc -> Json -> (Int, Int)
+placeIn d p = (l + 1, columnAt line (fromUnits line (fromMaybe 0 (intOf (p .: "character")))))
+  where
+    l = fromMaybe 0 (intOf (p .: "line"))
+    line = lineOf (lines (docText d)) (l + 1)
 
 -- | The length of a text as the protocol counts it, in units of UTF-16.
 units :: String -> Int

@@ -8,12 +8,12 @@
 -- signature) is its documentation, the block at the top of a file is the
 -- module's, and a comment line that ends in dashes (@-- Building -----@)
 -- starts a section.
-module Hago.Doc (documentLibrary, signatures, lookUp, dataDeclaration, classHead, context, stype, operator, Kind (..), declared) where
+module Hago.Doc (Unit, documentLibrary, signatures, lookUp, about, preludeHelper, header, dataDeclaration, classHead, context, stype, operator, Kind (..), declared) where
 
 import Data.Char (isAlphaNum, isSpace, isUpper, toLower)
 import Data.List (dropWhileEnd, intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, sortOn, stripPrefix)
 import qualified Data.Map as M
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, listToMaybe)
 import Hago.Cache (Iface (..))
 import Hago.Core (ClassInfo (..), ConInfo (..), DataInfo (..), Pred (..), Scheme (..))
 import Hago.Lexer (Tok (..), Token (..), lexer)
@@ -129,6 +129,16 @@ lookUp name wanted units = case sortOn (not . wanted . fst) [(m, e) | (m, e) <- 
     entries = concat [[(m, e) | Right es <- pgEntries page, e <- es] ++ [(m, Entry True [] [operator n ++ " :: " ++ t] [] [n] t) | (n, t) <- pgBuiltins page]
                      | u@(m, _, _, _) <- units, let page = contents allChecked M.empty u]
 
+-- | The declaration of a name and its comment, by the name inside the
+-- module that defines it: a value with its type, a type with its
+-- constructors, without its instances. For an editor.
+about :: [Unit] -> Name -> Name -> Maybe ([String], [String])
+about units m name = listToMaybe
+  [ (takeWhile (\l -> not (null l || "instance " `isPrefixOf` l)) (enCode e), enDoc e)
+  | u@(m', _, _, _) <- units, m' == m, let page = contents (mconcat [ifChecked i | (_, _, _, i) <- units]) M.empty u
+  , e <- sortOn (not . enValue) (concat [es | Right es <- pgEntries page] ++ [Entry True [] [operator n ++ " :: " ++ t] [] [n] t | (n, t) <- pgBuiltins page])
+  , name `elem` enNames e ]
+
 -- A module ----------------------------------------------------------------------
 
 -- | What there is to say of a module: its sections and what is in each, in
@@ -207,12 +217,7 @@ contents allChecked origins (name, _, src, iface) = Page
     -- names exported but declared where the source scan does not see them
     unplaced =
       [valueEntry [] n i | (n, i) <- M.toList ownVals, not (M.member n placed), not (isChild i), not (builtin n), not (helper n)]
-    -- what the Prelude is written with, which is of no use to who reads it
-    helper n = name == "Prelude" && (any (`startsWord` n) ["go", "integer", "integers", "ints", "lex"]
-      || n `elem` ["justs", "concatStrings", "thenCmp", "showParenString", "readWithPrec", "readPlain", "readInfixes", "readOp", "readInfix", "readNumber", "readItems", "readConstant", "readRecord", "readField", "readClose"])
-    startsWord w n = case stripPrefix w n of
-      Just (c : _) -> isUpper c
-      _ -> False
+    helper n = name == "Prelude" && preludeHelper n
     -- the compiler's own, which the Prelude exports
     builtin n = name == "Prelude" && M.member n (tVals builtins)
 
@@ -268,6 +273,15 @@ contents allChecked origins (name, _, src, iface) = Page
     groupsByModule = M.fromListWith (flip (++))
       [ (fromMaybe "Prelude" (fst (splitQual i)), [n])
       | (n, i) <- M.toList (tVals table) ++ M.toList (tTypes table), not (own i n), not (isChild i) ]
+
+-- | What the Prelude is written with, which is of no use to who reads it.
+preludeHelper :: Name -> Bool
+preludeHelper n = any startsWord ["go", "integer", "integers", "ints", "lex"]
+  || n `elem` ["justs", "concatStrings", "thenCmp", "showParenString", "readWithPrec", "readPlain", "readInfixes", "readOp", "readInfix", "readNumber", "readItems", "readConstant", "readRecord", "readField", "readClose"]
+  where
+    startsWord w = case stripPrefix w n of
+      Just (c : _) -> isUpper c
+      _ -> False
 
 -- | A data type as declared, with the constructors the predicate says are
 -- exported: its name as written and its internal one, given every

@@ -1,7 +1,8 @@
 # Hago for VS Code
 
 Highlighting for `.hgo` files, comments, brackets and indentation, and what `hago lsp` says: the
-errors of what is being typed, the layout of `hago fmt`, and the outline of a file.
+errors of what is being typed, types and comments, definitions, completion, missing imports and signatures,
+the layout of `hago fmt`, and the outline of a file.
 
 ## Installing
 
@@ -20,12 +21,17 @@ folder works too.
 To install it as a package instead, `npx @vscode/vsce package` in this folder makes a `.vsix`,
 which *Extensions: Install from VSIX...* installs.
 
-## Errors, layout and outline
+## What it does in the editor
 
 The extension starts `hago lsp`, and tells it what is typed. What `hago check` would say of the open
 files is shown a moment after the last key, without saving them: every error, each in its place, also
 in the modules that the open ones import. *Format Document* is `hago fmt`, and the outline has the
 definitions, types, classes and instances of the file.
+
+The pointer over a name shows its type, the one it has in that place, and its comment. *Go to Definition*
+(F12) opens where it is defined, also in the library. Completion puts first what has the type that is missing
+there, and after a dot the fields of what is before it. The light bulb (*Quick Fix*) has the import that is
+missing, the name that was meant, and the signature of a definition that has none.
 
 It needs [`hago`](https://github.com/Ragnagrok/hago#installing) in the `PATH`, or its full path in the setting
 `hago.path`.

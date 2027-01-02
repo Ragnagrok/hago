@@ -31,7 +31,7 @@
 -- layout and only gets the whitespace changes. Before giving its result,
 -- 'format' checks that the result parses to the same syntax tree, that the
 -- comments are the same, and that formatting it again changes nothing.
-module Hago.Format (format, comments) where
+module Hago.Format (format, comments, isCodeAt) where
 
 import Data.Char (isAlpha, isAlphaNum, isDigit, isSpace)
 import Data.Data (Data, gmapT)
@@ -111,6 +111,11 @@ classify = code
       c : _ -> symChar c
       [] -> False
     isIdChar c = isAlphaNum c || c == '_' || c == '\''
+
+-- | Whether the character at a place of the source, counted from 0, is code,
+-- and not of a comment or a literal.
+isCodeAt :: String -> Int -> Bool
+isCodeAt src i = all ((== Code) . snd) (take 1 (drop i (classify src)))
 
 -- | How many characters after an opening quote make a character literal with
 -- its closing quote, as the lexer's lexChar reads one.

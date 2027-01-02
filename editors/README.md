@@ -1,8 +1,9 @@
 # Hago in an editor
 
 `hago lsp` speaks the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) on its
-input and output. Any editor that has a client for it can show the errors of what is being typed, lay
-out a file as `hago fmt` does, and show its outline. There is nothing else to install: it is the same
+input and output. Any editor that has a client for it can show the errors of what is being typed, the type
+of a name and its comment, go to where it is defined, complete what is being written, add a missing import or
+signature, lay out a file as `hago fmt` does, and show its outline. There is nothing else to install: it is the same
 `hago` that compiles. `hago lsp -i DIR` looks for modules in another directory too, as the other commands.
 
 **VS Code:** the extension in [`vscode`](vscode/README.md), which has the highlighting too.
