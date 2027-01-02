@@ -32,6 +32,13 @@ What is there, or the first argument if it is the other.
 fromRight :: b -> Either a b -> b
 ```
 
+```haskell
+note :: e -> Maybe a -> Either e a
+```
+
+What is there, or else why it was needed: in a do of Either,
+price <- note (Unknown k) (Map.lookup k prices).
+
 ## Re-exported
 
 - From [Prelude](Prelude.md): `either`.

@@ -86,6 +86,7 @@ onTypes f = go Nothing
       -- the signatures are done already (see signatures)
       Just Refl | STForall {} <- x -> pure x
                 | otherwise -> either (Left . (,) l) Right (f x)
+      Nothing | Just Refl <- eqT @b @Pat, PLoc l' _ <- x -> gmapM (go (Just l')) x
       Nothing -> case (eqT @b @Expr, eqT @b @Decl) of
         (Just Refl, _) | ELoc l' _ <- x -> gmapM (go (Just l')) x
                        | ETypeApp e l' t <- x -> (\e' -> ETypeApp e' l') <$> go l e <*> go (Just l') t

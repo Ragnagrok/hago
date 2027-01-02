@@ -90,7 +90,8 @@ What fits:
 Where today's Haskell has improved on the Report, Hago follows today's Haskell (GHC2021 and
 GHC2024): `1_000_000`, `0b1010`, `0x1.8p3` (12, a floating-point number in hexadecimal with an
 exponent of 2, which says exactly which `Double` it is), `read @Int`, strings over several
-lines in `"""`, a `case` with no alternatives, and `f !x = ...`, which GHC reads as a bang
+lines in `"""`, a `case` with no alternatives, `\case` and `\cases`, several patterns for one
+branch (`Sat; Sun -> True`), a pattern that says its type (`\(n :: Int) -> ...`), and `f !x = ...`, which GHC reads as a bang
 pattern and the Report as a definition of `!`. Hago is strict, so a bang pattern changes
 nothing, and it is accepted so that code written for GHC compiles.
 

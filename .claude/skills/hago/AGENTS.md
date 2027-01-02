@@ -31,8 +31,8 @@ write instead: believe its hint. Write the whole program and its tests, and then
   `doesFileExist` is a `Bool`. A file that is not there is a `Left`, which `show` writes.
 - **What may not be there is a `Maybe`:** `head`, `last`, `(!!)`, `lookup`, `maximum`, `minimum`, `foldr1`,
   `read` and `digitToInt`. `readMaybe` is in `Text.Read`.
-- **An argument is computed before the call.** `fromMaybe (error "none") x` fails always: write the `case`. `if`,
-  `case`, `&&`, `||`, guards and the tail of a list wait, and so does what has the type `Lazy a`.
+- **An argument is computed before the call.** `fromMaybe (error "none") x` fails always: write `x ?? error "none"`.
+  `if`, `case`, `&&`, `||`, `??`, guards and the tail of a list wait, and so does what has the type `Lazy a`.
 - **A field is read with a dot,** `point.x`, and is not a function: `map (.x) points`. Several records may have
   a field of the same name. `point {x = 1}` changes it, and `Point {x, y}` is `Point {x = x, y = y}`, also in
   a pattern. To read a field or change it there is nothing to import.
@@ -44,8 +44,8 @@ write instead: believe its hint. Write the whole program and its tests, and then
   install, so there is no need to read its pages for them. As there, `sortOn`, `nub`, `partition` and `intercalate`
   are in `Data.List`, `isJust`, `mapMaybe` and `catMaybes` in `Data.Maybe`, `isDigit`, `ord` and `toUpper` in
   `Data.Char`. An error for a name that is missing says the import. What is different:
-  - `Prelude`: `fromMaybe`, `find`, `forM_`, `for_`, `when`, `unless`, `forever`, `foldl'` and `(|>)` (`x |> f` is
-    `f x`) are there too.
+  - `Prelude`: `fromMaybe`, `find`, `forM_`, `for_`, `when`, `unless`, `forever`, `foldl'`, `(|>)` (`x |> f` is
+    `f x`) and `(??)` (`Map.lookup k m ?? 0`) are there too. `note` of `Data.Either` makes a `Maybe` an `Either`.
   - `Data.Map`, `Data.Set`, `Data.IntMap`: all but what may fail: no `(!)`, `findMin`, `deleteFindMin` or `elemAt`, but `(!?)`,
     `lookupMin`, `minView` and `lookupIndex`.
   - `Text.Parser` is Parsec's, for a `Parser a` with no state of one's own: `parse p input` is an `Either ParseError a`, which
@@ -73,8 +73,9 @@ write instead: believe its hint. Write the whole program and its tests, and then
   - A long loop that keeps nothing: `Data.Iter` (`range 1 n`, `map`, `filter`, `foldl`, `sum`) makes no list.
   - `Data.Map` and `Data.Set` are for what stays sorted, or is a value from one step to the next, as the state of a program.
     With thousands of keys and no order needed, `Data.HashMap.Strict` looks up two to five times as fast.
-- `\case`, `LambdaCase`, tuple sections, `forall`, GADTs and existentials are on, with no pragma. There are no
-  type families, no Template Haskell, no `Data.Text`: `String` is as compact.
+- `\case`, `\cases`, or-patterns (`Sat; Sun -> True`), tuple sections, `forall` and existentials, with the syntax of GADTs,
+  are on, with no pragma. There are no GADTs that refine types, no type families, no Template Haskell, no `Data.Text`:
+  `String` is as compact.
 - `div`, `mod` and `(/)` by zero: an integer's fails the program (`divMaybe` gives a `Maybe`), and a `Double`'s is
   infinity.
 - A failure is a value where it can be, an `Either`. `error` is for what cannot happen; `try`, in
@@ -99,6 +100,7 @@ main = interact (\input -> unlines (run Map.empty (lines input)))
 module Calc where
 
 import Data.Char (isAlpha, isDigit)
+import Data.Either (note)
 import qualified Data.Map as Map
 import Data.Map (Map)
 import Text.Parser
@@ -138,7 +140,7 @@ symbol c = char c <* spaces
 eval :: Map String Int -> Expr -> Either Problem Int
 eval names = \case
   Num n -> Right n
-  Var v -> maybe (Left (Unknown v)) Right (Map.lookup v names)
+  Var v -> note (Unknown v) (Map.lookup v names)
   Op o a b -> do
     x <- eval names a
     y <- eval names b

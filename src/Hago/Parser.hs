@@ -670,15 +670,6 @@ patBinding = do
     Just v -> [DBind v [Clause [] r]]
     Nothing -> DBind n [Clause [] r] : [DBind v [Clause [] (takeOut v)] | v <- patVars p]
 
-patVars :: Pat -> [Name]
-patVars = \case
-  PVar v -> [v]
-  PAs v q -> v : patVars q
-  PCon _ qs -> concatMap patVars qs
-  PRec _ fs -> concatMap (patVars . snd) fs
-  PLoc _ q -> patVars q
-  _ -> []
-
 binding :: Parser Decl
 binding = do
   (name, ps) <- funLhs
@@ -819,6 +810,23 @@ pat = do
     r <- pat
     pure (PCon op [l, r])
 
+-- | A pattern that may say its type, where nothing after it could be taken
+-- for a part of it: in brackets, and before the arrow of a generator.
+sigPat :: Parser Pat
+sigPat = do
+  l <- here
+  p <- pat
+  option p (PLoc l . PSig p <$> ((key "::" <?> "") *> refuseContext contextInExpr *> pType))
+
+-- | The pattern of an alternative: one, or several separated by ; or each in
+-- a line of its own, of which any will do (OrPatterns).
+altPat :: Parser Pat
+altPat = pat >>= \p -> option p (orPat p)
+
+-- | A pattern and those that follow it, at least one.
+orPat :: Pat -> Parser Pat
+orPat p = POr . (p :) <$> many1 ((semi <?> "") *> pat)
+
 lPat :: Parser Pat
 lPat = (locP (try (PCon <$> conId <*> many1 aPat) <|> negLit) <|> aPat) <?> "a pattern"
   where negLit = do
@@ -838,16 +846,18 @@ aPat = locP $ choice
   , PWild <$ key "_"
   , conId >>= \k -> option (PCon k []) (PRec k <$> recordPat)
   , PLit <$> literal
-  , listPat <$> brackets (pat `sepBy` special ",")
+  , listPat <$> brackets (sigPat `sepBy` special ",")
   , special "(" *> tuplePat
   ]
   where
     tuplePat = (PCon "()" [] <$ special ")") <|> do
-      ps <- pat `sepBy1` special ","
-      special ")"
-      case ps of
-        [p] -> pure p
-        _ -> flip PCon ps <$> tupleOf (length ps)
+      p <- sigPat
+      choice
+        [ p <$ special ")"
+        , orPat p <* special ")"
+        , do ps <- (p :) <$> many1 (special "," *> sigPat)
+             special ")"
+             flip PCon ps <$> tupleOf (length ps) ]
     listPat = foldr (\p acc -> PCon ":" [p, acc]) (PCon "[]" [])
     -- { x = p, y }: y alone binds a variable named like the field
     recordPat = between (special "{") (special "}") $ flip sepBy (special ",") $ do
@@ -927,10 +937,14 @@ blockExpr = choice
       ps <- many (aPat <?> "")
       key "->"
       ELam (p : ps) <$> expr
-    -- \case, a function of one argument that is a case of it (LambdaCase)
-    lambdaCase = do
-      key "\\case"
-      ELam [PVar "lcase'"] . ECase (EVar "lcase'") <$> block (Alt <$> pat <*> rhs (key "->"))
+    -- \case, a function of one argument that is a case of it, and \cases, one
+    -- of as many as its clauses have (LambdaCase)
+    lambdaCase = (key "\\case" *> (ELam [PVar "lcase'"] . ECase (EVar "lcase'") <$> block alternative)) <|> do
+      key "\\cases"
+      cs <- block (Clause <$> many (aPat <?> "") <*> rhs (key "->"))
+      when (null cs) (fail "\\cases needs a clause, which says how many arguments it takes")
+      pure (ELamCases cs)
+    alternative = Alt <$> altPat <*> rhs (key "->")
     -- if | c -> e | d -> f (MultiWayIf): a case of () with those guards, which
     -- must cover every case as any guards must
     multiWayIf = do
@@ -955,7 +969,7 @@ blockExpr = choice
       key "case"
       s <- expr
       key "of"
-      ECase s <$> block (Alt <$> pat <*> rhs (key "->"))
+      ECase s <$> block alternative
 
 stmt :: Parser Stmt
 stmt = bind <|> patBind <|> try letStmt <|> (SExpr <$> expr)
@@ -965,7 +979,7 @@ stmt = bind <|> patBind <|> try letStmt <|> (SExpr <$> expr)
       x <- try ((var <|> ("_" <$ key "_")) <* key "<-")
       SBind x <$> expr
     patBind = do
-      p <- try (pat <* key "<-")
+      p <- try (sigPat <* key "<-")
       SBindPat p <$> expr
     letStmt = do
       key "let"
@@ -1083,7 +1097,7 @@ qualifier :: Parser Qualifier
 qualifier = gen <|> letQ <|> (QGuard <$> expr)
   where
     gen = do
-      p <- try (pat <* key "<-")
+      p <- try (sigPat <* key "<-")
       QGen p <$> expr
     letQ = try $ do
       key "let"
@@ -1306,6 +1320,7 @@ rExpr fx = go
       EApp mark x | mark == leftSectionMark -> go x
       EApp a b -> EApp (go a) (go b)
       ELam ps b -> ELam ps (go b)
+      ELamCases cs -> ELamCases [Clause ps (rRhs fx r) | Clause ps r <- cs]
       ELet ds b -> let fx' = withLocal ds fx in ELet (map (rDecl fx') ds) (rExpr fx' b)
       EIf a b c -> EIf (go a) (go b) (go c)
       ECase s alts -> ECase (go s) [Alt p (rRhs fx r) | Alt p r <- alts]

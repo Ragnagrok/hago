@@ -41,6 +41,18 @@ data Tree a = Leaf | Node (Tree a) a (Tree a)
   next clause
   ([`examples/pattern-guards.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/pattern-guards.hgo)).
   The expression a pattern is matched against is computed once.
+- **Several patterns for one branch** are separated by `;`, or each has a line of its own, as
+  with GHC's `OrPatterns`: `Sat; Sun -> True`, and inside another pattern, or as an argument, in
+  parentheses: `f (Just (1; 2)) = ...`. They bind no variables. Every one counts for whether the
+  branches cover every value, so unlike `_` they still say which are missing when the type gets
+  one more constructor.
+- **`\cases`** is a function of several arguments by clauses, without a name, as `\case` is of
+  one: `zipWith (\cases 0 _ -> 0; x y -> x * y) xs ys`.
+- **A pattern may say its type,** in parentheses or before a `<-`: `\(n :: Int) -> n + 1`,
+  `size :: Int <- readLn`. A type variable that nothing around has is the type it turns out to
+  be, for the signatures inside too
+  ([`examples/or-patterns.hgo`](https://github.com/Ragnagrok/hago/blob/main/examples/or-patterns.hgo)
+  has the three).
 - **List comprehensions** have generators, guards and `let`, and they are lazy, like the lists
   they build. A generator is a `foldr` that puts each element before the rest or skips it, as
   GHC translates them, so a comprehension kept as a list is a loop that skips what the guards

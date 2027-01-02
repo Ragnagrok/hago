@@ -130,6 +130,7 @@ topDown expr pat = go
       CPCon k ts ps -> CPCon k ts (map inside ps)
       CPForce q -> CPForce (inside q)
       CPAs x t q -> CPAs x t (inside q)
+      CPOr qs -> CPOr (map inside qs)
       q -> mapExprs go q
 
 -- | Every outermost type of a definition that Go will see: those inside

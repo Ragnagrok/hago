@@ -126,6 +126,17 @@ fst :: (a, b) -> a
 snd :: (a, b) -> b
 maybe :: b -> (a -> b) -> Maybe a -> b
 fromMaybe :: a -> Maybe a -> a
+```
+
+```haskell
+infixr 1 ??
+(??) :: Maybe a -> Lazy a -> a
+```
+
+What is there, or else the second, which is only computed if it is needed:
+Map.lookup k prices ?? 0. Several may go in a row, as in a ?? b ?? 0.
+
+```haskell
 either :: (a -> c) -> (b -> c) -> Either a b -> c
 ```
 

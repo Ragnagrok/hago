@@ -1,0 +1,7 @@
+-- expects: nothing matches Just False
+-- What the patterns of a branch match counts, each of them.
+f :: Maybe Bool -> Int
+f (Just True; Nothing) = 0
+
+main :: IO ()
+main = print (f Nothing)

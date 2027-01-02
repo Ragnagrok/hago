@@ -389,20 +389,13 @@ rnType sc = \case
 bind :: Scope -> [Name] -> Scope
 bind sc ns = sc {scLocals = foldr S.insert (scLocals sc) ns}
 
-patVars :: Pat -> [Name]
-patVars = \case
-  PVar x -> [x]
-  PAs x p -> x : patVars p
-  PCon _ ps -> concatMap patVars ps
-  PRec _ fs -> concatMap (patVars . snd) fs
-  PLoc _ p -> patVars p
-  _ -> []
-
 rnPat :: Scope -> Pat -> Rn Pat
 rnPat sc = \case
   PCon k ps -> PCon <$> resolveVal sc k <*> mapM (rnPat sc) ps
   PAs x p -> PAs x <$> rnPat sc p
   PRec k fs -> PRec <$> resolveVal sc k <*> mapM (\(l, p) -> (,) l <$> rnPat sc p) fs
+  POr ps -> POr <$> mapM (rnPat sc) ps
+  PSig p t -> PSig <$> rnPat sc p <*> rnType sc t
   PLoc l p -> PLoc l <$> rnPat sc {scLoc = Just l} p
   p -> pure p
 
@@ -434,6 +427,7 @@ rnExpr sc = \case
   ELit l -> pure (ELit l)
   EApp f a -> EApp <$> rnExpr sc f <*> rnExpr sc a
   ELam ps b -> ELam <$> mapM (rnPat sc) ps <*> rnExpr (bind sc (concatMap patVars ps)) b
+  ELamCases cs -> ELamCases <$> mapM (rnClause sc) cs
   ELet ds b -> do
     (sc', ds') <- rnLocals sc ds
     ELet ds' <$> rnExpr sc' b

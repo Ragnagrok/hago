@@ -146,6 +146,7 @@ exprTypes = \case
       CPCon _ ts ps -> ts ++ concatMap patTypes ps
       CPForce p -> patTypes p
       CPAs _ t p -> t : patTypes p
+      CPOr ps -> concatMap patTypes ps
       CPEq f v -> exprTypes f ++ exprTypes v
       _ -> []
 
@@ -257,6 +258,7 @@ coreRefs = \case
       CPCon _ _ ps -> concatMap patRefs ps
       CPForce q -> patRefs q
       CPAs _ _ q -> patRefs q
+      CPOr ps -> concatMap patRefs ps
       _ -> []
 
 -- | The top-level names computing the expression evaluates right away: not
@@ -310,6 +312,7 @@ data CPat
   | CPForce CPat      -- ^ force a lazy field before matching on it
   | CPEq CExpr CExpr  -- ^ equal, by this (==), to this value: a literal at a type of your own
   | CPAs Name Type CPat
+  | CPOr [CPat]       -- ^ any of them, which bind no variables
   deriving (Show, Data)
 
 data CStmt
@@ -531,12 +534,14 @@ instance HasExprs CPat where
     CPCon _ _ ps -> foldExprs f ps
     CPForce p -> foldExprs f p
     CPAs _ _ p -> foldExprs f p
+    CPOr ps -> foldExprs f ps
     _ -> id
   mapExprs f = \case
     CPEq a b -> CPEq (f a) (f b)
     CPCon k ts ps -> CPCon k ts (mapExprs f ps)
     CPForce p -> CPForce (mapExprs f p)
     CPAs x t p -> CPAs x t (mapExprs f p)
+    CPOr ps -> CPOr (mapExprs f ps)
     p -> p
 
 instance HasExprs CStmt where
@@ -620,6 +625,7 @@ overTypes f = go
       CPForce p -> CPForce (pat p)
       CPEq a b -> CPEq (go a) (go b)
       CPAs x t p -> CPAs x (f t) (pat p)
+      CPOr ps -> CPOr (map pat ps)
       p -> p
     stmt = \case
       CSBind x t e -> CSBind x (f t) (go e)
@@ -662,6 +668,7 @@ typesIn dicts = go
       CPForce p -> pat p
       CPEq a b -> go a . go b
       CPAs _ t p -> (t :) . pat p
+      CPOr ps -> each pat ps
       _ -> id
     stmt = \case
       CSBind _ t e -> (t :) . go e
@@ -774,6 +781,7 @@ renameBinders fresh = expr M.empty
       CPCon k ts qs -> CPCon k ts <$> mapM (pat env env') qs
       CPForce q -> CPForce <$> pat env env' q
       CPEq f v -> CPEq <$> expr env f <*> expr env v
+      CPOr qs -> CPOr <$> mapM (pat env env') qs
       q -> pure q
 
     stmts _ [] = pure []

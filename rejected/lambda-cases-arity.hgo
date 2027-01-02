@@ -1,0 +1,8 @@
+-- expects: clauses with different numbers of arguments
+f :: Int -> Int -> Int
+f = \cases
+  0 y -> y
+  x -> \y -> x + y
+
+main :: IO ()
+main = print (f 1 2)

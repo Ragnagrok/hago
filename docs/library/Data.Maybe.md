@@ -1,7 +1,7 @@
 # Data.Maybe
 
 Functions on Maybe, as Haskell's Data.Maybe. There is no fromJust: a
-Nothing would fail at run time; maybe or fromMaybe say what to do then.
+Nothing would fail at run time; maybe, fromMaybe or ?? say what to do then.
 
 Its source is [`lib/Data/Maybe.hgo`](../../lib/Data/Maybe.hgo).
 
@@ -34,4 +34,4 @@ maybeToList :: Maybe a -> [a]
 
 ## Re-exported
 
-- From [Prelude](Prelude.md): `fromMaybe`, `maybe`.
+- From [Prelude](Prelude.md): `(??)`, `fromMaybe`, `maybe`.

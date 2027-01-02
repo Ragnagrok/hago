@@ -725,15 +725,6 @@ arrowAt = go 0 (0 :: Int) ' '
       [] -> False
     identChar c = isAlphaNum c || c == '_' || c == '\''
 
-patternVars :: Pat -> [Name]
-patternVars = \case
-  PVar v -> [v]
-  PAs v q -> v : patternVars q
-  PCon _ qs -> concatMap patternVars qs
-  PRec _ fs -> concatMap (patternVars . snd) fs
-  PLoc _ q -> patternVars q
-  _ -> []
-
 -- | PAT <- EXPR runs the action once and keeps the values the pattern binds.
 -- Each line runs as a program of its own, which cannot hand a value to the
 -- next one, so a value is kept as the text Show gives, in a definition that
@@ -756,7 +747,7 @@ bindAction s input patText p blanked = do
   where
     exprL = lines (expressionLines blanked)
     exprText = trim (drop (length patText + 2) input)
-    vars = nub (patternVars p)
+    vars = nub (patVars p)
     say ls = s <$ mapM_ putStrLn ls
     indices = [0 .. length vars - 1]
     num i = let d = show i in replicate (3 - length d) '0' ++ d

@@ -46,7 +46,7 @@ left :: [(String, [String])]
 left =
   [ ("has no end", words "repeat cycle iterate until unfoldr fix forever tailRecM enumFrom enumFromThen")
   , ("fails always, or is input and output", words "undefined error interact getLine getContents putStr putStrLn print putChar getChar readLn readFile writeFile appendFile hGet hGetSome hGetLine hGetContents hPut hPutStr")
-  , ("is only Hago's", words "|> append listFoldr listFoldl expectToken readParens readApply readArg readsPrec readWhole wholeOf floorExactly fromDouble fromBigInteger toInt fitsInt toDouble rightToMaybe pack unpack genArray fromInteger mapReduce")
+  , ("is only Hago's", words "|> ?? note append listFoldr listFoldl expectToken readParens readApply readArg readsPrec readWhole wholeOf floorExactly fromDouble fromBigInteger toInt fitsInt toDouble rightToMaybe pack unpack genArray fromInteger mapReduce")
   , ("shows itself in another way", words "Sum Product All Any getSum getProduct getAll getAny ZipList getZipList First Last Min Max getFirst getLast getMin getMax Down show shows showsPrec")
   , ("has Maybe a, of a class with other methods", words "toEnum succ pred")
   , ("takes a function that reads", words "readSigned readInt showSigned showIntAtBase")

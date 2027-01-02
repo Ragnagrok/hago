@@ -1,0 +1,7 @@
+-- expects: no instance for (Num a)
+-- The b of the pattern is the a of the signature, which is any type.
+f :: a -> a
+f (x :: b) = let { y :: b; y = 3 } in y
+
+main :: IO ()
+main = print (f 1)

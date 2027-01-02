@@ -1192,6 +1192,7 @@ genRow tl ctx0 binds0 guards = go ctx0 binds0 guards
       (CPAs x _ q, CPAs y _ q2) -> M.insert y x <$> samePat q q2
       (CPCon k _ qs, CPCon k2 _ qs2) | k == k2, length qs == length qs2 -> M.unions <$> zipWithM samePat qs qs2
       (CPForce q, CPForce q2) -> samePat q q2
+      (CPOr qs, CPOr qs2) | length qs == length qs2 -> M.unions <$> zipWithM samePat qs qs2
       _ | show a == show b -> Just M.empty
       _ -> Nothing
     -- what is left of the qualifiers: more patterns, conditions, lets, or none
@@ -1231,70 +1232,88 @@ neededBy bs names = [b | b@(CBind n _ _ _) <- bs, S.member n (grow names)]
 -- produces the code that runs when everything matches.
 genPats :: Ctx -> [(String, CPat)] -> (Ctx -> Gen [String]) -> Gen [String]
 genPats ctx [] k = k ctx
-genPats ctx ((s, p) : rest) k = case p of
-  CPWild -> genPats ctx rest k
-  CPVar x _ -> do
-    body <- genPats (bindLocals ctx [(x, 0)]) rest k
-    pure ([mangle x ++ " := " ++ s, "_ = " ++ mangle x] ++ body)
-  CPAs x _ q -> do
-    body <- genPats (bindLocals ctx [(x, 0)]) ((s, q) : rest) k
-    pure ([mangle x ++ " := " ++ s, "_ = " ++ mangle x] ++ body)
-  CPLit l -> do
-    body <- genPats ctx rest k
-    pure (["if " ++ s ++ " == " ++ genLit l ++ " {"] ++ body ++ ["}"])
-  CPNum n t _ _ -> do
-    let test = s ++ " == " ++ numLit ctx n t
-    body <- genPats ctx rest k
-    pure (["if " ++ test ++ " {"] ++ body ++ ["}"])
-  CPFrac x t _ _ -> do
-    body <- genPats ctx rest k
-    pure (["if " ++ s ++ " == " ++ fracLit (zonk (progSubst (cxProg ctx)) t) x ++ " {"] ++ body ++ ["}"])
-  CPEq f v -> do
-    f' <- genExpr ctx f
-    v' <- genExpr ctx v
-    body <- genPats ctx rest k
-    pure (["if (" ++ f' ++ ")(" ++ s ++ ")(" ++ v' ++ ") {"] ++ body ++ ["}"])
-  CPForce q -> do
-    n <- freshName "f"
-    body <- genPats ctx ((n, q) : rest) k
-    pure ([n ++ " := " ++ s ++ ".force()", "_ = " ++ n] ++ body)
-  CPCon "True" _ _ -> cond s
-  CPCon "False" _ _ -> cond ("!" ++ s)
-  CPCon "()" _ _ -> genPats ctx rest k
-  CPCon k' _ subs | Just _ <- tupleArity k' ->
-    genPats ctx ([(s ++ ".F" ++ show i, q) | (i, q) <- zip [0 :: Int ..] subs] ++ rest) k
-  -- the only constructor of a type kept as a struct always matches, and
-  -- one of a tagged struct is told by its tag
-  CPCon k' _ subs | Just ci <- M.lookup k' (progCons (cxProg ctx)), Just r <- M.lookup (ciType ci) (cxUnboxed ctx) -> case r of
-    Plain -> genPats ctx ([(s ++ ".F" ++ show i, q) | (i, q) <- zip [0 :: Int ..] subs] ++ rest) k
-    Tagged -> do
-      body <- genPats ctx ([(s ++ "." ++ taggedField ci i, q) | (i, q) <- zip [0 :: Int ..] subs] ++ rest) k
-      pure (["if " ++ s ++ ".tag == " ++ show (ciTag ci) ++ " {"] ++ body ++ ["}"])
-    Pointer
-      | null (ciFields ci) -> do
-          body <- genPats ctx rest k
-          pure (["if " ++ s ++ " == nil {"] ++ body ++ ["}"])
-      | otherwise -> do
-          body <- genPats ctx ([(s ++ ".F" ++ show i, q) | (i, q) <- zip [0 :: Int ..] subs] ++ rest) k
-          pure (["if " ++ s ++ " != nil {"] ++ body ++ ["}"])
-  CPCon k' targs subs -> do
-    let struct = conRef ctx k' targs
-    if all isWild subs
-      then do
-        body <- genPats ctx rest k
-        pure (["if _, hg_ok := " ++ s ++ ".(" ++ struct ++ "); hg_ok {"] ++ body ++ ["}"])
-      else do
-        v <- freshName "v"
-        body <- genPats ctx ([(v ++ ".F" ++ show i, q) | (i, q) <- zip [0 :: Int ..] subs] ++ rest) k
-        -- a field matched by a pattern that looks at nothing, as (), leaves v unused
-        pure (["if " ++ v ++ ", hg_ok := " ++ s ++ ".(" ++ struct ++ "); hg_ok {", "_ = " ++ v] ++ body ++ ["}"])
+genPats ctx ((s, p) : rest) k = patTest ctx s p >>= maybe (inside p) cond
   where
+    inside = \case
+      CPWild -> genPats ctx rest k
+      CPVar x _ -> do
+        body <- genPats (bindLocals ctx [(x, 0)]) rest k
+        pure ([mangle x ++ " := " ++ s, "_ = " ++ mangle x] ++ body)
+      CPAs x _ q -> do
+        body <- genPats (bindLocals ctx [(x, 0)]) ((s, q) : rest) k
+        pure ([mangle x ++ " := " ++ s, "_ = " ++ mangle x] ++ body)
+      CPForce q -> do
+        n <- freshName "f"
+        body <- genPats ctx ((n, q) : rest) k
+        pure ([n ++ " := " ++ s ++ ".force()", "_ = " ++ n] ++ body)
+      -- the patterns in turn, until one matches, and then what follows, once
+      CPOr qs -> do
+        ok <- freshName "ok"
+        tried <- forM (zip [0 :: Int ..] qs) $ \(i, q) -> do
+          ls <- genPats ctx [(s, q)] (\_ -> pure [ok ++ " = true"])
+          pure (["if !" ++ ok ++ " {" | i > 0] ++ ls ++ ["}" | i > 0])
+        body <- genPats ctx rest k
+        pure ([ok ++ " := false"] ++ concat tried ++ ["if " ++ ok ++ " {"] ++ body ++ ["}"])
+      CPCon "()" _ _ -> genPats ctx rest k
+      CPCon k' _ subs | Just _ <- tupleArity k' ->
+        genPats ctx ([(s ++ ".F" ++ show i, q) | (i, q) <- zip [0 :: Int ..] subs] ++ rest) k
+      -- the only constructor of a type kept as a struct always matches, and
+      -- one of a tagged struct is told by its tag
+      CPCon k' _ subs | Just ci <- M.lookup k' (progCons (cxProg ctx)), Just r <- M.lookup (ciType ci) (cxUnboxed ctx) -> case r of
+        Plain -> genPats ctx ([(s ++ ".F" ++ show i, q) | (i, q) <- zip [0 :: Int ..] subs] ++ rest) k
+        Tagged -> do
+          body <- genPats ctx ([(s ++ "." ++ taggedField ci i, q) | (i, q) <- zip [0 :: Int ..] subs] ++ rest) k
+          pure (["if " ++ s ++ ".tag == " ++ show (ciTag ci) ++ " {"] ++ body ++ ["}"])
+        Pointer
+          | null (ciFields ci) -> do
+              body <- genPats ctx rest k
+              pure (["if " ++ s ++ " == nil {"] ++ body ++ ["}"])
+          | otherwise -> do
+              body <- genPats ctx ([(s ++ ".F" ++ show i, q) | (i, q) <- zip [0 :: Int ..] subs] ++ rest) k
+              pure (["if " ++ s ++ " != nil {"] ++ body ++ ["}"])
+      CPCon k' targs subs -> do
+        let struct = conRef ctx k' targs
+        if all looksAtNothing subs
+          then do
+            body <- genPats ctx rest k
+            pure (["if _, hg_ok := " ++ s ++ ".(" ++ struct ++ "); hg_ok {"] ++ body ++ ["}"])
+          else do
+            v <- freshName "v"
+            body <- genPats ctx ([(v ++ ".F" ++ show i, q) | (i, q) <- zip [0 :: Int ..] subs] ++ rest) k
+            -- a field matched by a pattern that looks at nothing, as (), leaves v unused
+            pure (["if " ++ v ++ ", hg_ok := " ++ s ++ ".(" ++ struct ++ "); hg_ok {", "_ = " ++ v] ++ body ++ ["}"])
+      _ -> error "genPats: a pattern that patTest tests"
     cond c = do
       body <- genPats ctx rest k
       pure (["if " ++ c ++ " {"] ++ body ++ ["}"])
-    isWild CPWild = True
-    isWild (CPCon "()" _ _) = True
-    isWild _ = False
+
+-- | A pattern that looks at nothing.
+looksAtNothing :: CPat -> Bool
+looksAtNothing = \case
+  CPWild -> True
+  CPCon "()" _ _ -> True
+  _ -> False
+
+-- | Whether a value matches, in Go, for the patterns that say it with an
+-- expression alone and have nothing to bind.
+patTest :: Ctx -> String -> CPat -> Gen (Maybe String)
+patTest ctx s = \case
+  CPLit l -> is (s ++ " == " ++ genLit l)
+  CPNum n t _ _ -> is (s ++ " == " ++ numLit ctx n t)
+  CPFrac x t _ _ -> is (s ++ " == " ++ fracLit (zonk (progSubst (cxProg ctx)) t) x)
+  CPEq f v -> do
+    f' <- genExpr ctx f
+    v' <- genExpr ctx v
+    is ("(" ++ f' ++ ")(" ++ s ++ ")(" ++ v' ++ ")")
+  CPCon "True" _ _ -> is s
+  CPCon "False" _ _ -> is ("!" ++ s)
+  CPCon k _ subs | all looksAtNothing subs, Just ci <- M.lookup k (progCons (cxProg ctx)), Just r <- M.lookup (ciType ci) (cxUnboxed ctx) -> case r of
+    Plain -> pure Nothing
+    Tagged -> is (s ++ ".tag == " ++ show (ciTag ci))
+    Pointer -> is (s ++ (if null (ciFields ci) then " == nil" else " != nil"))
+  CPOr qs@(_ : _) -> fmap (intercalate " || ") . sequence <$> mapM (patTest ctx s) qs
+  _ -> pure Nothing
+  where is = pure . Just
 
 -- | Local bindings, declared first so they can refer to each other, then
 -- assigned in dependency order. A function that returns an action gets its
@@ -3690,6 +3709,7 @@ strictStepOf ctx k = case lam2 k of
           CPLit (LChar _) -> Just tChar
           CPLit (LStr _) -> Just tString
           CPLit (LDouble _) -> Just tDouble
+          CPOr qs -> listToMaybe (mapMaybe patType qs)
           CPCon kc targs _ | Just ci <- M.lookup kc (progCons (cxProg ctx)) -> Just (TCon (ciType ci) targs)
           _ -> Nothing
     headOk = \case

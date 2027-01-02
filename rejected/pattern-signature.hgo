@@ -1,0 +1,6 @@
+-- expects: expected String, got Int
+f :: Int -> Int
+f (x :: String) = 0
+
+main :: IO ()
+main = print (f 1)

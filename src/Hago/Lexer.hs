@@ -247,7 +247,10 @@ extensions =
   , "OverloadedRecordDot", "DuplicateRecordFields", "NoFieldSelectors", "LambdaCase"
   , "TupleSections", "MultiWayIf", "BlockArguments", "ImportQualifiedPost", "FlexibleInstances", "StandaloneDeriving"
   , "DerivingStrategies", "GeneralizedNewtypeDeriving", "GeneralisedNewtypeDeriving", "DerivingVia"
-  , "TypeApplications", "AllowAmbiguousTypes", "HexFloatLiterals", "ExplicitForAll", "ScopedTypeVariables" ]
+  , "TypeApplications", "AllowAmbiguousTypes", "HexFloatLiterals", "ExplicitForAll", "ScopedTypeVariables"
+  , "OrPatterns", "PatternGuards", "DoAndIfThenElse", "PostfixOperators", "DisambiguateRecordFields"
+  , "TraditionalRecordSyntax", "ListTuplePuns", "ConstrainedClassMethods", "MonomorphismRestriction", "GADTSyntax"
+  , "ImplicitPrelude" ]
 
 -- | The text of a multiline string, as GHC's MultilineStrings makes it: gaps
 -- collapsed, the indentation common to its lines after the first removed,
@@ -417,13 +420,14 @@ layout :: [Token] -> [Token]
 layout ts = resolve (markers ts) [] 0
 
 openers :: [String]
-openers = ["let", "where", "do", "of", "\\case"]
+openers = ["let", "where", "do", "of", "\\case", "\\cases"]
 
--- | \case is one token, which opens a block of alternatives as of does
--- (LambdaCase).
+-- | \case is one token, which opens a block of alternatives as of does, and
+-- so is \cases, which opens one of clauses (LambdaCase).
 lambdaCase :: [Token] -> [Token]
 lambdaCase = \case
   t : u : rest | TKey "\\" <- tokVal t, TKey "case" <- tokVal u -> t {tokVal = TKey "\\case"} : lambdaCase rest
+             | TKey "\\" <- tokVal t, TVarId "cases" <- tokVal u -> t {tokVal = TKey "\\cases"} : lambdaCase rest
   t : rest -> t : lambdaCase rest
   [] -> []
 

@@ -1,0 +1,33 @@
+-- What to do with a Maybe that may be Nothing: ?? gives another value, only
+-- computed if it is needed, and note says why it was needed, as an Either.
+module Main where
+
+import Data.Either (note)
+import qualified Data.Map as Map
+import Data.Map (Map)
+import Text.Read (readMaybe)
+
+prices, offers :: Map String Int
+prices = Map.fromList [("tea", 300), ("cake", 450)]
+offers = Map.fromList [("tea", 250)]
+
+-- several in a row: the first there is
+price :: String -> Int
+price x = Map.lookup x offers ?? Map.lookup x prices ?? 0
+
+-- it is looser than what gives a Maybe, and than arithmetic
+twice :: String -> Int
+twice t = (* 2) <$> readMaybe t ?? 10 + 1
+
+order :: String -> String -> Either String Int
+order what howMany = do
+  p <- note ("there is no " ++ what) (Map.lookup what prices)
+  n <- note (howMany ++ " is not a number") (readMaybe howMany)
+  pure (p * n)
+
+main :: IO ()
+main = do
+  print (map price ["tea", "cake", "pie"])
+  print (map twice ["4", "four"])
+  print (Just 1 ?? error "not needed, so not computed")
+  print [order "tea" "2", order "pie" "2", order "cake" "two"]

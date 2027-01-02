@@ -29,8 +29,8 @@ the terminal, a line for each name (see [Using it](02-using-it.md)):
 | `Data.Foldable` | `Foldable` and its functions, the Prelude's, under that name, with `asum` |
 | `Data.Function`, `Data.Functor`, `Data.Tuple` | `on`, `fix`, `&`, `applyWhen`; `<&>`, `$>`, `void`; `swap`, and the Prelude's that Haskell has there |
 | `Data.Bifunctor`, `Data.Traversable` | `bimap`, `first`, `second` for pairs and `Either`; `for`, `mapAccumL` and the Prelude's `traverse` |
-| `Data.Maybe` | `isJust`, `isNothing`, `catMaybes`, `mapMaybe`, `listToMaybe`, `maybeToList`, `fromMaybe` (no `fromJust`) |
-| `Data.Either` | `lefts`, `rights`, and `partitionEithers`, for the errors of a whole input and not only the first |
+| `Data.Maybe` | `isJust`, `isNothing`, `catMaybes`, `mapMaybe`, `listToMaybe`, `maybeToList`, `fromMaybe`, and `??`, whose other value is only computed if it is needed: `Map.lookup k m ?? 0` (no `fromJust`) |
+| `Data.Either` | `lefts`, `rights`, `partitionEithers`, for the errors of a whole input and not only the first, and `note`, which says why a `Maybe` was needed: `note (Unknown k) (Map.lookup k m)` is an `Either` |
 | `Data.Bits` | `.&.`, `.\|.`, `xor`, `complement`, `shiftL`, `shiftR`, `testBit`, `setBit`, `clearBit`, `popCount`, `bit`, `rotate`, `countLeadingZeros`, for `Int`, `Integer` and the integers below |
 | `Data.Word`, `Data.Int` | `Word8` to `Word64` and `Word`, `Int8` to `Int64`: Go's integers of those sizes, which wrap around; `Num`, `Integral`, `Enum`, `Bounded`, `Bits` |
 | `Data.Vector` | `Vector a`, a Go slice Hago never changes: `fromList`, `!?`, `generate`, `map`, `imap`, `filter`, `foldl`, `slice` (without copying), `sort`, `sortOn`, `zipWith`, `Foldable`; import it qualified |

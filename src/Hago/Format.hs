@@ -242,6 +242,7 @@ sourceLines src toks = go 1 (zip (splitLines parts) (map continues nlParts ++ re
       let rest = drop (tokCol t - 1) l
        in case tokVal t of
             TKey "\\case" -> "\\case"
+            TKey "\\cases" -> "\\cases"
             TStr _ -> map fst (takeWhile ((== Literal) . snd) rest)
             TChar _ -> map fst (takeWhile ((== Literal) . snd) rest)
             _ -> map fst (takeWhile (\(c, p) -> p == Code && not (isSpace c)) (take (nextStart l t - tokCol t) rest))

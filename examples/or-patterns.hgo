@@ -1,0 +1,103 @@
+{-# LANGUAGE LambdaCase, OrPatterns, ScopedTypeVariables #-}
+
+-- Patterns with alternatives (OrPatterns), patterns that say their type
+-- (ScopedTypeVariables) and \cases, as GHC has them: this is a program of
+-- its too, and prints the same.
+module Main where
+
+data Day = Mon | Tue | Wed | Thu | Fri | Sat | Sun
+  deriving (Eq, Show, Enum, Bounded)
+
+data Shape = Circle Double | Square Double | Rect Double Double | Dot
+  deriving (Show)
+
+data Color = Red | Green | Mix Color Color
+
+-- a type hidden by its constructor, in one of the patterns
+data Value where
+  Number :: (Eq a, Num a, Show a) => a -> Value
+  Shown :: Show b => b -> Value
+  Missing :: Value
+
+-- with ; or each in a line of its own
+weekend :: Day -> Bool
+weekend = \case
+  Sat; Sun -> True
+  Mon
+  Tue
+  Wed; Thu; Fri -> False
+
+isVowel :: Char -> Bool
+isVowel ('a'; 'e'; 'i'; 'o'; 'u') = True
+isVowel _ = False
+
+name :: Shape -> String
+name s = case s of
+  Circle _; Dot -> "round"
+  Square 1; Rect 1 _ | not (weekend Mon) -> "of one"
+  (Square _; Rect _ _) -> "straight"
+
+-- one inside another, and in a tuple
+place :: (Maybe Int, [Int]) -> Int
+place ((Just (1; 2); Nothing), (_ : _ : _)) = 1
+place (Just _, ([]; [_])) = 2
+place whole@(_, (_; [])) = length (snd whole)
+
+-- which looks at a constructor before what it has
+warm :: Color -> Bool
+warm = \case
+  Red; Mix Red (Red; Green); Mix (Mix Red _; Green) Red -> True
+  Green; Mix _ _ -> False
+
+describe :: Value -> String
+describe = \case
+  Number 0; Missing -> "nothing"
+  Number n -> show n
+  Shown _ -> "something"
+
+known :: Value -> Bool
+known = \case
+  Number _; Shown _ -> True
+  Missing -> False
+
+isPower :: Integer -> Bool
+isPower (1; 10; 100; 100000000000000000000) = True
+isPower _ = False
+
+half :: Double -> Bool
+half (0.5; 1.5) = True
+half _ = False
+
+merge :: Ord a => [a] -> [a] -> [a]
+merge = \cases
+  [] ys -> ys
+  xs [] -> xs
+  l@(x : xs) r@(y : ys)
+    | x <= y -> x : merge xs r
+    | otherwise -> y : merge l ys
+
+-- b is the a of the signature: a pattern's signature gives it its name
+doubled :: [a] -> [[a]]
+doubled = \(xs :: [b]) ->
+  let both :: [[b]]
+      both = [xs, xs]
+   in both
+
+main :: IO ()
+main = do
+  print (map weekend [minBound ..])
+  print (filter isVowel ['a' .. 'z'] == ['a', 'e', 'i', 'o', 'u'])
+  print (map name [Circle 1, Square 1, Square 2, Rect 1 2, Rect 2 1, Dot])
+  print (map place [(Just 1, [1, 2]), (Nothing, [1, 2]), (Just 3, [1]), (Just 3, [1, 2, 3])])
+  print (map warm [Red, Green, Mix Red Red, Mix Red Green, Mix Green Red, Mix (Mix Red Green) Red, Mix Green Green])
+  print (map describe [Number (0 :: Int), Number (0 :: Double), Number (3 :: Integer), Shown True, Missing])
+  print (map known [Number (0 :: Int), Shown 'x', Missing])
+  print (map isPower [1, 2, 100000000000000000000], map half [0.5, 1])
+  print (merge [1, 3, 5 :: Int] [2, 4])
+  print (doubled [True])
+  n :: Int <- pure 4
+  let add = \(x :: Int) (y :: Int) -> x + y
+  print (add n 1)
+  print [a | (a :: Int, (1; 2)) <- [(1, 1), (2, 3), (3, 2)]]
+  print (zipWith (\cases (1; 2) _ -> 'x'; _ c -> c) [1, 2, 3 :: Int] ['a', 'b', 'c'])
+  print (foldr (\cases 0 acc -> acc; x acc | even x -> x + acc; _ acc -> acc) 0 [0, 1, 2, 3, 4 :: Int])

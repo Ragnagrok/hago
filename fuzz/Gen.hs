@@ -237,13 +237,18 @@ genE env n t = spend >> (if n <= 0 then firstOf 8 (map pure vars) `orElse` small
       T k ts -> k `elem` ["Int", "Bool", "(,)"] || isJust (constructors env k ts)
       _ -> False
     patterns u = case u of
-      T "Int" [] -> do { k <- upTo 4; x <- fresh "x"; pure ([(PLit (show k), []), (PVar x, [(x, u)])], ()) }
+      T "Int" [] -> do { k <- upTo 4; x <- fresh "x"; two <- chance 25; pure ([(if two then POr [PLit (show k), PLit (show (k + 2))] else PLit (show k), []), (PVar x, [(x, u)])], ()) }
       T "Bool" [] -> pure ([(PCon "True" [], []), (PCon "False" [], [])], ())
       T "(,)" [a, b] -> do { x <- fresh "x"; y <- fresh "x"; pure ([(PTup (PVar x) (PVar y), [(x, a), (y, b)])], ()) }
       T k ts | Just cs <- constructors env k ts -> do
         rows <- forM cs $ \(c, fs) -> do { xs <- mapM (const (fresh "x")) fs; pure (PCon c (map PVar xs), zip xs (map snd fs)) }
+        together <- chance 25
         lastWild <- chance 25
-        pure (if lastWild && length rows > 1 then init rows ++ [(PWild, [])] else rows, ())
+        pure (case rows of
+          -- two of them, which bind nothing, for one branch
+          (PCon c xs, _) : (PCon d ys, _) : more | together -> (POr [PCon c (map (const PWild) xs), PCon d (map (const PWild) ys)], []) : more
+          _ | lastWild && length rows > 1 -> init rows ++ [(PWild, [])]
+          _ -> rows, ())
       _ -> do { x <- fresh "x"; pure ([(PVar x, [(x, u)])], ()) }
     ifs = (\c a b -> E t (If c a b)) <$> sub bool <*> sub t <*> sub t
     lets = do

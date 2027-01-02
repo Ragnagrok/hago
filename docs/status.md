@@ -35,11 +35,12 @@ added since, what fits a strict language compiled by specialisation.
   `'\o101'`, `\&`), gaps in strings, and strings over several lines in `"""`, as GHC 9.12's
   `MultilineStrings`. Types with no constructors (`data Void`), a `case` with no alternatives
   over one, and `deriving` for them. Bang patterns, which change nothing. GHC2021's `\case`,
+  `\cases`, several patterns for a branch (`Sat; Sun -> True`), a pattern that says its type,
   tuple sections (`(,True)`, `(x,)`), a multiway `if | c -> e | ...` (whose guards must cover
   every case, as any guards must), a `do`, a lambda, a `case`, an `if` or a `let` as the last
   argument (`when c do ...`, `forM_ xs \x -> ...`), and `import M qualified as N`. A
   `{-# LANGUAGE #-}` pragma may name the extensions Hago has anyway (`BangPatterns`,
-  `LambdaCase`, `TupleSections`, `MultiWayIf`, `BlockArguments`, `FlexibleInstances`,
+  `LambdaCase`, `OrPatterns`, `TupleSections`, `MultiWayIf`, `BlockArguments`, `FlexibleInstances`,
   `StandaloneDeriving`, `DerivingStrategies`, `GeneralizedNewtypeDeriving`, `DerivingVia`,
   `EmptyCase`, `NumericUnderscores`, `MultilineStrings`, `OverloadedRecordDot`,
   `TypeApplications`, `ScopedTypeVariables`, `ExplicitForAll`, `HexFloatLiterals`, `StrictData`

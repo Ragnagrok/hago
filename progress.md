@@ -2603,6 +2603,11 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       one. `tools/smoke.sh` goes through the commands in each system before the release, and `tools/tryinstall.sh` through the
       installer. On the way: in the locale C, which containers have, hago failed at the first letter that was not ASCII
       of a source, and with no Go it showed an exception of GHC's; `hago version` is new.
+- [x] **`OrPatterns`, the other half of `LambdaCase` and of `ScopedTypeVariables`, and `??`** (2026-12-30), out of an analysis of GHC's 145
+      extensions: `Sat; Sun -> True`, `\cases`, `\(n :: Int) -> ...`, all as in GHC (`examples/or-patterns.hgo` is a program of its too, and prints
+      the same), and ten more names that a pragma may have, of what Hago did already. An or-pattern is one of Core's (`CPOr`), so its branch is in the
+      Go once. `??` is `fromMaybe` with an other that waits, and `note` of `Data.Either` makes a `Maybe` an `Either`, which 37 of
+      38 programs that agents wrote do by hand. On the way: a literal inside a constructor that hides a type (`Number 0`) did not see its context.
 
 ## How to check
 

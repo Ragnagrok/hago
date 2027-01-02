@@ -103,6 +103,8 @@ data Pat
   | PCon Name [Pat]
   | PAs Name Pat
   | PRec Name [(Name, Pat)]   -- ^ @C { x = p, y }@: the fields not named are ignored
+  | POr [Pat]                 -- ^ @p; q@: what any of them matches, which bind no variables (OrPatterns)
+  | PSig Pat SType            -- ^ @(p :: t)@
   | PLoc Loc Pat
   deriving (Eq, Show, Data)
 
@@ -111,12 +113,26 @@ unLocP :: Pat -> Pat
 unLocP (PLoc _ p) = unLocP p
 unLocP p = p
 
+-- | The variables a pattern binds.
+patVars :: Pat -> [Name]
+patVars = \case
+  PVar x -> [x]
+  PAs x p -> x : patVars p
+  PCon _ ps -> concatMap patVars ps
+  PRec _ fs -> concatMap (patVars . snd) fs
+  POr ps -> concatMap patVars ps
+  PSig p _ -> patVars p
+  PLoc _ p -> patVars p
+  PWild -> []
+  PLit _ -> []
+
 data Expr
   = EVar Name
   | ECon Name
   | ELit Lit
   | EApp Expr Expr
   | ELam [Pat] Expr
+  | ELamCases [Clause]            -- ^ @\\cases p q -> e; ...@: a function by clauses without a name
   | ELet [Decl] Expr
   | EIf Expr Expr Expr
   | ECase Expr [Alt]

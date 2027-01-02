@@ -364,14 +364,17 @@ specializeWith seed prog = do
       openRow rc row@(CRow pats bs gs) = do
         packed <- gets ssPacked
         let opens = concatMap (openings packed) pats
-        if null opens then pure <$> rwRow rc row else do
-          combos <- lift (mapM (choices rc) opens)
-          forM (sequence combos) $ \chosen -> do
-            let tsub = M.unions [t | (_, t, _) <- chosen]
-                dsub = M.unions [d | (_, _, d) <- chosen]
-                rc' = rc {rcTy = M.union tsub (rcTy rc), rcDict = M.union dsub (rcDict rc)}
-                pats' = map (renameOpened (M.fromList [(sk, k) | ((sk, k), _, _) <- chosen])) pats
-            rwRow rc' (CRow pats' bs gs)
+        if null opens then pure <$> rwRow rc row else
+          eachChoice rc opens $ \rc' chosen -> rwRow rc' (CRow (map (renameOpened chosen) pats) bs gs)
+
+      -- something for each combination of the types that what is opened may
+      -- hold, given what is known there and the packed constructors chosen
+      eachChoice rc opens f = do
+        combos <- lift (mapM (choices rc) opens)
+        forM (sequence combos) $ \chosen -> do
+          let tsub = M.unions [t | (_, t, _) <- chosen]
+              dsub = M.unions [d | (_, _, d) <- chosen]
+          f rc {rcTy = M.union tsub (rcTy rc), rcDict = M.union dsub (rcDict rc)} (M.fromList [(sk, k) | ((sk, k), _, _) <- chosen])
 
       -- the existential constructors a pattern opens: the first rigid
       -- variable each stands for (which names it), the constructor, and
@@ -384,6 +387,7 @@ specializeWith seed prog = do
         CPCon _ _ ps -> concatMap (openings packed) ps
         CPAs _ _ p -> openings packed p
         CPForce p -> openings packed p
+        -- those of an or-pattern are its own (see rwPat)
         _ -> []
 
       -- for one opening, each type it may hold: the name of its packed
@@ -460,6 +464,13 @@ specializeWith seed prog = do
         CPCon k ts ps -> CPCon k (conTypes rc k ts) <$> mapM (rwPat rc) ps
         CPForce p -> CPForce <$> rwPat rc p
         CPAs x t p -> CPAs x (ty rc t) <$> rwPat rc p
+        -- one that opens a constructor stands for one for each type it may
+        -- hold, and for none if the program never makes it
+        CPOr ps -> do
+          packed <- gets ssPacked
+          CPOr . concat <$> forM ps (\p -> case openings packed p of
+            [] -> pure <$> rwPat rc p
+            opens -> eachChoice rc opens (\rc' chosen -> rwPat rc' (renameOpened chosen p)))
 
       rwStmts _ [] = pure []
       rwStmts rc (s : rest) = case s of

@@ -21,14 +21,16 @@ data Witness = WAny | WCon Name [Witness] | WLit String
 -- siblings gives a constructor's type's constructors, with their arities;
 -- each row comes with whether its guards cover everything.
 uncovered :: (Name -> [(Name, Int)]) -> Int -> [([CPat], Bool)] -> Maybe [Witness]
-uncovered siblings n rows = go [map plain ps | (ps, True) <- rows] n
+uncovered siblings n rows = go (concat [mapM plain ps | (ps, True) <- rows]) n
   where
+    -- the patterns it stands for: one, or those of an or-pattern
     plain = \case
       CPAs _ _ p -> plain p
       CPForce p -> plain p
-      CPVar _ _ -> CPWild
-      CPCon k ts ps -> CPCon k ts (map plain ps)
-      p -> p
+      CPOr ps -> concatMap plain ps
+      CPVar _ _ -> [CPWild]
+      CPCon k ts ps -> CPCon k ts <$> mapM plain ps
+      p -> [p]
     go m 0 = if null m then Just [] else Nothing
     go m k =
       case nub [c | (CPCon c _ _ : _) <- m] of

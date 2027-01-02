@@ -1,6 +1,6 @@
 -- Functions on Maybe, as Haskell's Data.Maybe. There is no fromJust: a
--- Nothing would fail at run time; maybe or fromMaybe say what to do then.
-module Data.Maybe (maybe, fromMaybe, isJust, isNothing, catMaybes, mapMaybe, listToMaybe, maybeToList) where
+-- Nothing would fail at run time; maybe, fromMaybe or ?? say what to do then.
+module Data.Maybe (maybe, fromMaybe, (??), isJust, isNothing, catMaybes, mapMaybe, listToMaybe, maybeToList) where
 
 isJust :: Maybe a -> Bool
 isJust (Just _) = True

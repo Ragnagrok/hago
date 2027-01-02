@@ -1,0 +1,9 @@
+-- expects: x is bound in one of several patterns for the same branch, which cannot bind variables
+-- As in GHC. It is also what a branch without its arrow looks like.
+f :: Maybe Int -> Int
+f m = case m of
+  Just x
+  Nothing -> 0
+
+main :: IO ()
+main = print (f (Just 1))

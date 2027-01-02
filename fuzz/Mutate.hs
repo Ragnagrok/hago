@@ -77,7 +77,7 @@ replace i0 = snd . foldl step (i0, [])
 -- language, and Hago's defaults.
 haskell :: String -> String
 haskell src = intercalate "\n"
-  [ "{-# LANGUAGE FlexibleInstances, FlexibleContexts, ExtendedDefaultRules, NoPolyKinds #-}"
+  [ "{-# LANGUAGE FlexibleInstances, FlexibleContexts, ExtendedDefaultRules, NoPolyKinds, OrPatterns #-}"
   , "module Main (main) where"
   , "import Prelude hiding (head)"
   , ""

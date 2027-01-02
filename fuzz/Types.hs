@@ -122,7 +122,7 @@ data N
 -- | A local binding: its name, its signature if it is written, parameters.
 data B = B String (Maybe Sch) [String] E deriving (Eq, Show)
 
-data P = PCon String [P] | PVar String | PWild | PLit String | PTup P P deriving (Eq, Show)
+data P = PCon String [P] | PVar String | PWild | PLit String | PTup P P | POr [P] deriving (Eq, Show)
 
 ty :: E -> Ty
 ty (E t _) = t
@@ -148,6 +148,7 @@ showB (B x sig ps e) = [x ++ " :: " ++ showSch s | Just s <- [sig]] ++ [unwords 
 showP :: P -> String
 showP p = case p of
   PCon c [] -> c
+  POr ps -> "(" ++ intercalate "; " (map showP ps) ++ ")"
   PCon ":" [a, b] -> "(" ++ showP a ++ " : " ++ showP b ++ ")"
   PCon c ps -> "(" ++ unwords (c : map showP ps) ++ ")"
   PVar x -> x

@@ -539,7 +539,7 @@
           "include": "#char"
         },
         {
-          "match": "\\b(case|of|if|then|else|let|in|where|do)\\b",
+          "match": "\\b(case|of|if|then|else|let|in|where|do)\\b|(?<=\\\\)cases\\b",
           "name": "keyword.control.hago"
         },
         {
@@ -552,7 +552,7 @@
               "name": "keyword.other.double-colon.hago"
             }
           },
-          "end": "(?=[)\\],;}=]|$)",
+          "end": "(?=[)\\],;}=]|<-|$)",
           "patterns": [
             {
               "include": "#type"

@@ -1,0 +1,8 @@
+-- expects: the clauses do not cover every case: nothing matches False False
+f :: Bool -> Bool -> Int
+f = \cases
+  True _ -> 1
+  _ True -> 2
+
+main :: IO ()
+main = print (f True False)

@@ -727,6 +727,7 @@ inferApp env expected e = do
     isLam = \case
       ELoc _ x -> isLam x
       ELam _ _ -> True
+      ELamCases _ -> True
       _ -> False
 
 -- | Of a list's function given a String, the hint names Data.String's of
@@ -985,6 +986,7 @@ check env e expected = do
           t' -> unify t' inner >> pure (CDelay inner c)
       _ -> CDelay inner <$> check env e inner
     (ELam ps body, _) -> checkLam env ps body ex
+    (ELamCases cs, _) -> snd <$> tcClauses env cs ex
     (EApp {}, _) -> do
       (c, t) <- inferApp env (Just ex) e
       adapt c t ex
@@ -1006,7 +1008,8 @@ check env e expected = do
         _ -> pure ()
       known <- all (null . metas) <$> mapM zonkT [ex, ts]
       rows <- fmap concat . forM alts $ \(Alt p r) -> apart (known && several) $ do
-        ((cp, _), (binds, guards)) <- withHidden env (checkPat env p ts) (\env' (_, bs) -> checkRhs several (extend env' bs) r ex) ex
+        envP <- withPatSigs env [p]
+        ((cp, _), (binds, guards)) <- withHidden envP (checkPat envP p ts) (\env' (_, bs) -> checkRhs several (extend env' bs) r ex) ex
         pure (CRow [cp] binds guards)
       -- a pattern binding and a pattern bound with <- are cases too
       let what = case s of
@@ -1136,8 +1139,9 @@ isLazy (TCon "Lazy" _) = True
 isLazy _ = False
 
 checkLam :: Env -> [Pat] -> Expr -> Type -> TC CExpr
-checkLam env ps body ex = do
-  (params, toMatch, bs, r) <- go (0 :: Int) ps ex
+checkLam env0 ps body ex = do
+  env <- withPatSigs env0 ps
+  (params, toMatch, bs, r) <- go env (0 :: Int) ps ex
   cbody <- check (extend env bs) body r
   let row = CRow [p | (_, _, p) <- toMatch] [] [(Nothing, cbody)]
       core = case toMatch of
@@ -1147,11 +1151,14 @@ checkLam env ps body ex = do
     coveredOr env "the lambda's patterns do not match every value" "match its argument with case instead, to say what happens with the others" [row] (length toMatch)
   pure (CLam params r core)
   where
-    go _ [] t = pure ([], [], [], t)
-    go i (p : rest) t = do
+    go _ _ [] t = pure ([], [], [], t)
+    go env i (p : rest) t = do
       (pt, rt) <- splitArrow t
-      (params, toMatch, bs, r) <- go (i + 1) rest rt
+      (params, toMatch, bs, r) <- go env (i + 1) rest rt
       case unLocP p of
+        PSig q st | PVar x <- unLocP q -> do
+          atLoc (firstLoc p) (patSig env st pt)
+          pure ((x, pt) : params, toMatch, (x, pt) : bs, r)
         PVar x -> pure ((x, pt) : params, toMatch, (x, pt) : bs, r)
         _ -> do
           let n = "_lam" ++ show i
@@ -1165,6 +1172,7 @@ checkPat env p t = do
     (PLoc l q, _) -> withLoc l (checkPat env q t')
     (PVar x, _) -> pure (CPVar x t', [(x, t')])
     (PWild, _) -> pure (CPWild, [])
+    (PSig q st, _) -> patSig env st t' >> checkPat env q t'
     (_, TCon "Lazy" [i]) -> do
       (cp, bs) <- checkPat env p i
       pure (CPForce cp, bs)
@@ -1181,6 +1189,12 @@ checkPat env p t = do
       dFrac <- literalHole (IsIn "Fractional" [t'])
       pure (CPFrac x t' dEq dFrac, [])
     (PLit l, _) -> unify t' (litType l) >> pure (CPLit l, [])
+    (POr ps, _) -> do
+      forM_ ps $ \q -> forM_ (take 1 (patVars q)) $ \x -> atLoc (firstLoc q) $
+        throw (x ++ " is bound in one of several patterns for the same branch, which cannot bind variables, as in Haskell\n\n\
+               \Write _ in its place, or a branch for each pattern. If they were to be different branches, this one lacks its ->.")
+      cps <- mapM (\q -> fst <$> checkPat env q t') ps
+      pure (CPOr cps, [])
     (PCon k ps, _) -> do
       ci <- lookupCon env k
       when (length ps /= length (ciFields ci)) $
@@ -1201,6 +1215,37 @@ checkPat env p t = do
         [] -> pure ()
       let ps = if null fps then map (const PWild) (ciFields ci) else [maybe PWild id (lookup l fps) | l <- labels]
       checkPat env (PCon k ps) t'
+
+-- | What a pattern's signature says of the type of what it matches. One for
+-- a Lazy parameter may leave Lazy out: the parameter is still not computed.
+patSig :: Env -> SType -> Type -> TC ()
+patSig env st t0 = do
+  s <- valueType env (envSigVars env) [] st
+  t <- zonkT t0
+  case (t, s) of
+    (TCon "Lazy" [_], TCon "Lazy" _) -> unify t s
+    (TCon "Lazy" [i], _) -> unify i s
+    _ -> unify t s
+
+-- | The environment with the type variables that signatures inside the
+-- patterns name and nothing around does: each is the type it turns out to
+-- be there, in what the patterns lead to too (ScopedTypeVariables).
+withPatSigs :: Env -> [Pat] -> TC Env
+withPatSigs env ps = case concatMap sigsOf ps of
+  [] -> pure env
+  sts -> do
+    vs <- mapM (\v -> (,) v <$> fresh) [v | v <- nub (concatMap stypeVars sts), M.notMember v (envSigVars env)]
+    let kinds = M.filterWithKey (\v _ -> v `elem` map fst vs) (M.unions (map (stypeArities (envKinds env)) sts))
+    pure (withSigVars (M.fromList vs) kinds env)
+  where
+    sigsOf = \case
+      PSig p st -> st : sigsOf p
+      PCon _ qs -> concatMap sigsOf qs
+      PRec _ fs -> concatMap (sigsOf . snd) fs
+      PAs _ q -> sigsOf q
+      POr qs -> concatMap sigsOf qs
+      PLoc _ q -> sigsOf q
+      _ -> []
 
 -- | The types a constructor's pattern opens: new rigid variables, and its
 -- context given on them for what the pattern leads to (see 'withHidden').
@@ -1223,6 +1268,7 @@ openHidden k ci =
 -- variables around may not mention it.
 withHidden :: Env -> TC a -> (Env -> a -> TC b) -> Type -> TC (a, b)
 withHidden env pats body ty = do
+  before <- waitingHoles
   saved <- gets stHidden
   modify (\st -> st {stHidden = Just []})
   p <- pats
@@ -1231,11 +1277,10 @@ withHidden env pats body ty = do
   let givens = withSupers env [(g, DParam d) | h <- opened, (g, d) <- hGivens h]
       env' = env {envGivens = envGivens env ++ givens}
       skolems = concatMap hSkolems opened
-  before <- gets (S.fromList . map (\(h, _, _) -> h) . stWanted)
   b <- body env' p
   unless (null opened) $ do
-    -- what the body asks of the hidden types only the match's context can
-    -- give: solved here, where it is given; the rest waits as usual
+    -- what the body, and a literal in the patterns, ask of the hidden types
+    -- only the match's context can give: solved here, where it is given; the rest waits as usual
     ws <- gets stWanted
     zonked <- forM ws $ \w@(h, IsIn _ ts, _) -> (,) w <$> fmap (\ts' -> not (S.member h before) && any (`elem` skolems) (concatMap tyVarsOf ts')) (mapM zonkT ts)
     let (here, rest) = L.partition snd zonked
@@ -1653,7 +1698,8 @@ tcClauses env cs t = do
       let names = ["_arg" ++ show i | i <- [0 .. ar - 1]]
       known <- all (null . metas) <$> mapM zonkT (r : ps)
       rows <- fmap concat . forM cs $ \(Clause pats rhs) -> apart known $ do
-        (res, (bs, alts)) <- withHidden env (zipWithM (checkPat env) pats ps) (\env' res -> checkRhs (length cs > 1) (extend env' (concatMap snd res)) rhs r) r
+        envP <- withPatSigs env pats
+        (res, (bs, alts)) <- withHidden envP (zipWithM (checkPat envP) pats ps) (\env' res -> checkRhs (length cs > 1) (extend env' (concatMap snd res)) rhs r) r
         pure (CRow (map fst res) bs alts)
       let scruts = zipWith (\n p -> CVar n (Inst [] []) p) names ps
       atLoc (firstLoc cs) (covered env "the clauses do not cover every case" rows ar)
@@ -2575,6 +2621,7 @@ exprRefs = \case
   EVar x -> [x]
   EApp a b -> exprRefs a ++ exprRefs b
   ELam _ b -> exprRefs b
+  ELamCases cs -> clausesRefs cs
   ELet ds b -> declsRefs ds ++ exprRefs b
   EIf a b c -> concatMap exprRefs [a, b, c]
   ECase s alts -> exprRefs s ++ concat [rhsRefs r | Alt _ r <- alts]

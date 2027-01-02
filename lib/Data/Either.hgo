@@ -1,6 +1,6 @@
 -- Functions on lists of Eithers, as Haskell's Data.Either. either is in the
 -- Prelude, and so is rightToMaybe.
-module Data.Either (either, lefts, rights, partitionEithers, isLeft, isRight, fromLeft, fromRight) where
+module Data.Either (either, lefts, rights, partitionEithers, isLeft, isRight, fromLeft, fromRight, note) where
 
 lefts :: [Either a b] -> [a]
 lefts es = [x | Left x <- es]
@@ -23,3 +23,8 @@ fromLeft other e = either id (\_ -> other) e
 
 fromRight :: b -> Either a b -> b
 fromRight other e = either (\_ -> other) id e
+
+-- What is there, or else why it was needed: in a do of Either,
+-- price <- note (Unknown k) (Map.lookup k prices).
+note :: e -> Maybe a -> Either e a
+note why = maybe (Left why) Right

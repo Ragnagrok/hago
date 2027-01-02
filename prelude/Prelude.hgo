@@ -29,7 +29,7 @@ infixl 3 <|>
 infixr 3 &&
 infixr 2 ||
 infixl 1 >>=, >>
-infixr 1 =<<
+infixr 1 =<<, ??
 infixr 0 $, $!
 infixl 1 |>
 infixl 9 !!
@@ -99,6 +99,12 @@ maybe _ f (Just x) = f x
 fromMaybe :: a -> Maybe a -> a
 fromMaybe d Nothing = d
 fromMaybe _ (Just x) = x
+
+-- What is there, or else the second, which is only computed if it is needed:
+-- Map.lookup k prices ?? 0. Several may go in a row, as in a ?? b ?? 0.
+(??) :: Maybe a -> Lazy a -> a
+Just x ?? _ = x
+Nothing ?? other = other
 
 either :: (a -> c) -> (b -> c) -> Either a b -> c
 either f _ (Left x) = f x

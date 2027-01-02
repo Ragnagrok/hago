@@ -79,6 +79,7 @@ number s
 module Loans (Library, Book (..), Problem (..), empty, perform, run, say) where
 
 import Command
+import Data.Either (note)
 import Data.List (mapAccumL)
 import qualified Data.Map as Map
 import Data.Map (Map)
@@ -103,7 +104,7 @@ run input = unlines (concat (snd (mapAccumL step empty (filter (not . S.null . S
 
 -- A line that fails leaves the library as it was.
 step :: Library -> String -> (Library, [String])
-step library line = case maybe (Left BadCommand) (perform library) (readCommand line) of
+step library line = case perform library =<< note BadCommand (readCommand line) of
   Left problem -> (library, ["error: " ++ say problem])
   Right done -> done
 
@@ -124,7 +125,7 @@ perform library = \case
       Just _ -> Right (put n book {lentTo = Nothing}, [])
   List -> Right (library, [show n ++ " " ++ b.title ++ maybe "" (" lent to " ++) b.lentTo | (n, b) <- Map.toList library.books])
   where
-    find n = maybe (Left (NoBook n)) Right (Map.lookup n library.books)
+    find n = note (NoBook n) (Map.lookup n library.books)
     put n book = library {books = Map.insert n book library.books}
 
 say :: Problem -> String
