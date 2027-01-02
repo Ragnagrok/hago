@@ -2617,6 +2617,11 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       and keeps what it saw before an error. To complete, the file is checked with a hole where the word is, whose type says what goes
       first. In the gift cards' largest file (1,100 lines), 0.3 s for a change or a completion and 0.01 s for a question; 500 MB,
       since it uses two processors and not all, each of which takes its memory. 9,800 names of the examples were asked about: none stopped it.
+- [x] **A big module is several parts** (2027-01-02): over 200,000 bytes of Go, a part is cut at a definition whose name says so, and not at a
+      size, so that a change leaves the others as they were. After a change in the gift cards' largest module (1,100 lines), `hago run` went from 4.5 s
+      to 3.9, and to 4.2 if it adds a line, which moves those below; a small module's is the same, 3.7. Of those 3.9 s, 2 are Hago's: checking 0.3,
+      specialising 0.25, the passes and the Go 1.2, of which 5 processors are busy, and writing the parts 0.25; the linker takes 0.7. More memory for
+      the collector, or less, gains nothing. What is left on one processor are passes of 0.1 to 0.2 s each.
 - [ ] `hago lsp`: to rename a name, and to find where it is used.
 
 ## How to check

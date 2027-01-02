@@ -13,7 +13,7 @@
 -- else is only declared in it, with a @//go:linkname@ that tells the linker
 -- where it is, as Go's own library does with what its runtime has. A
 -- generic function, which the linker knows nothing of, is copied into each
--- package that uses it.
+-- package that uses it. A module of a thousand lines is several packages.
 --
 -- What is lost is that Go copies no function of one package into another:
 -- it is how a program is built to be run now, and not to be kept.
@@ -75,9 +75,10 @@ partsDirectory :: String
 partsDirectory = "hago-parts"
 
 -- | The files of the packages, by their paths in a directory whose import
--- path is given. The main package is the one in main.
-partsOf :: String -> Pieces -> [(FilePath, B.ByteString)]
-partsOf prefix ps =
+-- path is given, a part cut in several where it is over a size. The main
+-- package is the one in main.
+partsOf :: Int -> String -> Pieces -> [(FilePath, B.ByteString)]
+partsOf pieceSize prefix ps =
   ("rt/rt.go", B.concat ("package rt\nimport (\n" : importsIn (S.unions (map snd shared)) ++ [")\n"] ++ [t <> "\n" | (t, _) <- shared]))
     : ("main/main.go", package "main" (map (\h -> "_ \"" <> path h <> "\"\n") (M.keys homes)) mainText)
     : sideBySide [part h ds | (h, ds) <- M.toList homes]
@@ -107,7 +108,18 @@ partsOf prefix ps =
     usesOf i = S.delete i (S.fromList [j | w <- S.toList (S.union (snd (scanned M.! i)) (M.findWithDefault S.empty i startWords)), Just j <- [M.lookup w byName]])
     uses = M.fromDistinctAscList [(i, usesOf i) | i <- M.keys numbered]
     users = M.fromListWith S.union [(j, S.singleton i) | (i, js) <- M.toList uses, j <- S.toList js]
-    homeOf = M.mapWithKey home numbered
+    homeOf = M.fromList (concat [cut h 1 0 is | (h, is) <- M.toList (M.fromListWith (flip (++)) [(h, [i]) | (i, h) <- M.toAscList (M.mapWithKey home numbered)])])
+    -- a big part is several, each of definitions that come one after the
+    -- other: a change compiles one again, and they are compiled side by side.
+    -- Where one ends depends on the name that comes next and not only on
+    -- the size, so that when one grows the others stay as they were
+    cut _ _ _ [] = []
+    cut h k size (i : is)
+      | size > pieceSize, startsPiece i = cut h (k + 1) 0 (i : is)
+      | otherwise = (i, if k == (1 :: Int) then h else B.take 1 h <> utf8 (show k) <> B.drop 1 h) : cut h k (size + B.length (dfText (numbered M.! i))) is
+    startsPiece i = case dfDecls (numbered M.! i) of
+      d : _ -> B.foldl' (\n c -> (n * 31 + fromEnum c) `mod` 65521) 7 (dcName d) `mod` 4 == 0
+      [] -> False
     home i df = case dfFile df of
       Just f | not (ofLibrary f) -> fileNames M.! f
       other | Just (Just h) <- M.lookup i leadTo -> "l" <> B.drop 1 h

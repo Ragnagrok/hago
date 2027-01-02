@@ -232,10 +232,10 @@ of its work: a server does not notice, and a long computation over a `Data.Map` 
 quarter more.
 
 A big one, whose Go is of half a megabyte or more without the runtime, `hago run` and `hago test`
-build in parts, a package for the types and one for each module, and Go compiles again only those
-that changed: the gift cards of
+build in parts, a package for the types and one for each module, or several for a big one, and Go
+compiles again only those that changed: the gift cards of
 [Líf](https://github.com/Ragnagrok/lif/tree/main/examples/giftcards), 9,400 lines whose Go is of
-fifteen megabytes, run 3 s after a change of a module, and built as one take 15 s. What it loses is
+fifteen megabytes, run 3 to 4 s after a change of a module, and built as one take 15 s. What it loses is
 that Go copies no function of one part into another, nor uses a profile: most of the programs of
 [`bench/`](https://github.com/Ragnagrok/hago/tree/main/bench), built so, take up to a fifth
 more time, and the worst 80% more. One that takes a profile of itself is built as one, as is

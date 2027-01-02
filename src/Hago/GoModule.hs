@@ -224,7 +224,7 @@ goBuild root file exe flags = case root of
 -- it is one of the things that go looks at to know a package it has compiled.
 --
 -- False if it is not worth it, which HAGO_PARTS=always and never decide
--- instead, or if it cannot be, with nothing said: then the program is built
+-- instead (always, in small pieces, which is how check.sh tries them), or if it cannot be, with nothing said: then the program is built
 -- as one, and what is wrong with it is said of that.
 goBuildParts :: Maybe FilePath -> FilePath -> Pieces -> [(String, FilePath)] -> FilePath -> [String] -> IO Bool
 goBuildParts root dir pieces files exe compilerFlags = do
@@ -242,18 +242,18 @@ goBuildParts root dir pieces files exe compilerFlags = do
       sums <- doesFileExist (r </> "go.sum")
       B.readFile (r </> "go.mod") >>= B.writeFile (dir </> "go.mod")
       when sums (B.readFile (r </> "go.sum") >>= B.writeFile (dir </> "go.sum"))
-      maybe (pure False) (\p -> if vendored then pure False else build r p ["-mod=mod", "-modfile=" ++ dir </> "go.mod"] []) path
+      maybe (pure False) (\p -> if vendored then pure False else build asked r p ["-mod=mod", "-modfile=" ++ dir </> "go.mod"] []) path
     (Nothing, Just c) -> do
       let here = c </> "parts"
       createDirectoryIfMissing True here
       writeFile (dir </> "go.mod") "module program\n\ngo 1.27\n"
-      build here "program" [] [("GOWORK", "off")]
+      build asked here "program" [] [("GOWORK", "off")]
     _ -> pure False
   where
-    build r path more vars = do
+    build asked r path more vars = do
       vars0 <- getEnvironment
       let prefix = path ++ "/" ++ partsDirectory
-          parts = partsOf prefix pieces
+          parts = partsOf (if asked == Just "always" then 2000 else 200000) prefix pieces
           place f = dir </> partsDirectory </> f
       mapM_ (\(f, text) -> createDirectoryIfMissing True (takeDirectory (place f)) >> B.writeFile (place f) text) parts
       unless (null files) $ do
@@ -264,8 +264,7 @@ goBuildParts root dir pieces files exe compilerFlags = do
             ++ ["-gcflags=" ++ prefix ++ "/...=" ++ unwords (withoutDebugger : ("-d=" ++ withoutClosures) : compilerFlags)] ++ ["-o", exe, "./" ++ partsDirectory ++ "/main"]
       writeFile (dir </> "parts.json") ("{\"Replace\": {" ++ intercalate ", " [json f ++ ": " ++ json at | (f, at) <- shown] ++ "}}")
       (code, _, err) <- readCreateProcessWithExitCode ((proc "go" args) {cwd = Just r, env = Just (vars ++ [v | v <- vars0, fst v `notElem` map fst vars])}) ""
-      told <- lookupEnv "HAGO_PARTS"
-      when (code /= ExitSuccess && told == Just "always") (hPutStrLn stderr err)
+      when (code /= ExitSuccess && asked == Just "always") (hPutStrLn stderr err)
       pure (code == ExitSuccess)
 
 -- | For Go's compiler not to copy a function that has others inside into its
