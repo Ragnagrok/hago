@@ -3,6 +3,7 @@ Just (AlreadyExists,True)
 Right ()
 Just (NotFound,True)
 Right ()
+Right ()
 Right ["a","src","top"]
 Just (OtherError,True)
 Just (NotFound,True)
@@ -42,5 +43,6 @@ Just (OtherError,False)
 Right ["lib"]
 back
 False
+Right ()
 Right "no"
 Just (NotFound,True)

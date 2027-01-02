@@ -61,3 +61,5 @@ main = do
   print (Map.foldrWithKey (\k v rest -> k + v : rest) [] (Map.fromList [(1, 2), (3, 4 :: Int)]), Map.foldrWithKey (\k v rest -> k : v : rest) [] (Map.fromList [(1, 2), (3, 4 :: Int)]))
   forM_ (Map.toList (Map.map (.total) (Map.filter (\o -> o.total > 170) m))) print
   mapM_ putStrLn [k ++ "=" ++ v | (k, v) <- Map.toList (Map.fromList [("b", "2"), ("a", "1")])]
+  -- a loop over a map that is written there, in whole
+  print (Map.mapKeysWith (\_ b -> b) (\_ -> ()) (Map.singleton (-1 :: Int) False))

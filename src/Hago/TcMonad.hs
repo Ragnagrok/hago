@@ -79,6 +79,9 @@ data St = St
     -- they are, for the second time they are checked (see 'sameAsBefore')
   , stIn :: [Name]                         -- ^ the definitions being checked, innermost first
   , stReports :: [TcErr]                   -- ^ the holes and the errors kept so far, last first: errors once the module is checked
+  , stDropped :: [(Maybe Loc, Either String Name, Type)]
+    -- ^ what an action gives that nothing will look at, in the definition being checked, last first: where,
+    -- the line of a do, for an error to say, or the function that leaves it out, and its type (see 'reportLost')
   , stDebug :: [(Loc, Name)]               -- ^ the uses of Debug.Trace, last first, for a warning
   , stMarks :: Bool                        -- ^ whether bodies get the marks of their lines (see 'markedAt')
   , stFields :: M.Map Name [Name]          -- ^ the record types whose fields are visible here, by field
@@ -121,7 +124,7 @@ initialSt :: Bool -> Name -> ([Name], [Name]) -> M.Map Name [Name] -> S.Set Name
 initialSt marks m spelt fields opened looking = St
   { stNext = 0, stSub = IM.empty, stWanted = [], stSolved = IM.empty, stLoc = Nothing, stLifted = [], stTaken = S.empty
   , stModule = m, stSpellings = spelt, stHoles = [], stArg = Nothing, stArgOf = IM.empty, stLiterals = IS.empty, stTypeArgs = IS.empty, stSayType = IM.empty, stHidden = Nothing, stBigLiterals = [], stQualifiers = M.empty, stIn = []
-  , stReports = [], stDebug = [], stFields = fields, stOpened = opened, stMarks = marks
+  , stReports = [], stDropped = [], stDebug = [], stFields = fields, stOpened = opened, stMarks = marks
   , stSeen = if looking then Just [] else Nothing }
 
 -- | A hole, _ or _name where an expression goes: where, its name, its type,

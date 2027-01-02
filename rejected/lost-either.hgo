@@ -1,0 +1,7 @@
+-- expects: rejected/lost-either.hgo:6:3: in main: what this line gives is lost, and it may say what went wrong: it is an Either IOError ()
+-- A file that could not be written is a value, which nobody here looks at.
+
+main :: IO ()
+main = do
+  writeFile "/no/such/folder/accounts.txt" "100"
+  putStrLn "saved"

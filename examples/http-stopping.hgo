@@ -20,7 +20,7 @@ main = do
   -- serve says no address, so the port is found before
   listener <- listen "127.0.0.1:0" >>= either error pure
   let url = "http://" ++ address listener
-  close listener
+  _ <- close listener
   told <- newEmptyMVar
   up <- newIORef False
   watched <- async (watch url up False)
@@ -50,6 +50,6 @@ asks told up url n = readIORef up >>= \there -> if there then go 1 else threadDe
     go k = readIORef up >>= \there -> if not there then pure "each had its answer" else
       post (url ++ "/add") "text/plain" (show k) >>= \case
         Right r | r.body == show k -> do
-          if n == 1 && k == 200 then getCurrentTime >>= putMVar told >> pid >>= (`kill` 15) >> pure () else pure ()
+          if n == 1 && k == 200 then getCurrentTime >>= putMVar told >> pid >>= (`kill` 15) >>= \_ -> pure () else pure ()
           go (k + 1 :: Int)
         other -> pure ("lost: " ++ either id (.body) other)

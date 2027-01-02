@@ -10,7 +10,8 @@ main = do
   let put version = do
         let place = dir ++ "/" ++ version
             name = place ++ "/page.js"
-        createDirectoryIfMissing True place >> writeFile name version
+        createDirectoryIfMissing True place >>= either (error . show) pure
+        writeFile name version >>= either (error . show) pure
         either putStrLn (\t -> () <$ setModificationTime name t) (parse "2006-01-02" "2018-10-20")
         pure (\headers -> answer [files "/" (directory place)] ((request "GET" "/page.js") {headers = headers}))
       tell r = putStrLn (unwords [show r.status, show r.body, fromMaybe "no date" (lookup "Last-Modified" r.headers)])

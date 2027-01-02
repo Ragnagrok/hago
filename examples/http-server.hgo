@@ -12,7 +12,6 @@ import Data.Json
 import qualified Data.String as S
 import Network.HTTP (get, send)
 import Network.HTTP.Server
-import System.Timeout
 
 foreign import go embed "embed-files/site" static :: [(FilePath, ByteString)]
 foreign import go "runtime.NumGoroutine" goroutines :: IO Int
@@ -40,7 +39,7 @@ pages said =
   , route "GET /race" (\_ -> fmap (text . show) (race (threadDelay hour) (pure "won")))
   -- a handler goes on when its client goes away, unless it stopsWhenGone
   , route "GET /slow" (stopsWhenGone (\_ -> (putMVar said "slow began" >> threadDelay hour >> pure (text "late")) `finally` putMVar said "slow was cancelled"))
-  , route "GET /finish" (\_ -> putMVar said "finish began" >> threadDelay 30000 >> putMVar said "finish ended, for no one" >> pure (text "done"))
+  , route "GET /finish" (\_ -> putMVar said "finish began" >> threadDelay 300000 >> putMVar said "finish ended, for no one" >> pure (text "done"))
   , route "GET /last" (\_ -> putMVar said "last began" >> threadDelay 20000 >> pure (text "the last one"))
   ]
 
@@ -90,14 +89,17 @@ main = do
     page "/nowhere"
     ask (request "DELETE" (url "/search"))
     page "/race"
-    -- who asks goes away
-    asking <- async (timeout 20000 (get (url "/slow")))
+    -- who asks goes away, once the handler has begun
+    gone <- newEmptyMVar
+    asking <- async (race (takeMVar gone) (get (url "/slow")))
     takeMVar said >>= putStrLn
+    putMVar gone ()
     takeMVar said >>= putStrLn
-    wait asking >>= print . fmap shown
-    leaving <- async (timeout 10000 (get (url "/finish")))
+    wait asking >>= print . either (const Nothing) (Just . shown)
+    leaving <- async (race (takeMVar gone) (get (url "/finish")))
     takeMVar said >>= putStrLn
-    wait leaving >>= print . fmap shown
+    putMVar gone ()
+    wait leaving >>= print . either (const Nothing) (Just . shown)
     takeMVar said >>= putStrLn
     -- the server is told to stop with a request in progress, which ends
     late <- async (get (url "/last"))

@@ -20,7 +20,7 @@ main = do
     Right dir -> do
       putStrLn "back"
       doesDirectoryExist dir >>= print
-  withSystemTempDirectory "hago-example" (\dir -> try (writeFile (dir </> "f") "x" >> error "no" >> pure dir)) >>= \q -> print (fmap (either id id) q)
+  withSystemTempDirectory "hago-example" (\dir -> try (writeFile (dir </> "f") "x" >>= print >> error "no" >> pure dir)) >>= \q -> print (fmap (either id id) q)
   withTempDirectory "/nowhere/at/all" "x" pure >>= print . failed
 
 inside :: FilePath -> IO FilePath
@@ -32,7 +32,7 @@ inside dir = do
   createDirectoryIfMissing False (dir </> "a/b/c") >>= print . failed
   createDirectoryIfMissing True (dir </> "a/b/c") >>= print
   -- files in them, and listing
-  mapM_ (\f -> writeFile (dir </> f) f) ["src/Main.hgo", "src/B.hgo", "a/b/notes.txt", "a/b/c/deep.txt", "top"]
+  mapM (\f -> writeFile (dir </> f) f) ["src/Main.hgo", "src/B.hgo", "a/b/notes.txt", "a/b/c/deep.txt", "top"] >>= print . sequence_
   _ <- symlink ".." (dir </> "a/up")
   listDirectory dir >>= print
   listDirectory (dir </> "top") >>= print . failed

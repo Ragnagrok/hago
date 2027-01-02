@@ -78,7 +78,7 @@ poll (Async box _) = tryReadMVar box >>= \r -> case r of
 -- Tells the action to stop, and waits until it has, its cleanups done.
 -- Nothing happens if it had finished.
 cancel :: Async a -> IO ()
-cancel (Async box scope) = cancelScope scope >> readMVar box >> pure ()
+cancel (Async box scope) = cancelScope scope >> readMVar box >>= \_ -> pure ()
 
 -- The failure of another thread, as this one's.
 rethrow :: Either Why a -> IO a

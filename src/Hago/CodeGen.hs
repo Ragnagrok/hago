@@ -3147,12 +3147,12 @@ genLoop ctx p k = case p of
     x <- freshName "e"
     e' <- genExpr ctx e
     b <- k (bindLocals ctx [(x, 0)]) x
-    pure (["for " ++ c ++ " := " ++ e' ++ "; " ++ c ++ " != nil; " ++ c ++ " = " ++ c ++ ".F1.force() {", mangle x ++ " := " ++ c ++ ".F0", "_ = " ++ mangle x] ++ b ++ ["}"])
+    pure (["for " ++ c ++ " := " ++ inHead e' ++ "; " ++ c ++ " != nil; " ++ c ++ " = " ++ c ++ ".F1.force() {", mangle x ++ " := " ++ c ++ ".F0", "_ = " ++ mangle x] ++ b ++ ["}"])
   PSeq e -> do
     x <- freshName "e"
     e' <- genExpr ctx e
     b <- k (bindLocals ctx [(x, 0)]) x
-    pure (["for " ++ mangle x ++ " := range " ++ e' ++ " {", "_ = " ++ mangle x] ++ b ++ ["}"])
+    pure (["for " ++ mangle x ++ " := range " ++ inHead e' ++ " {", "_ = " ++ mangle x] ++ b ++ ["}"])
   PTree up kn vn h mt m -> do
     n <- freshName "n"
     at <- freshName "at"
@@ -3166,7 +3166,7 @@ genLoop ctx p k = case p of
     -- Go's stack while they are no more than 32
     pure $
       [ "var " ++ st ++ "0 [32]" ++ ty, st ++ " := " ++ st ++ "0[:0]"
-      , "for " ++ n ++ " := " ++ m' ++ "; ; {"
+      , "for " ++ n ++ " := " ++ inHead m' ++ "; ; {"
       , "for ; " ++ n ++ " != nil; " ++ n ++ " = " ++ n ++ first ++ " {", st ++ " = append(" ++ st ++ ", " ++ n ++ ")", "}"
       , "if len(" ++ st ++ ") == 0 {", "break", "}"
       , at ++ " := " ++ st ++ "[len(" ++ st ++ ")-1]", st ++ " = " ++ st ++ "[:len(" ++ st ++ ")-1]"
@@ -4067,3 +4067,8 @@ genLit = \case
       | ord c < 0x10000 = "\\u" ++ pad 4 (showHex (ord c) "")
       | otherwise = "\\U" ++ pad 8 (showHex (ord c) "")
     pad n s = replicate (n - length s) '0' ++ s
+
+-- | What a for begins with: Go takes the brace of a composite literal there
+-- for that of the loop, if it is not in parentheses.
+inHead :: String -> String
+inHead e = if '{' `elem` e then "(" ++ e ++ ")" else e

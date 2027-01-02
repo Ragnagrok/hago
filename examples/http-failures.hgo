@@ -43,7 +43,7 @@ main = do
   -- serve says no address, so the port is found before
   listener <- listen "127.0.0.1:0" >>= either error pure
   let host = address listener
-  close listener
+  _ <- close listener
   asked <- async (asks began ("http://" ++ host))
   serve host (pages began)
   putStrLn "served"
@@ -72,7 +72,7 @@ asks began url = do
   takeMVar began
   -- SIGTERM, as kill sends
   me <- pid
-  kill me 15
+  _ <- kill me 15
   wait last
   where
     page p = get (url ++ p) >>= either again (\r -> putStr (p ++ " " ++ show r.status ++ " " ++ r.body ++ "\n"))

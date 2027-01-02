@@ -37,7 +37,7 @@ main = do
   handleFunc mux "/slow" (\_ r -> do
     result <- try (withContext (requestContext r) (putMVar arrived () >> threadDelay hour))
     putMVar left result)
-  handleFunc mux "/never" (\_ r -> try (withContext (requestContext r) (threadDelay hour)) >> pure ())
+  handleFunc mux "/never" (\_ r -> try (withContext (requestContext r) (threadDelay hour)) >>= \_ -> pure ())
   -- waits for go, whatever happens to the request or the server
   handleFunc mux "/later" (\w _ -> putMVar arrived () >> takeMVar go >>= write w)
   listening <- listen "tcp" "127.0.0.1:0"
@@ -47,7 +47,7 @@ main = do
       let url = "http://" ++ address listener
       later <- async (HTTP.get (url ++ "/later"))
       -- the server runs until the race is won, by the thread that closes it
-      ended <- race (serve listener mux >> threadDelay hour) (do
+      ended <- race (serve listener mux >>= \_ -> threadDelay hour) (do
         takeMVar arrived
         -- the request is cancelled, and the server knows
         r <- race (HTTP.get (url ++ "/slow")) (takeMVar arrived)
@@ -62,6 +62,6 @@ main = do
   -- so does a timer's function
   fired <- newEmptyMVar
   ran <- newEmptyMVar
-  race (afterFunc 1000 (takeMVar fired >> putMVar ran "the timer's function ran") >> threadDelay hour) (pure ())
+  race_ (afterFunc 1000 (takeMVar fired >> putMVar ran "the timer's function ran") >> threadDelay hour) (pure ())
   putMVar fired ()
   takeMVar ran >>= putStrLn

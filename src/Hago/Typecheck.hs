@@ -7,7 +7,7 @@
 -- where a @t@ is expected is forced. Constraints become dictionaries.
 module Hago.Typecheck (Checked (..), typecheckModule, programOf, primSchemes, pretty, instanceText, overlappingHeads, firstLoc) where
 
-import Data.Char (isAlphaNum, isAscii, isDigit, isUpper)
+import Data.Char (isAlpha, isAlphaNum, isAscii, isDigit, isUpper)
 import Hago.Suggest (didYouMean)
 import Data.Data (Data, cast, gmapQ)
 import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe)
@@ -551,6 +551,11 @@ inferVarAt env x tyArgs = case M.lookup x (envVars env) of
           ++ " a signature, or write the type with ::")
       (Nothing, []) -> instantiate sc
     see x t Nothing []
+    when (x `S.member` droppers && not (S.member x (envLocal env))) $ do
+      l <- gets stLoc
+      let Forall vs _ st = sc
+      forM_ [a | (v, a) <- zip vs targs, length (filter (== v) (tyVarsOf st)) == 1] $ \a ->
+        modify (\s -> s {stDropped = (l, Right x, a) : stDropped s})
     case M.lookup x (envCalls env) of
       -- a local function moved to the top, called with the variables it uses
       Just (lifted, passed) ->
@@ -829,6 +834,42 @@ reportHoles env defining = do
     here <- gets stLoc
     let report = TcErr (maybe here Just l) within ("hole: " ++ x ++ " :: " ++ pretty (named t') ++ inScope ++ fitting) (Kept [] [])
     modify (\s -> s {stReports = report : stReports s})
+  reportLost
+
+-- | What went wrong and is looked at by nothing: a line of a do that is not
+-- the last, or an action given to mapM_ and its kind, that gives an Either.
+-- A failure is a value here, and nobody would know of this one. To ignore it
+-- is to say so, with _ <- or void.
+reportLost :: TC ()
+reportLost = do
+  dropped <- gets (reverse . stDropped)
+  modify (\s -> s {stDropped = []})
+  forM_ dropped $ \(l, by, t) -> zonkT t >>= \case
+    t'@(TCon "Either" [_, r]) -> do
+      within <- gets (reverse . stIn)
+      here <- gets stLoc
+      let gives = pretty (nameMetas [t'] t')
+          nothing = case r of
+            TCon "()" [] -> True
+            _ -> False
+          said = case by of
+            Left it -> "what this line gives is lost, and it may say what went wrong: it is an " ++ gives
+              ++ "\n\nHint: look at it, as in\n\n    " ++ it ++ " >>= \\case\n      Left e -> ...\n      Right " ++ (if nothing then "()" else "x") ++ " -> ...\n\n"
+              ++ "or, where it does not matter, say so: _ <- " ++ it
+            Right f -> asWritten f ++ " leaves out what its action gives, which may say what went wrong: it is an " ++ gives
+              ++ "\n\nHint: " ++ (case lookup (unqual f) [("mapM_", "mapM"), ("forM_", "forM"), ("for_", "for"), ("traverse_", "traverse"), ("sequence_", "sequence"), ("sequenceA_", "sequenceA"), ("replicateM_", "replicateM"), ("zipWithM_", "zipWithM"), ("mapConcurrently_", "mapConcurrently"), ("forConcurrently_", "forConcurrently")] of
+                    Just g -> g ++ " gives them all, or look at each in the action; "
+                    Nothing -> "look at it with >>=; ")
+              ++ "where it does not matter, say so with void, of Control.Monad"
+      modify (\s -> s {stReports = TcErr (maybe here Just l) within said (Kept [] []) : stReports s})
+    _ -> pure ()
+
+-- | The library's functions that leave out what an action gives, of a type
+-- variable that their signature has only there.
+droppers :: S.Set Name
+droppers = S.fromList
+  ([">>", "*>", "<*", "mapM_", "forM_", "for_", "traverse_", "sequence_", "sequenceA_", "forever"]
+    ++ ["Control.Monad.replicateM_", "Control.Monad.zipWithM_", "Control.Concurrent.Async.mapConcurrently_", "Control.Concurrent.Async.forConcurrently_"])
 
 -- | What has a hole's type: local variables, then the definitions of the
 -- module and of the Prelude that can be written as they are, the shortest
@@ -1339,6 +1380,7 @@ doStmts env m = \case
   SExpr e : rest -> do
     a <- fresh
     c <- check env e (tApp m a)
+    modify (\s -> s {stDropped = (startOf e, Left (called e), a) : stDropped s})
     (r, cs) <- doStmts env m rest
     pure (r, marked e (CSExpr a c : cs))
   SBind x e : rest -> do
@@ -1352,6 +1394,21 @@ doStmts env m = \case
     (env', bs) <- localBinds env ds
     (r, cs) <- doStmts env' m rest
     pure (r, CSLet bs : cs)
+
+-- | How an error writes a line of a do: what it calls, if that has a name.
+called :: Expr -> String
+called = \case
+  ELoc _ e -> called e
+  EApp (EApp f g) _ | EVar "$" <- unLoc f -> called g
+  EApp f _ -> case called f of
+    "it" -> "it"
+    x -> if "..." `L.isSuffixOf` x then x else x ++ " ..."
+  EVar x | (c : _) <- unqual x, isAlpha c, '%' `notElem` x -> unqual x
+  _ -> "it"
+
+-- | Where the first thing in it is, which an operator has to its left.
+startOf :: Expr -> Maybe Loc
+startOf e = listToMaybe (L.sort (everything e :: [Loc]))
 
 -- | A statement with the mark of its line before it (see 'lineMark').
 marked :: Expr -> [CStmt] -> [CStmt]

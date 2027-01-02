@@ -49,7 +49,7 @@ main = do
   case listening of
     Left err -> putStrLn ("cannot listen: " ++ err)
     Right listener -> do
-      forkIO (serve listener mux >> pure ())
+      forkIO (serve listener mux >>= \_ -> pure ())
       let base = "http://" ++ address listener
       pages <- mapConcurrently fetch [base ++ "/hello?name=" ++ n | n <- ["Ada", "Alan", "Grace", ""]]
       mapM_ putStrLn pages

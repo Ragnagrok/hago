@@ -51,18 +51,18 @@ main = do
   lose "yield" (forever yield)
 
   -- try lets it through, so a loop around one ends
-  lose "try in a loop" (forever (try (takeMVar box)))
+  lose "try in a loop" (forever (void (try (takeMVar box))))
 
   -- a cleanup can wait, and what it waits for is there when race ends
   lock <- newEmptyMVar :: IO (MVar ())
   out <- newIORef []
   let say s = modifyIORef out (s :)
-  race (pure ()) (bracket_ (say "open") (threadDelay 1000 >> putMVar lock () >> takeMVar lock >> say "closed") (threadDelay hour))
+  race_ (pure ()) (bracket_ (say "open") (threadDelay 1000 >> putMVar lock () >> takeMVar lock >> say "closed") (threadDelay hour))
   readIORef out >>= print . reverse
 
   -- a value taken with modifyMVar_ goes back
-  race (pure ()) (modifyMVar_ full (\_ -> threadDelay hour >> pure 5))
-  race (pure ()) (withMVar full (\_ -> threadDelay hour))
+  race_ (pure ()) (modifyMVar_ full (\_ -> threadDelay hour >> pure 5))
+  race_ (pure ()) (withMVar full (\_ -> threadDelay hour))
   takeMVar full >>= print
 
   -- timeout
@@ -94,7 +94,7 @@ main = do
   withAsync (pure 'z') wait >>= print
   -- async's goes on, though who started it was cancelled
   started <- newEmptyMVar
-  race (async (takeMVar box) >>= putMVar started >> threadDelay hour) (readMVar started)
+  race_ (async (takeMVar box) >>= putMVar started >> threadDelay hour) (readMVar started)
   putMVar box 9
   takeMVar started >>= wait >>= print
 

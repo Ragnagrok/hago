@@ -49,7 +49,7 @@ main = do
     ["a,b\n1,2\n3\n", "a,b\n1,2,3\n", "a,b,a\n", "a\nb\"c\"\n", "a\n\"b\"c\n", "a\n\"b\n\nc"]
 
   putStrLn "-- files"
-  withSystemTempDirectory "csv" $ \dir -> do
+  done <- withSystemTempDirectory "csv" $ \dir -> do
     let path = dir </> "numbers.csv"
     written <- writeFile path (Csv.encode (["n", "square"] : [[show n, show (n * n)] | n <- [1 .. 1000 :: Int]]))
     print written
@@ -65,6 +65,7 @@ main = do
     putStrLn (either (dropPrefix dir) show broken)
     late <- try (Csv.withFile path Csv.Comma pure >>= \r -> print (fmap Iter.length r))
     putStrLn (either (dropPrefix dir) show late)
+  either print pure done
   missing <- Csv.readFile "nowhere.csv"
   print missing
 

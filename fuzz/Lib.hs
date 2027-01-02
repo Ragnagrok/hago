@@ -238,6 +238,8 @@ instantiate :: Fn -> Sub -> G Sub
 instantiate f s0 = do
   s <- foldM one s0 (nub (tvs (fnTy f)))
   unless (and [maybe False (`elem` typesOf' c) (M.lookup v s) | (c, v) <- fnCtx f]) none
+  -- an Either that they leave out is an error of Hago's
+  when (fnName f `elem` droppers && or [True | (v, T "Either" _) <- M.toList s, length (filter (== v) (every (fnTy f))) == 1]) none
   -- Hago's Either has no Traversable; a Set is not a Functor
   pure s
   where
@@ -248,6 +250,12 @@ instantiate f s0 = do
               pools = map typesOf cs
           t <- pick (case pools of { [] -> if higher v then [] else plain; p : ps -> filter (\x -> all (x `elem`) ps) p })
           pure (M.insert v t s)
+    droppers = words ">> *> <* mapM_ forM_ traverse_ for_ sequence_ sequenceA_ zipWithM_ replicateM_"
+    every t = case t of
+      V v -> [v]
+      A g x -> g : every x
+      T _ ts -> concatMap every ts
+      a :-> b -> every a ++ every b
     higher v = v `elem` applied' (fnTy f)
     applied' t = case t of
       A g x -> g : applied' x

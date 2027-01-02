@@ -28,7 +28,8 @@ write instead: believe its hint. Write the whole program and its tests, and then
   a text between quotes is a `String` too: ``S.elem c "aeiou"``.
 - **What may fail on the disk is an `Either IOError`:** `readFile`, `writeFile` and `appendFile`, and in
   `System.Directory` `listDirectory`, `createDirectoryIfMissing`, `removeFile` and the others that change or read it;
-  `doesFileExist` is a `Bool`. A file that is not there is a `Left`, which `show` writes.
+  `doesFileExist` is a `Bool`. A file that is not there is a `Left`, which `show` writes. A line of a `do` that gives an
+  `Either` and leaves it there does not compile, nor does `mapM_` with such an action: look at it, or write `_ <- writeFile f s`.
 - **What may not be there is a `Maybe`:** `head`, `last`, `(!!)`, `lookup`, `maximum`, `minimum`, `foldr1`,
   `read` and `digitToInt`. `readMaybe` is in `Text.Read`.
 - **An argument is computed before the call.** `fromMaybe (error "none") x` fails always: write `x ?? error "none"`.

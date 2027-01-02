@@ -2628,6 +2628,10 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       minute, and now 6 s, in proportion to its length; `check.sh` checks one of 4,000.
       A field is read with Go's dot, and not with a function called on the spot: half the Go of a program full of records, which compiles
       in a sixth less. `modify` of a mutable vector is written in place, as `read` and `write` are: a million records go in half the time.
+- [x] **An `Either` is not lost** (2027-01-02), as Odin has it: a line of a `do` that gives one, and an action given to `mapM_`, `>>` and
+      their kind (`droppers`, in Hago.Typecheck), is an error, which says how to look at it and how to leave it out on purpose. It found
+      eleven places in the examples and the library, and four in Líf.
+- [x] Go that did not parse, for a loop over a map written in its header (`Map.mapKeysWith … (Map.singleton …)`): it goes in parentheses.
 - [ ] `hago lsp`: to rename a name, and to find where it is used.
 
 ## How to check

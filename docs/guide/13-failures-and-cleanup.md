@@ -6,6 +6,10 @@ and cleanups always run.
 - **An error that is expected is a value** of a type: `Maybe`, `Either`, `ExceptT` with a type
   of your own. A file that is not there, input that does not parse and a key that is not in a
   map are expected.
+- **It cannot be lost by accident:** a line of a `do` that gives an `Either` and leaves it there
+  does not compile, nor does `mapM_`, `forM_` or `>>` with such an action. `writeFile path text`
+  alone would go on as if the file were written. What is to be ignored says so:
+  `_ <- removeFile path`, or `void`, of `Control.Monad`.
 - **A failure is a bug:** `error`, a division by zero, an index out of range in a mutable
   vector, a value defined in terms of itself, a send on a closed channel. It ends the program
   with `error:` and the reason, and status 1, and says where: the line and column of an

@@ -12,7 +12,7 @@ nfib n = if n < 2 then 1 else nfib (n - 1) + nfib (n - 2) + 1
 written :: FilePath -> IO Bool
 written path = do
   contents <- readFile path
-  remove path
+  _ <- remove path
   pure (either (const False) (/= "") contents)
 
 main :: IO ()

@@ -1,0 +1,9 @@
+-- expects: rejected/lost-either-for.hgo:5:24: in save: mapM_ leaves out what its action gives, which may say what went wrong: it is an Either IOError ()
+-- forM_ and its kind leave out what each action gives.
+
+save :: [(String, String)] -> IO ()
+save files = mkdirs >> mapM_ (\(path, text) -> writeFile path text) files
+  where mkdirs = pure ()
+
+main :: IO ()
+main = save [("a", "b")]
