@@ -22,3 +22,5 @@ fromList ["a","b","c","d"]
 ("6869",Right "hi",Left "encoding/hex: invalid byte: U+007A 'z'")
 Right "LOUD\n"
 Left "false: exit status 1"
+Right (ExitFailure 3,"said\n","why\n")
+Right (ExitSuccess,"","")

@@ -49,3 +49,5 @@ main = do
   -- System.Process
   readProcess "tr" ["a-z", "A-Z"] "loud\n" >>= print
   readProcess "false" [] "" >>= print
+  readProcessWithExitCode "sh" ["-c", "cat; echo why >&2; exit 3"] "said\n" >>= print
+  readProcessWithExitCode "true" [] "" >>= print

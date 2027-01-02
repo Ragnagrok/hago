@@ -13,6 +13,7 @@ main :: IO ()
 main = do
   print (5 .&. 3 :: Int, 5 .|. 3 :: Int, xor 5 3 :: Int, complement 0 :: Int)
   print (shiftL 1 10 :: Int, shiftR 1024 3 :: Int, testBit (5 :: Int) 2, popCount (255 :: Int))
+  print [testBit x n | x <- [-9, 9 :: Integer], n <- [-1, 0, 200]]
   print (setBit (0 :: Int) 4, clearBit (31 :: Int) 0, shift (1 :: Int) (-1), bit 3 :: Int)
   let w = 250 :: Word8
   print (w + 10, w * 2, fromIntegral (300 :: Int) :: Word8, maxBound :: Word8, minBound :: Word16)

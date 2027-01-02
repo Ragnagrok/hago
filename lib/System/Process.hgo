@@ -1,8 +1,25 @@
 -- Running other programs.
-module System.Process (readProcess) where
+module System.Process (readProcess, readProcessWithExitCode) where
+
+import System.Exit (ExitCode (..))
 
 -- Runs a program with its arguments and what to give it on its standard
 -- input, and gives what it printed. The program is found on the PATH. A
 -- program that cannot be started or that fails is an error, with what it
 -- printed on its standard error.
 foreign import go "rt_readProcess" readProcess :: String -> [String] -> String -> IO (Either String String)
+
+-- The same for a program that says something by how it ends, as diff does, or
+-- whose output matters also when it fails: how it ended, what it printed, and
+-- what it printed on its standard error. Only one that could not be started is
+-- an error.
+readProcessWithExitCode :: String -> [String] -> String -> IO (Either String (ExitCode, String, String))
+readProcessWithExitCode name args input = fmap ended <$> goRan name args input
+  where ended r = (if goStatus r == 0 then ExitSuccess else ExitFailure (goStatus r), goOutput r, goErrors r)
+
+foreign import go type "*rt_Ran" Ran
+
+foreign import go "rt_ran" goRan :: String -> [String] -> String -> IO (Either String Ran)
+foreign import go ".Status()" goStatus :: Ran -> Int
+foreign import go ".Output()" goOutput :: Ran -> String
+foreign import go ".Errors()" goErrors :: Ran -> String

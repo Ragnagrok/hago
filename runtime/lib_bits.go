@@ -49,8 +49,12 @@ func rt_integerShiftL(a *rt_big.Int, n rt_Int) *rt_big.Int {
 }
 
 func rt_integerTestBit(a *rt_big.Int, i rt_Int) bool {
-	// past the last bit they are all the sign's
-	return i >= 0 && a.Bit(int(min(i, 1<<31-1))) == 1
+	// past the last bit they are all the sign's, and so, in GHC, is one that
+	// there is not
+	if i < 0 {
+		return a.Sign() < 0
+	}
+	return a.Bit(int(min(i, 1<<31-1))) == 1
 }
 
 func rt_integerPopCount(a *rt_big.Int) rt_Int {

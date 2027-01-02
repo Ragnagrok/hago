@@ -14,7 +14,7 @@ module Data.List
   , intercalate, intersperse, transpose, concatMap, isPrefixOf, isSuffixOf, isInfixOf
   , isSubsequenceOf, stripPrefix, tails, inits, subsequences, permutations
   , delete, deleteBy, (\\), union, intersect, elemIndex, elemIndices, findIndex, findIndices
-  , find, lookup, unfoldr, maximumBy, minimumBy, uncons, singleton, dropWhileEnd
+  , find, lookup, unfoldr, maximumBy, minimumBy, uncons, unsnoc, singleton, dropWhileEnd
   , zip4, zipWith4, genericLength, foldl'
   ) where
 
@@ -251,6 +251,14 @@ unfoldr f seed = case f seed of
 uncons :: [a] -> Maybe (a, [a])
 uncons [] = Nothing
 uncons (x : xs) = Just (x, xs)
+
+-- All but the last one, and the last one.
+unsnoc :: [a] -> Maybe ([a], a)
+unsnoc [] = Nothing
+unsnoc (x : xs) = Just (go x xs)
+  where
+    go y [] = ([], y)
+    go y (z : zs) = let (before, end) = go z zs in (y : before, end)
 
 singleton :: a -> [a]
 singleton x = [x]

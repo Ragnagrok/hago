@@ -51,7 +51,7 @@ the terminal, a line for each name (see [Using it](02-using-it.md)):
 | `Data.UUID` | identifiers, Go's `uuid`: `nextRandom` (version 4), `nextV7`, which starts with the time and sorts by it, `fromString`, `toString`, and their 16 bytes; they are read and written as JSON, and can be the key of a map; import it qualified |
 | `Data.Json` | JSON written from Hago's types and read into them, with `deriving (ToJson, FromJson)` or a decoder by hand, and errors that say where: see [JSON](#json) |
 | `Data.Csv` | CSV over Go's `encoding/csv`: `decode`, `encode`, `named` (rows by the names of their columns), other separators, and `withFile` for a file too large for memory: see [CSV](#csv); import it qualified |
-| `System.Process` | `readProcess`: runs a program with arguments and input, and gives its output |
+| `System.Process` | `readProcess`: runs a program with arguments and input, and gives its output; `readProcessWithExitCode`, how it ended and its errors too, for one that says something by how it ends |
 | `Network.HTTP` | the client, over Go's `net/http`: `get` and `post`, giving a `Response` with its `status`, `headers` and `body`, and `send` for any other `Request` (`request`, `withHeader`, `withBody`); `sendOutside` for a url that somebody else wrote, which goes to the internet and not to one's own network; `postBytes` and `bodyBytes` for a body in bytes; import it qualified |
 | `Network.HTTP.Server` | a server, with Go's routes: `serve`, `route`, `files`, `text`, `json`, `stream`, `answer` for tests...: see [HTTP servers](17-http-servers.md) |
 | `Network.HTTP.Call` | calls with types between a server and its clients, a record of them that both import, with `deriving (Calls)`: see [Calls with types](17-http-servers.md#calls-with-types) |

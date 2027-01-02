@@ -2640,6 +2640,8 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       200 million where writing the field takes 0.8.
 - [x] **`hago bench`** (2027-01-02, from Julia's `@time`): the time and the memory of what a file named as WordsBench.hgo exports
       (`Test.Bench`, `runtime/lib_bench.go`), found and built as `hago test` does with tests.
+- [x] **Rún** (2027-01-02, github.com/Ragnagrok/run): programs of the whole terminal, in Vef's way, and a git client. Writing it
+      added `unsnoc` and `readProcessWithExitCode`. To read what a program writes bit by bit was not needed.
 - [ ] `hago lsp`: to rename a name, and to find where it is used.
 
 ## How to check

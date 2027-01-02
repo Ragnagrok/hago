@@ -201,6 +201,15 @@ Nothing to stop.
 
 ```haskell
 uncons :: [a] -> Maybe (a, [a])
+```
+
+```haskell
+unsnoc :: [a] -> Maybe ([a], a)
+```
+
+All but the last one, and the last one.
+
+```haskell
 singleton :: a -> [a]
 zip4 :: [a] -> [b] -> [c] -> [d] -> [(a, b, c, d)]
 zipWith4 :: (a -> b -> c -> d -> e) -> [a] -> [b] -> [c] -> [d] -> [e]
