@@ -44,7 +44,7 @@ import Data.Functor.Identity (runIdentity)
 import qualified Data.IntMap as IM
 import Data.List (isInfixOf)
 import qualified Data.Map as M
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isJust)
 import qualified Data.Set as S
 import Hago.Core
 import qualified Hago.Names as N
@@ -181,7 +181,7 @@ candidate datas tb = case tbBody tb of
         && tbName tb `notElem` ["&&", "||"]
         && tbName tb `notElem` coreRefs b
         && null [() | CVar _ SelfGroup _ <- exprsIn b]
-        && (small 16 b || isFold b && small 64 b || isLam b && small 32 b) ->
+        && (small 16 b || isFold b && small 64 b || (isLam b || isJust (between b)) && small 32 b) ->
         Just (not (isIO r || foreignType r) && branches b)
   _ -> Nothing
   where
@@ -241,8 +241,15 @@ simpAt ret d = \case
   CMatch ss rows t -> do
     ss0 <- mapM (simp d) ss
     let (ss', rows0) = applied ss0 rows
-    rows' <- mapM (simpRow ret d) rows0
-    pure (match ss' rows' t)
+    chosen <- case ss' of
+      [s] -> choice d s
+      _ -> pure Nothing
+    case chosen of
+      Just (c, a, b) | Just [inA, inB] <- mapM (rowOf rows0) [a, b], fst inA /= fst inB ->
+        CIf c <$> bodyOf ret d t inA <*> bodyOf ret d t inB <*> pure t
+      _ -> do
+        rows' <- mapM (simpRow ret d) rows0
+        pure (match ss' rows' t)
   CIf a b c t -> CIf <$> simp d a <*> simpAt ret d b <*> simpAt ret d c <*> pure t
   CDelay t x -> CDelay t <$> simp d x
   CForce x -> do
@@ -255,6 +262,57 @@ simpAt ret d = \case
     Just (Alias e') -> e'
     _ -> e)
   e -> pure e
+
+-- | What a scrutinee chooses, when it is an @if@ between two constructors, or
+-- a call to a small function that is one, as @v !? i@: then the @case@ of it
+-- is the @if@, whose branches are the rows, and there is no value to make
+-- and look at.
+choice :: Int -> CExpr -> M (Maybe (CExpr, CExpr, CExpr))
+choice d = \case
+  e@CIf {} -> pure (between e)
+  CApp f@(CVar x (Inst _ _) _) as | d < 8 -> do
+    found <- gets (`sKnown` x)
+    case found of
+      Just (Copied (Candidate _ ps b _)) | length ps == length as, Just _ <- between b -> between . withoutMarks <$> app True d f as
+      _ -> pure Nothing
+  _ -> pure Nothing
+
+-- | An @if@ between two constructors: its condition and both.
+between :: CExpr -> Maybe (CExpr, CExpr, CExpr)
+between e = case withoutMarks e of
+  CIf c a b _ | made a, made b -> Just (c, a, b)
+  _ -> Nothing
+  where
+    made = \case
+      CCon {} -> True
+      CApp CCon {} _ -> True
+      _ -> False
+
+-- | The row that a constructor and its arguments take: its position, what it
+-- names and its body, and the arguments. Nothing if it cannot be told here,
+-- or if the row has more to look at.
+rowOf :: [CRow] -> CExpr -> Maybe (Int, ([(Name, Type)], CExpr, [CExpr]))
+rowOf rows e = go (zip [0 ..] rows)
+  where
+    (con, as) = case e of
+      CApp (CCon c _ _) xs -> (c, xs)
+      CCon c _ _ -> (c, [])
+      _ -> ("", [])
+    go = \case
+      (_, CRow [CPCon c _ _] _ _) : rest | c /= con -> go rest
+      (i, CRow [CPCon _ _ ps] [] [(Nothing, body)]) : _
+        | length ps == length as, Just names <- mapM named ps -> Just (i, (names, body, as))
+      (i, CRow [CPWild] [] [(Nothing, body)]) : _ | null as -> Just (i, ([], body, []))
+      _ -> Nothing
+    named = \case
+      CPVar x t -> Just (x, t)
+      _ -> Nothing
+
+-- | The body of a row that 'rowOf' gave, given its arguments.
+bodyOf :: Bool -> Int -> Type -> (Int, ([(Name, Type)], CExpr, [CExpr])) -> M CExpr
+bodyOf ret d t (_, (ps, body, as))
+  | null ps = simpAt ret d body
+  | otherwise = app ret d (CLam ps t body) as
 
 simpBind :: Int -> CBind -> M CBind
 simpBind d (CBind n t ar b) = CBind n t ar <$> simp d b

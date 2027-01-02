@@ -2636,6 +2636,8 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       thousand took 25.5 s and takes 0.8 s. `!?` went through an `Either` made from a Go error and two functions, and the second of `??`
       was a suspension at each step. A small function given a suspension is copied in the middle of an expression too (Hago.Inline),
       where its branch computes it, so no `m ?? x` makes one.
+- [x] **A `case` of a choice between two constructors makes neither** (2027-01-02, from reading a CSV in Sáld): `case v !? i of` is the
+  `if` inside `!?`, with a row in each branch (`choice`, in `Inline.hs`). Going through bytes takes a fifth to a quarter less.
 - [ ] `MV.modify v (\p -> p {x = …}) i` copies the whole record there and back, which Go does in memory where it has more than four fields: 2.3 s for
       200 million where writing the field takes 0.8.
 - [x] **`hago bench`** (2027-01-02, from Julia's `@time`): the time and the memory of what a file named as WordsBench.hgo exports
