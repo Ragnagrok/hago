@@ -25,6 +25,7 @@ progs=(
   "squares of multiples of 3, lists|bench/squares-list.hgo|"
   "the same with Iter|bench/squares-iter.hgo|"
   "the same over a Vector|bench/squares-vector.hgo|"
+  "two matrices of 1,000, Vector|bench/matrix.hgo|"
   "Pythagorean triples, comprehension|bench/triples-list.hgo|"
   "the same as do over Iter|bench/triples-iter.hgo|"
   "the same with Iter.filter|bench/triples-filter.hgo|"

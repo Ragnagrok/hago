@@ -306,7 +306,7 @@ foreign import go "rt_bytesIndexByte" goIndexByte :: Word8 -> ByteString -> Int
 foreign import go "rt_bytesLastByte" goLastByte :: Word8 -> ByteString -> Int
 foreign import go "rt_bytesIndexFunc" goIndexFunc :: (Word8 -> Bool) -> ByteString -> Int
 foreign import go "rt_bytesLastFunc" goLastFunc :: (Word8 -> Bool) -> ByteString -> Int
-foreign import go "rt_vecIndex" goAt :: ByteString -> Int -> Either String Word8
+foreign import go "rt_vecIndex" goAt :: ByteString -> Int -> Word8
 
 -- Go gives -1 for what is not there.
 found :: Int -> Maybe Int
@@ -330,7 +330,7 @@ find p b = findIndex p b >>= \i -> b !? i
 -- The byte at a position, counting from 0, if there is one.
 indexMaybe, (!?) :: ByteString -> Int -> Maybe Word8
 indexMaybe b i = b !? i
-b !? i = either (const Nothing) Just (goAt b i)
+b !? i = if i < 0 || i >= length b then Nothing else Just (goAt b i)
 
 infixl 9 !?
 

@@ -1,0 +1,26 @@
+module Main where
+
+import qualified Data.Vector as V
+import Data.Vector (Vector)
+import Numeric (showFFloat)
+
+n :: Int
+n = 1000
+
+at :: Vector Double -> Int -> Int -> Double
+at m i j = m V.!? (i * n + j) ?? 0
+
+-- The rows of the second are its columns, so that what is multiplied is together.
+times :: Vector Double -> Vector Double -> Vector Double
+times a b = V.generate (n * n) (\ij -> let (i, j) = divMod ij n in go (i * n) (j * n) 0 0)
+  where
+    b' = V.generate (n * n) (\ij -> let (i, j) = divMod ij n in at b j i)
+    go !p !q !k !acc
+      | k == n = acc
+      | otherwise = go (p + 1) (q + 1) (k + 1) (acc + (a V.!? p ?? 0) * (b' V.!? q ?? 0))
+
+main :: IO ()
+main = do
+  let a = V.generate (n * n) (\ij -> fromIntegral ((div ij n * mod ij n) `mod` 10) / 10)
+      b = V.generate (n * n) (\ij -> fromIntegral ((div ij n + mod ij n) `mod` 10) / 10)
+  putStrLn (showFFloat (Just 3) (V.sum (times a b)) "")

@@ -28,11 +28,11 @@ foreign import go "rt_vecLength" length :: Vector a -> Int
 null :: Vector a -> Bool
 null v = length v == 0
 
-foreign import go "rt_vecIndex" index :: Vector a -> Int -> Either String a
+foreign import go "rt_vecIndex" index :: Vector a -> Int -> a
 
 -- The element at a position, counting from 0, if there is one.
 (!?) :: Vector a -> Int -> Maybe a
-v !? i = either (const Nothing) Just (index v i)
+v !? i = if i < 0 || i >= length v then Nothing else Just (index v i)
 
 infixl 9 !?
 

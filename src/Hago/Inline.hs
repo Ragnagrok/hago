@@ -168,7 +168,8 @@ alias = \case
 -- the middle of an expression, a Go function called on the spot instead of
 -- a call; where it is returned, it is statements, as the caller's own (so
 -- if_ c t e = if c then t else e, a method of a typed language's
--- interpretation, leaves an if whose branches are not suspended). An action,
+-- interpretation, leaves an if whose branches are not suspended), and where it
+-- is given a suspension, which costs more than that function. An action,
 -- or an expression of a Go type, is copied anywhere.
 candidate :: M.Map Name DataInfo -> TopBind -> Maybe Bool
 candidate datas tb = case tbBody tb of
@@ -323,7 +324,7 @@ app ret d f as0 = case f of
         case g of
           Just (name, t') -> pure (CApp (CVar name (Inst [] []) t') [a | (i, a) <- zip [0 :: Int ..] as, i /= j])
           Nothing -> pure (CApp f as)
-      Just (Copied (Candidate tps ps0 b0 returned)) | length ts == length tps, length as >= length ps0, not returned || ret && length as == length ps0 -> do
+      Just (Copied (Candidate tps ps0 b0 returned)) | length ts == length tps, length as >= length ps0, not returned || (ret || any suspended as) && length as == length ps0 -> do
         let s = M.fromList (zip tps ts)
             -- the lambdas the body returns take the arguments left too
             (ps, b) = absorb ps0 b0
@@ -339,6 +340,11 @@ app ret d f as0 = case f of
       _ -> pure (CApp f as)
   _ -> pure (CApp f as)
   where
+    -- an argument computed only if it is needed, as the second of m ?? x: in
+    -- the branch that needs it, there is nothing to suspend
+    suspended = \case
+      CDelay {} -> True
+      _ -> False
     -- the step of a fold without the marks of lines, which would hide its
     -- shape from code generation
     as = case f of

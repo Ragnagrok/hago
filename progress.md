@@ -2632,6 +2632,10 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       their kind (`droppers`, in Hago.Typecheck), is an error, which says how to look at it and how to leave it out on purpose. It found
       eleven places in the examples and the library, and four in Líf.
 - [x] Go that did not parse, for a loop over a map written in its header (`Map.mapKeysWith … (Map.singleton …)`): it goes in parentheses.
+- [x] **A vector read in a loop, `v !? i ?? 0`, makes nothing** (2027-01-02, from comparing with Julia): the product of two matrices of a
+      thousand took 25.5 s and takes 0.8 s. `!?` went through an `Either` made from a Go error and two functions, and the second of `??`
+      was a suspension at each step. A small function given a suspension is copied in the middle of an expression too (Hago.Inline),
+      where its branch computes it, so no `m ?? x` makes one.
 - [ ] `hago lsp`: to rename a name, and to find where it is used.
 
 ## How to check

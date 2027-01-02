@@ -1160,13 +1160,7 @@ func rt_vecLength[T any](v []T) rt_Int { return rt_Int(len(v)) }
 
 var rt_outOfRange = rt_fmt.Errorf("out of range")
 
-func rt_vecIndex[T any](v []T, i rt_Int) (T, error) {
-	if i < 0 || i >= rt_Int(len(v)) {
-		var zero T
-		return zero, rt_outOfRange
-	}
-	return v[i], nil
-}
+func rt_vecIndex[T any](v []T, i rt_Int) T { return v[i] }
 
 func rt_vecGenerate[T any](n rt_Int, f func(rt_Int) T) []T {
 	v := make([]T, max(n, 0))
