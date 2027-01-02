@@ -1,8 +1,8 @@
 {
   "name": "hago",
   "displayName": "Hago",
-  "description": "Hago: highlighting, and type errors from hago check when a file is saved",
-  "version": "0.1.0",
+  "description": "Hago: highlighting, errors as you type, formatting and the outline of a file",
+  "version": "0.2.0",
   "publisher": "ragnagrok",
   "license": "MIT",
   "repository": {
@@ -43,8 +43,8 @@
     ],
     "commands": [
       {
-        "command": "hago.check",
-        "title": "Hago: Check this file"
+        "command": "hago.restart",
+        "title": "Hago: Restart the server"
       }
     ],
     "configuration": {
@@ -55,10 +55,13 @@
           "default": "hago",
           "description": "The hago command: a name on the PATH, or a full path to the binary."
         },
-        "hago.checkOnSave": {
-          "type": "boolean",
-          "default": true,
-          "description": "Run hago check on a .hgo file when it is opened and every time it is saved."
+        "hago.include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Other directories to look for modules in, as hago's -i."
         }
       }
     },

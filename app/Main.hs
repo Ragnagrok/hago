@@ -8,7 +8,8 @@ import Hago.Cache (keepProgram, keptProgram, writesDone)
 import Hago.Driver (Compiled (..), GoSource (..), SearchPath (..), checkFile, checkFiles, compileFile, interfacesOf, libraryInterfaces, moduleRoot, packageSearchPath, quoteSource, reportError, searchPath, writeGo)
 import Hago.Format (format)
 import Hago.GoModule (goBuildFast, goBuildParts, goModRoot, goPackageIn, importsOutside, modulePathOf, needsGoMod, tellOldGo)
-import Hago.Host (orNoGo, prepare, versions)
+import Hago.Host (hagoVersion, orNoGo, prepare, versions)
+import Hago.Lsp (serve)
 import Hago.Parser (parseModule)
 import Hago.Repl (repl)
 import Hago.Syntax (Module (..), splitQual, unqual)
@@ -57,6 +58,8 @@ usage = unlines
   , "       hago diff --calls OLD [NEW]                   what of its calls (Network.HTTP.Call) stops working for"
   , "                                                     a client of OLD, as a page left open: exits with 1 if any"
   , "       hago repl [-i DIR]... [FILE.hgo]              evaluate expressions as they are typed"
+  , "       hago lsp [-i DIR]...                          what an editor asks (the Language Server Protocol), on its"
+  , "                                                     input and output: an editor starts it, and not a person"
   , "       hago version                                  hago's version, and that of the Go it uses"
   , ""
   , "Modules are looked for next to FILE, then in each -i DIR, then in the directories"
@@ -71,7 +74,7 @@ main = prepare >> flip finally writesDone (orNoGo $ getArgs >>= \args -> case ar
   _ | wantsHelp args -> putStr usage
   [a] | a `elem` ["version", "--version"] -> versions >>= putStr
   -- an option no command has, which would be taken for a file
-  _ | cmd : rest <- args, bad : _ <- [a | a <- ours cmd rest, "-" `isPrefixOf` a, a `notElem` ["-i", "-o", "--check"] ++ (case cmd of "test" -> ["-run", "-seed", "-tests"]; "diff" -> ["--calls"]; _ -> [])] ->
+  _ | cmd : rest <- args, bad : _ <- [a | a <- ours cmd rest, "-" `isPrefixOf` a, a `notElem` ["-i", "-o", "--check"] ++ (case cmd of "test" -> ["-run", "-seed", "-tests"]; "diff" -> ["--calls"]; "lsp" -> ["--stdio"]; _ -> [])] ->
         hPutStrLn stderr ("hago " ++ cmd ++ ": unknown option " ++ bad) >> hPutStr stderr usage >> exitFailure
   -- a file that is not there, said so before anything reads it
   cmd : rest | missing@(_ : _) <- filesOf cmd rest -> do
@@ -130,6 +133,8 @@ dispatch args = case args of
   "fmt" : "--check" : files@(_ : _) -> fmt True files
   "fmt" : files@(_ : _) -> fmt False files
   "repl" : rest | (dirs, file) <- includes rest, length file <= 1 -> repl (searchPath dirs) (listToMaybe file)
+  -- --stdio, which many editors say, is what it does
+  "lsp" : rest | (dirs, []) <- includes (filter (/= "--stdio") rest) -> serve dirs hagoVersion
   ["diff", "--calls", old] -> diffCalls old Nothing
   ["diff", "--calls", old, new] -> diffCalls old (Just new)
   ["diff", old] -> diff old Nothing

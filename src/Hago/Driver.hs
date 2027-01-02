@@ -4,7 +4,7 @@
 -- | From a source file to Go source: loading modules, renaming, type
 -- synonyms, deriving, type checking, specialisation, newtype erasure, code
 -- generation.
-module Hago.Driver (Virtual, SearchPath (..), Package (..), GoSource (..), GoCompiler (..), Compiled (..), writeGo, compileFile, checkFile, checkFiles, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, testInterfaces, compileTests, moduleFile, moduleRoot, searchPath, packageSearchPath) where
+module Hago.Driver (Virtual, SearchPath (..), Package (..), GoSource (..), GoCompiler (..), Compiled (..), writeGo, compileFile, checkFile, checkFiles, Problem (..), problemsIn, tokenWidth, reportError, checkProgram, checkProgramExports, generateProgram, noLines, quoteSource, quoteIn, libraryInterfaces, interfacesOf, testInterfaces, compileTests, moduleFile, moduleRoot, searchPath, packageSearchPath) where
 
 import Control.Applicative ((<|>))
 import Control.Concurrent (forkIO, newEmptyMVar, putMVar, readMVar)
@@ -13,7 +13,7 @@ import Control.Monad (filterM, foldM, forM, forM_, when)
 import Data.Char (isAlphaNum, isDigit, isSpace, isUpper)
 import Data.List (isInfixOf, dropWhileEnd, intercalate, isPrefixOf, nub, sortOn, stripPrefix, tails)
 import Data.IORef (newIORef, readIORef, writeIORef)
-import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe)
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import qualified Data.ByteString.Char8 as B
 import qualified Data.Map as M
 import qualified Data.Set as S
@@ -303,7 +303,21 @@ type Virtual = M.Map Name (FilePath, String)
 -- so a program that uses none does not call go, and then kept. With the
 -- directory of the go.mod that requires them, if there is one, in whose Go
 -- module the program is built.
-data SearchPath = SearchPath {spDirs :: [FilePath], spPackages :: IO (Either String [Package]), spRoot :: Maybe FilePath}
+--
+-- In an editor (see "Hago.Lsp"), the text of the files that are not saved,
+-- by their paths, which is read in place of what the disk has; and then
+-- nothing is written next to the program.
+data SearchPath = SearchPath {spDirs :: [FilePath], spPackages :: IO (Either String [Package]), spRoot :: Maybe FilePath, spUnsaved :: Maybe (M.Map FilePath String)}
+
+-- | The text of a source file, which an editor may not have saved.
+sourceAt :: SearchPath -> FilePath -> IO String
+sourceAt dirs file = maybe (readFile file) pure (unsaved dirs file)
+
+isSourceAt :: SearchPath -> FilePath -> IO Bool
+isSourceAt dirs file = if isJust (unsaved dirs file) then pure True else doesFileExist file
+
+unsaved :: SearchPath -> FilePath -> Maybe String
+unsaved dirs file = spUnsaved dirs >>= M.lookup file
 
 -- | A Go module that a go.mod requires, directly or not, as a package of
 -- Hago modules: its path, its path and version as go names them, and its directory,
@@ -320,14 +334,14 @@ searchPath given from = do
   env <- lookupEnv "HAGO_PATH"
   root <- makeAbsolute from >>= goModRoot
   packages <- once (maybe (pure (Right [])) packagesAt root)
-  pure (SearchPath (given ++ filter (not . null) (maybe [] splitSearchPath env)) packages root)
+  pure (SearchPath (given ++ filter (not . null) (maybe [] splitSearchPath env)) packages root Nothing)
 
 -- | The search path of a package's own modules, at the root of its Go
 -- module: that directory, and the packages its go.mod requires.
 packageSearchPath :: FilePath -> IO SearchPath
 packageSearchPath dir = do
   packages <- once (packagesAt dir)
-  pure (SearchPath [dir] packages (Just dir))
+  pure (SearchPath [dir] packages (Just dir) Nothing)
 
 noPackages :: IO (Either String [Package])
 noPackages = pure (Right [])
@@ -439,15 +453,22 @@ withoutExec = B.unlines . go . B.lines
 
 -- | What a program that compiles is warned of.
 warn :: SearchPath -> FilePath -> [(Name, Checked)] -> IO ()
-warn dirs file modules = warnDebug modules >> warnOrphans dirs {spDirs = takeDirectory file : spDirs dirs} file modules
+warn dirs file modules = mapM_ reportWarning (warnings dirs file modules)
 
--- | A warning on standard error for each orphan instance: one in a module
+warnings :: SearchPath -> FilePath -> [(Name, Checked)] -> [String]
+warnings dirs file modules = debugWarnings modules ++ orphanWarnings dirs {spDirs = takeDirectory file : spDirs dirs} file modules
+
+-- | A use of Debug.Trace is said in a line; what else, with the source.
+reportWarning :: String -> IO ()
+reportWarning w = (if '\n' `elem` w then quoteSource w else pure w) >>= reportError
+
+-- | A warning for each orphan instance: one in a module
 -- that defines neither its class nor any of the types it is for, so that
 -- another module could have the same one, and no program could use both.
 -- Only for the program's own modules, not the library's nor a package's,
 -- which the program cannot change, nor for Main, which no other imports.
-warnOrphans :: SearchPath -> FilePath -> [(Name, Checked)] -> IO ()
-warnOrphans roots file modules = mapM_ (\w -> quoteSource w >>= reportError)
+orphanWarnings :: SearchPath -> FilePath -> [(Name, Checked)] -> [String]
+orphanWarnings roots file modules =
   [ showLoc l ++ ": warning: orphan instance\n\n" ++ neither (map unqual (instClass i : named types))
       ++ ": a program that also uses another package with this instance will not compile. \
          \Define it in the module of one of them, or for a newtype of this module."
@@ -464,12 +485,10 @@ warnOrphans roots file modules = mapM_ (\w -> quoteSource w >>= reportError)
       [c, t] -> "Neither " ++ c ++ " nor " ++ t ++ " is of this module"
       cs -> "None of " ++ joinAnd cs ++ " is of this module"
 
--- | A warning on standard error for each use of Debug.Trace left in the
--- program, which is for looking into a program, not for keeping in it.
-warnDebug :: [(Name, Checked)] -> IO ()
-warnDebug modules =
-  mapM_ (\(l, x) -> reportError (showLoc l ++ ": warning: " ++ x ++ " is still in the program (Debug.Trace)"))
-    (concatMap (ckDebug . snd) modules)
+-- | A warning for each use of Debug.Trace left in the program, which is for
+-- looking into a program, not for keeping in it.
+debugWarnings :: [(Name, Checked)] -> [String]
+debugWarnings modules = [showLoc l ++ ": warning: " ++ x ++ " is still in the program (Debug.Trace)" | (l, x) <- concatMap (ckDebug . snd) modules]
 
 -- | Writes an error or a warning on standard error, in colour when that is
 -- a terminal and NO_COLOR is not set (see no-color.org): the place bold,
@@ -547,12 +566,12 @@ checkUnitsKeyed :: (FilePath, String) -> Virtual -> Name -> SearchPath -> FilePa
 checkUnitsKeyed (preludePath, prelude) virtual name roots file = do
   loaded <- loadAll virtual name roots file
   -- the prompt, whose modules are virtual, leaves the module's files alone
-  when (M.null virtual) (either (const (pure ())) (keepPackages roots file) loaded)
+  when (M.null virtual && isNothing (spUnsaved roots)) (either (const (pure ())) (keepPackages roots file) loaded)
   stamp <- compilerStamp
   cache <- cacheDirectory
   let preludeUnit = Unit preludePath "Prelude" (prelude ++ tupleInstances) Nothing
       (wrong, mods) = either (\(es, some) -> (es, some)) ((,) []) loaded
-  compileUnits wrong stamp cache (preludeUnit : [Unit path (modName m) src (Just m) | (path, src, m) <- mods])
+  compileUnits (isNothing . unsaved roots) wrong stamp cache (preludeUnit : [Unit path (modName m) src (Just m) | (path, src, m) <- mods])
     >>= either (pure . Left) locateEmbeds
 
 -- | Finds the files the modules embed. Not part of compiling a module, whose
@@ -589,40 +608,68 @@ keepPackages roots file mods = case spRoot roots of
 -- Prelude.hgo without a module header). The directories given are looked in
 -- after that one. Errors are quoted.
 checkFile :: SearchPath -> FilePath -> IO (Either String ())
-checkFile dirs file = checkRaw dirs file >>= either (fmap Left . quoteSource) (pure . Right)
+checkFile dirs file = do
+  (result, warned) <- checkRaw dirs file
+  mapM_ reportWarning warned
+  either (fmap Left . quoteSource) (pure . Right) result
 
 -- | Type checks the files of a project together, each with its own search
--- path, and gives what is wrong in them, quoted, each error once. Only those
--- that none of the others imports are checked on their own, since the others
--- are checked with them.
+-- path, and gives what is wrong in them, quoted, each error once.
 checkFiles :: (FilePath -> IO SearchPath) -> [FilePath] -> IO [String]
 checkFiles pathOf files = do
-  parsed <- forM files $ \f -> (,) f . parseModule f <$> readFile f
-  let imports = S.fromList [impModule i | (_, Right m) <- parsed, i <- modImports m]
-      alone = [f | (f, m) <- parsed, either (const True) (\x -> modName x == "Main" || modName x `S.notMember` imports) m]
-  found <- forM (if null alone then files else alone) $ \f -> pathOf f >>= \path -> either splitErrors (const []) <$> checkRaw path f
-  let errors = nub (map (\e -> fromMaybe e (stripPrefix "./" e)) (concat found))
+  (found, warned) <- checkTogether pathOf files
+  mapM_ reportWarning warned
+  let errors = nub (map (\e -> fromMaybe e (stripPrefix "./" e)) found)
       most = 12
   (++ ["and " ++ show (length errors - most) ++ " errors more" | length errors > most]) <$> mapM quoteSource (take most errors)
 
--- | checkFile, with errors that are not quoted.
-checkRaw :: SearchPath -> FilePath -> IO (Either String ())
+-- | The errors and the warnings of the files of a project. Only those that
+-- none of the others imports are checked on their own, since the others are
+-- checked with them.
+checkTogether :: (FilePath -> IO SearchPath) -> [FilePath] -> IO ([String], [String])
+checkTogether pathOf files = do
+  parsed <- forM files $ \f -> do
+    path <- pathOf f
+    (,,) f path . parseModule f <$> sourceAt path f
+  let imports = S.fromList [impModule i | (_, _, Right m) <- parsed, i <- modImports m]
+      alone = [(f, path) | (f, path, m) <- parsed, either (const True) (\x -> modName x == "Main" || modName x `S.notMember` imports) m]
+  results <- forM (if null alone then [(f, path) | (f, path, _) <- parsed] else alone) $ \(f, path) -> checkRaw path f
+  pure (concatMap (either splitErrors (const []) . fst) results, nub (concatMap snd results))
+
+-- | What an editor says of the files it has open: where, whether it is only
+-- a warning, and what, without the source that 'quoteSource' puts.
+data Problem = Problem {prAt :: Maybe (FilePath, Int, Int), prWarning :: Bool, prText :: String}
+  deriving (Eq, Show)
+
+problemsIn :: (FilePath -> IO SearchPath) -> [FilePath] -> IO [Problem]
+problemsIn pathOf files = (\(errors, warned) -> nub (map problem (errors ++ warned))) <$> checkTogether pathOf files
+  where
+    problem msg =
+      let (headline, details) = break (== '\n') (afterPlace msg)
+          (warning, said) = maybe (False, headline) ((,) True) (stripPrefix "warning: " headline)
+       in Problem (location msg) warning (said ++ hinted headline details)
+    -- what follows file:line:column:
+    afterPlace msg = case location msg of
+      Just (path, l, c) -> dropWhile isSpace (drop (length path + length (show l) + length (show c) + 3) msg)
+      Nothing -> msg
+
+-- | checkFile, with errors that are not quoted, and the warnings.
+checkRaw :: SearchPath -> FilePath -> IO (Either String (), [String])
 checkRaw dirs file = do
-  src <- readFile file
+  src <- sourceAt dirs file
   case parseModule file src of
-    Left e -> pure (Left e)
+    Left e -> pure (Left e, [])
     Right m -> case modName m of
       -- the Prelude has no header
-      "Main" | takeFileName file == "Prelude.hgo" -> fmap (const ()) <$> checkUnits (file, src) M.empty "Prelude" (SearchPath [takeDirectory file] noPackages Nothing) file
+      "Main" | takeFileName file == "Prelude.hgo" -> alone . fmap (const ()) <$> checkUnits (file, src) M.empty "Prelude" (SearchPath [takeDirectory file] noPackages Nothing (spUnsaved dirs)) file
       "Main" -> do
         checked <- checkProgram dirs M.empty file
-        either (const (pure ())) (warn dirs file) checked
-        pure (checked >>= fmap (const ()) . specializeProgram file)
+        pure (checked >>= fmap (const ()) . specializeProgram file, either (const []) (warnings dirs file) checked)
       name -> do
         let roots = dirs {spDirs = moduleRoot name file : spDirs dirs}
         checked <- checkUnits ("Prelude.hgo", preludeSource) M.empty name roots file
-        either (const (pure ())) (warnOrphans roots file) checked
-        pure (const () <$> checked)
+        pure (const () <$> checked, either (const []) (orphanWarnings roots file) checked)
+  where alone r = (r, [])
 
 -- | The directory A.B's imports are under, if its file is <root>/A/B.hgo.
 moduleRoot :: Name -> FilePath -> FilePath
@@ -642,7 +689,7 @@ moduleRoot name file =
 -- hago, dependencies first: each module's name, file, source, and what it
 -- gives. For hago doc.
 libraryInterfaces :: IO (Either String [(Name, FilePath, String, Iface)])
-libraryInterfaces = interfacesOf (SearchPath [] noPackages Nothing) (M.keys libraryModules)
+libraryInterfaces = interfacesOf (SearchPath [] noPackages Nothing Nothing) (M.keys libraryModules)
 
 -- | The modules named, found on the search path, with every module they
 -- import and the Prelude, compiled, dependencies first: each one's name,
@@ -668,7 +715,7 @@ interfacesWith whenLoaded roots names = do
       mods' = [(p, modName m, src, m) | (p, src, m) <- mods, modName m /= "Main"]
       units = Unit "Prelude.hgo" "Prelude" (preludeSource ++ tupleInstances) Nothing : [Unit p n src (Just m) | (p, n, src, m) <- mods']
       sources = M.fromList (("Prelude", ("prelude/Prelude.hgo", preludeSource)) : [(n, (p, src)) | (p, n, src, _) <- mods'])
-  result <- compileUnits wrong stamp cache units
+  result <- compileUnits (const True) wrong stamp cache units
   pure (fmap (\done -> [(n, p, src, key, iface) | (n, key, iface) <- done, Just (p, src) <- [M.lookup n sources]]) result)
 
 -- | The Go of a program made of modules compiled already (what
@@ -678,7 +725,7 @@ interfacesWith whenLoaded roots names = do
 compileTests :: SearchPath -> [(Name, String, Iface)] -> S.Set Name -> String -> IO (Either String Compiled)
 compileTests path compiled tests source = locateEmbeds compiled >>= either (fmap Left . quoteSource) (\units -> do
     key <- executableKey path ("<tests>" : source : S.toList tests) units
-    warnDebug [(n, ifChecked i) | (n, _, i) <- units]
+    mapM_ reportWarning (debugWarnings [(n, ifChecked i) | (n, _, i) <- units])
     pure (Right (Compiled key (compileWith [(n, i) | (n, _, i) <- units]))))
   where
     compileWith ifaces = do
@@ -808,9 +855,10 @@ specializeProgram file modules = do
 --
 -- The errors are those of every module, with the ones given, of loading
 -- them. With each module goes its key in the cache. A module that imports one with errors is checked with what is known
--- of it, and left out if nothing is: its errors would come from there.
-compileUnits :: [String] -> String -> Maybe FilePath -> [Unit] -> IO (Either String [(Name, String, Iface)])
-compileUnits loading stamp cache units = do
+-- of it, and left out if nothing is: its errors would come from there. The
+-- first argument says which files may be kept: not one that is being typed.
+compileUnits :: (FilePath -> Bool) -> [String] -> String -> Maybe FilePath -> [Unit] -> IO (Either String [(Name, String, Iface)])
+compileUnits keeps loading stamp cache units = do
   mapM_ trimCache cache
   writesDone
   when many manyProcessors
@@ -856,7 +904,7 @@ compileUnits loading stamp cache units = do
                   withKey = (\iface -> (interfaceKey iface, iface)) <$> known
               -- the prompt's module changes with every line, and one checked
               -- with another that has errors may have more than it seems
-              when (null wrong && clean && not ("<" `isPrefixOf` path)) $
+              when (null wrong && clean && keeps path && not ("<" `isPrefixOf` path)) $
                 sequence_ [writeIface dir name key' iface | Just dir <- [cache], Just iface <- [withKey]]
               pure (Checking wrong (fmap ((,,) name key') known) (maybe below with withKey) (null wrong && clean))
 
@@ -915,6 +963,11 @@ inLibrary headline = case mapMaybe (`after` headline) ["not in scope: ", "unknow
       IType t _ -> t == name
       IModule _ -> False
 
+-- | What an error says after its first line, or where the library has the
+-- name that is missing.
+hinted :: String -> String -> String
+hinted headline details = if null (inLibrary headline) then details else inLibrary headline
+
 -- | Names that Haskell's programs use and Hago does without, and what to write.
 haskellNames :: [(String, String)]
 haskellNames =
@@ -951,7 +1004,7 @@ quoteOne src err = case location err of
               , pad ++ " |"
               , n ++ " | " ++ line
               , pad ++ " | " ++ map (\ch -> if ch == '\t' then '\t' else ' ') (take (c - 1) line) ++ replicate (tokenWidth rest) '^' ]
-              ++ wrapped (if null (inLibrary headline) then details else inLibrary headline)
+              ++ wrapped (hinted headline details)
       _ -> err
   where
     -- the paragraphs after the quote at 90 columns; indented lines, code,
@@ -975,20 +1028,26 @@ quoteOne src err = case location err of
         go cur (w : ws)
           | length cur + 1 + length w > 90 = cur : go w ws
           | otherwise = go (cur ++ " " ++ w) ws
-    -- a word, a qualified name like Map.lookup, an operator, or a field
-    -- access like .name
-    tokenWidth rest = case rest of
-      '.' : more@(ch : _) | isWordChar ch -> 1 + length (takeWhile isWordChar more)
-      ch : _
-        | isUpper ch, (w, '.' : more@(c2 : _)) <- span isWordChar rest, isWordChar c2 || isSymbolChar c2 -> length w + 1 + tokenWidth more
-        | isWordChar ch -> length (takeWhile isWordChar rest)
-        | isSymbolChar ch -> length (takeWhile isSymbolChar rest)
-      _ -> 1
+
+-- | How much of a line what starts it takes, to mark it: a word, a
+-- qualified name like Map.lookup, an operator, or a field access like .name.
+tokenWidth :: String -> Int
+tokenWidth rest = case rest of
+  '.' : more@(ch : _) | isWordChar ch -> 1 + length (takeWhile isWordChar more)
+  ch : _
+    | isUpper ch, (w, '.' : more@(c2 : _)) <- span isWordChar rest, isWordChar c2 || isSymbolChar c2 -> length w + 1 + tokenWidth more
+    | isWordChar ch -> length (takeWhile isWordChar rest)
+    | isSymbolChar ch -> length (takeWhile isSymbolChar rest)
+  _ -> 1
+  where
     isWordChar ch = isAlphaNum ch || ch == '_' || ch == '\''
     isSymbolChar ch = ch `elem` ("!#$%&*+./<=>?@\\^|-~:" :: String)
 
 location :: String -> Maybe (FilePath, Int, Int)
-location s = case break (== ':') s of
+location s = case s of
+  -- a drive of Windows's
+  d : ':' : rest@(slash : _) | isAlphaNum d, slash `elem` "\\/" -> (\(path, l, c) -> (d : ':' : path, l, c)) <$> location rest
+  _ -> case break (== ':') s of
       (path, ':' : more) | not (null path), (l, ':' : more') <- span isDigit more, (c, ':' : _) <- span isDigit more', not (null l), not (null c) ->
         Just (path, read l, read c)
       _ -> Nothing
@@ -1014,10 +1073,10 @@ loadAll virtual first roots firstFile
                 at = maybe "" ((++ ": ") . showLoc) from
                 notFound more = at ++ "cannot find module " ++ name ++ " (looked for " ++ intercalate ", " candidates ++ more
                   ++ maybe "" ("\n\nHint: " ++) (M.lookup name haskellModules)
-            onDisk <- filterM doesFileExist candidates
+            onDisk <- filterM (isSourceAt roots) candidates
             found <- case (M.lookup name virtual, onDisk, M.lookup name libraryModules) of
               (Just v, _, _) -> pure (Right v)
-              (_, p : _, _) -> Right . (,) p <$> readFile p
+              (_, p : _, _) -> Right . (,) p <$> sourceAt roots p
               (_, [], Just src) -> pure (Right ("lib" </> moduleFile name, src))
               _ | path /= Nothing -> pure (Left (notFound ")"))
               _ -> spPackages roots >>= \case

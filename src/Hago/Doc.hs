@@ -8,7 +8,7 @@
 -- signature) is its documentation, the block at the top of a file is the
 -- module's, and a comment line that ends in dashes (@-- Building -----@)
 -- starts a section.
-module Hago.Doc (documentLibrary, signatures, lookUp, dataDeclaration, classHead, context, stype, operator) where
+module Hago.Doc (documentLibrary, signatures, lookUp, dataDeclaration, classHead, context, stype, operator, Kind (..), declared) where
 
 import Data.Char (isAlphaNum, isSpace, isUpper, toLower)
 import Data.List (dropWhileEnd, intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, sortOn, stripPrefix)
@@ -412,6 +412,7 @@ operator n = if isOperator n then "(" ++ n ++ ")" else n
 -- The source ---------------------------------------------------------------------
 
 data Kind = KValue | KType | KClass | KOther
+  deriving (Eq, Show)
 
 -- | A top-level declaration: its comment, what it declares, and the
 -- comments of the methods in a class.

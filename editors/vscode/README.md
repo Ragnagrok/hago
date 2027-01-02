@@ -1,7 +1,7 @@
 # Hago for VS Code
 
-Highlighting for `.hgo` files, comments, brackets and indentation, and the type errors of
-`hago check` shown in the editor every time a file is saved.
+Highlighting for `.hgo` files, comments, brackets and indentation, and what `hago lsp` says: the
+errors of what is being typed, the layout of `hago fmt`, and the outline of a file.
 
 ## Installing
 
@@ -10,7 +10,7 @@ this folder as it is. Link it into VS Code's extensions folder and restart VS Co
 *Developer: Reload Window*):
 
 ```sh
-ln -s "$PWD/editors/vscode" ~/.vscode/extensions/ragnagrok.hago-0.1.0
+ln -s "$PWD/editors/vscode" ~/.vscode/extensions/ragnagrok.hago-0.2.0
 ```
 
 On Windows the folder is `%USERPROFILE%\.vscode\extensions`. For VSCodium it is
@@ -20,12 +20,12 @@ folder works too.
 To install it as a package instead, `npx @vscode/vsce package` in this folder makes a `.vsix`,
 which *Extensions: Install from VSIX...* installs.
 
-## Errors on save
+## Errors, layout and outline
 
-The extension runs `hago check FILE` when a `.hgo` file is opened and whenever it is saved, and
-shows the error it prints at the place it names, underlined as far as the marks under the source
-go. An error in a module the file imports is shown in that module, and also on the first line of
-the file that was saved. `hago check` stops at the first error, so there is at most one.
+The extension starts `hago lsp`, and tells it what is typed. What `hago check` would say of the open
+files is shown a moment after the last key, without saving them: every error, each in its place, also
+in the modules that the open ones import. *Format Document* is `hago fmt`, and the outline has the
+definitions, types, classes and instances of the file.
 
 It needs [`hago`](https://github.com/Ragnagrok/hago#installing) in the `PATH`, or its full path in the setting
 `hago.path`.
@@ -33,9 +33,10 @@ It needs [`hago`](https://github.com/Ragnagrok/hago#installing) in the `PATH`, o
 | Setting | Default | |
 | --- | --- | --- |
 | `hago.path` | `hago` | the hago command: a name on the `PATH`, or the binary's full path |
-| `hago.checkOnSave` | `true` | check on open and on save; the command *Hago: Check this file* checks anyway |
+| `hago.include` | `[]` | other directories to look for modules in, as `-i` |
 
-What `hago check` printed is also in the *Hago* output panel.
+*Hago: Restart the server* starts it again, as after installing another version. What goes wrong with it
+is in the *Hago* output panel. Other editors use the same server: see [`editors`](../README.md).
 
 ## Highlighting
 

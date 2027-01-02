@@ -1,136 +1,123 @@
-// The Hago extension: runs `hago check` on a .hgo file when it is opened and
-// whenever it is saved, and shows the error it prints as a diagnostic. Plain
+// The Hago extension: starts `hago lsp` and shows what it says: the errors of
+// what is typed, the layout of hago fmt and the outline of a file. Plain
 // JavaScript with no dependencies, so the folder can be installed as it is.
 'use strict';
 
 const vscode = require('vscode');
-const { execFile } = require('child_process');
-const fs = require('fs');
-const path = require('path');
-const { parseCheckOutput } = require('./diagnostics');
+const { Client } = require('./client');
 
-let diagnostics;
+let client = null;
 let output;
-// for each checked file, the files its last check put diagnostics on
-const reported = new Map();
-// the check running for each file, so a new save cancels the old one
-const running = new Map();
+let diagnostics;
 let warnedMissing = false;
 
-function activate(context) {
-  diagnostics = vscode.languages.createDiagnosticCollection('hago');
-  output = vscode.window.createOutputChannel('Hago');
-  context.subscriptions.push(diagnostics, output);
+const isHago = doc => doc.languageId === 'hago' && doc.uri.scheme === 'file';
+const where = doc => ({ textDocument: { uri: doc.uri.toString() } });
+const rangeOf = r => new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character);
+const setting = (name, otherwise) => vscode.workspace.getConfiguration('hago').get(name, otherwise);
 
-  const onSave = doc => {
-    if (doc.languageId === 'hago' && config().get('checkOnSave', true)) check(doc);
-  };
+async function activate(context) {
+  output = vscode.window.createOutputChannel('Hago');
+  diagnostics = vscode.languages.createDiagnosticCollection('hago');
+  const files = { language: 'hago', scheme: 'file' };
+  const watcher = vscode.workspace.createFileSystemWatcher('**/{*.hgo,go.mod}');
+  const onDisk = uri => client && client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: uri.toString(), type: 2 }] });
   context.subscriptions.push(
-    vscode.workspace.onDidSaveTextDocument(onSave),
-    vscode.workspace.onDidOpenTextDocument(onSave),
-    vscode.workspace.onDidCloseTextDocument(doc => {
-      if (doc.languageId === 'hago') forget(doc.uri.fsPath);
+    output, diagnostics, watcher,
+    watcher.onDidCreate(onDisk), watcher.onDidChange(onDisk), watcher.onDidDelete(onDisk),
+    vscode.workspace.onDidOpenTextDocument(opened),
+    vscode.workspace.onDidChangeTextDocument(e => {
+      if (client && isHago(e.document) && e.contentChanges.length > 0) {
+        client.notify('textDocument/didChange', {
+          textDocument: { uri: e.document.uri.toString(), version: e.document.version },
+          contentChanges: [{ text: e.document.getText() }],
+        });
+      }
     }),
-    vscode.commands.registerCommand('hago.check', () => {
-      const editor = vscode.window.activeTextEditor;
-      if (editor && editor.document.languageId === 'hago') check(editor.document);
+    vscode.workspace.onDidSaveTextDocument(doc => { if (client && isHago(doc)) client.notify('textDocument/didSave', where(doc)); }),
+    vscode.workspace.onDidCloseTextDocument(doc => { if (client && isHago(doc)) client.notify('textDocument/didClose', where(doc)); }),
+    vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('hago')) restart(); }),
+    vscode.commands.registerCommand('hago.restart', restart),
+    vscode.languages.registerDocumentFormattingEditProvider(files, {
+      provideDocumentFormattingEdits: async doc =>
+        ((await ask('textDocument/formatting', { ...where(doc), options: {} })) || []).map(e => vscode.TextEdit.replace(rangeOf(e.range), e.newText)),
+    }),
+    vscode.languages.registerDocumentSymbolProvider(files, {
+      provideDocumentSymbols: async doc =>
+        ((await ask('textDocument/documentSymbol', where(doc))) || []).map(s =>
+          // the protocol counts kinds from 1, and VS Code from 0
+          new vscode.DocumentSymbol(s.name, '', s.kind - 1, rangeOf(s.range), rangeOf(s.selectionRange))),
     }),
   );
-  vscode.workspace.textDocuments.forEach(onSave);
+  await start();
+}
+
+function opened(doc) {
+  if (client && isHago(doc)) {
+    client.notify('textDocument/didOpen', { textDocument: { uri: doc.uri.toString(), languageId: 'hago', version: doc.version, text: doc.getText() } });
+  }
+}
+
+// Nothing, when there is no server or it cannot say.
+async function ask(method, params) {
+  if (!client) return null;
+  try {
+    return await client.ask(method, params);
+  } catch (e) {
+    output.appendLine(String(e.message));
+    return null;
+  }
+}
+
+async function start() {
+  const command = setting('path', 'hago');
+  const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+  const args = ['lsp'].concat(...setting('include', []).map(dir => ['-i', dir]));
+  const started = new Client(command, args, { cwd: folder ? folder.uri.fsPath : undefined }, {
+    log: text => output.append(text),
+    onNotify: (method, params) => {
+      if (method === 'textDocument/publishDiagnostics') show(params);
+      else if (method === 'window/logMessage') output.appendLine(params.message);
+    },
+    onEnd: error => {
+      if (client === started) client = null;
+      if (error && error.code === 'ENOENT' && !warnedMissing) {
+        warnedMissing = true;
+        vscode.window.showWarningMessage('Hago: cannot run "' + command + '". Set hago.path to the hago binary.');
+      } else if (error) {
+        output.appendLine(String(error.message));
+      }
+    },
+  });
+  try {
+    await started.ask('initialize', { processId: process.pid, rootUri: folder ? folder.uri.toString() : null, capabilities: {} });
+  } catch (e) {
+    return;
+  }
+  client = started;
+  client.notify('initialized', {});
+  vscode.workspace.textDocuments.forEach(opened);
+}
+
+async function restart() {
+  const old = client;
+  client = null;
+  warnedMissing = false;
+  diagnostics.clear();
+  if (old) await old.stop();
+  await start();
+}
+
+function show({ uri, diagnostics: found }) {
+  diagnostics.set(vscode.Uri.parse(uri), found.map(p => {
+    const d = new vscode.Diagnostic(rangeOf(p.range), p.message, p.severity - 1);
+    d.source = p.source;
+    return d;
+  }));
 }
 
 function deactivate() {
-  for (const child of running.values()) child.kill();
-}
-
-function config() {
-  return vscode.workspace.getConfiguration('hago');
-}
-
-function forget(file) {
-  for (const uri of reported.get(file) || []) diagnostics.delete(vscode.Uri.file(uri));
-  reported.delete(file);
-}
-
-function check(doc) {
-  if (doc.uri.scheme !== 'file') return;
-  const file = doc.uri.fsPath;
-  const previous = running.get(file);
-  if (previous) previous.kill();
-  const cwd = path.dirname(file);
-  const child = execFile(config().get('path', 'hago'), ['check', file], { cwd, timeout: 60000 }, (err, stdout, stderr) => {
-    if (running.get(file) === child) running.delete(file);
-    if (err && err.killed) return;
-    if (err && err.code === 'ENOENT') {
-      if (!warnedMissing) {
-        warnedMissing = true;
-        vscode.window.showWarningMessage(
-          'Hago: cannot run "' + config().get('path', 'hago') + '". Set hago.path to the hago binary.');
-      }
-      return;
-    }
-    forget(file);
-    if (!err) return;
-    const text = (stderr || '') + (stdout || '');
-    output.appendLine(text.trim());
-    publish(file, parseCheckOutput(text, cwd));
-  });
-  running.set(file, child);
-}
-
-// Puts each problem on the file it is in, or on the checked file when that
-// file is not on disk (a module of the library compiled into hago) or the
-// error names no place.
-function publish(checked, problems) {
-  const byFile = new Map();
-  for (const p of problems) {
-    let file = p.file;
-    let line = p.line;
-    let column = p.column;
-    let width = p.width;
-    let message = p.message;
-    if (!file || !fs.existsSync(file)) {
-      if (file) message = path.basename(file) + ':' + (p.line + 1) + ':' + (p.column + 1) + ': ' + message;
-      file = checked;
-      line = 0;
-      column = 0;
-      width = 0;
-    }
-    add(byFile, file, rangeOf(file, line, column, width), message);
-    // an error in a module the file imports is also shown on the file itself
-    if (file !== checked) {
-      add(byFile, checked, rangeOf(checked, 0, 0, 0),
-        'in ' + path.relative(path.dirname(checked), file) + ':' + (line + 1) + ':' + (column + 1) + ': ' + message);
-    }
-  }
-  for (const [file, ds] of byFile) diagnostics.set(vscode.Uri.file(file), ds);
-  reported.set(checked, [...byFile.keys()]);
-}
-
-function add(byFile, file, range, message) {
-  const d = new vscode.Diagnostic(range, message, vscode.DiagnosticSeverity.Error);
-  d.source = 'hago';
-  if (!byFile.has(file)) byFile.set(file, []);
-  byFile.get(file).push(d);
-}
-
-// hago counts columns as its lexer does, with a tab moving to the next
-// multiple of 8; the editor counts characters.
-function rangeOf(file, line, column, width) {
-  const doc = vscode.workspace.textDocuments.find(d => d.uri.fsPath === file);
-  let text = null;
-  if (doc && line < doc.lineCount) text = doc.lineAt(line).text;
-  if (text === null) {
-    try { text = fs.readFileSync(file, 'utf8').split('\n')[line] || ''; } catch (e) { text = ''; }
-  }
-  let visual = 0;
-  let index = 0;
-  while (index < text.length && visual < column) {
-    visual = text[index] === '\t' ? (Math.floor(visual / 8) + 1) * 8 : visual + 1;
-    index++;
-  }
-  const end = width > 0 ? Math.min(text.length, index + width) : text.length;
-  return new vscode.Range(line, index, line, end);
+  return client ? client.stop() : undefined;
 }
 
 module.exports = { activate, deactivate };

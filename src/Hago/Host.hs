@@ -1,7 +1,7 @@
 {-# LANGUAGE CPP #-}
 -- | What hago needs of the machine it runs in: its text as UTF-8, whatever the
 -- machine says, and Go, its own if it was installed with one.
-module Hago.Host (prepare, orNoGo, versions, nowhere) where
+module Hago.Host (prepare, orNoGo, versions, hagoVersion, nowhere) where
 
 import Control.Exception (IOException, handleJust, try)
 import Control.Monad (guard)
@@ -46,12 +46,15 @@ orNoGo = handleJust noGo (const (hPutStrLn stderr message >> exitFailure))
     noGo e = guard (isDoesNotExistError e && ioeGetFileName e == Just "go")
     message = "hago: there is no go in the PATH: Hago compiles to Go, and needs Go 1.27 or later, from go.dev/dl"
 
+hagoVersion :: String
+hagoVersion = CURRENT_PACKAGE_VERSION
+
 -- | hago's version, and that of the Go it uses.
 versions :: IO String
 versions = do
   go <- try (readProcessWithExitCode "go" ["env", "GOVERSION"] "") :: IO (Either IOException (ExitCode, String, String))
   at <- findExecutable "go"
-  pure $ "hago " ++ CURRENT_PACKAGE_VERSION ++ "\n" ++ case (go, at) of
+  pure $ "hago " ++ hagoVersion ++ "\n" ++ case (go, at) of
     (Right (ExitSuccess, v, _), Just path) -> takeWhile (/= '\n') v ++ " (" ++ path ++ ")\n"
     _ -> "no go in the PATH: it needs Go 1.27 or later, from go.dev/dl\n"
 

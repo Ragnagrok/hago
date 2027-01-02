@@ -2608,6 +2608,11 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       the same), and ten more names that a pragma may have, of what Hago did already. An or-pattern is one of Core's (`CPOr`), so its branch is in the
       Go once. `??` is `fromMaybe` with an other that waits, and `note` of `Data.Either` makes a `Maybe` an `Either`, which 37 of
       38 programs that agents wrote do by hand. On the way: a literal inside a constructor that hides a type (`Number 0`) did not see its context.
+- [x] **`hago lsp`, its first part** (2027-01-02): what an editor asks, by the Language Server Protocol, with no dependency more. A change
+      is checked when nothing comes for 0.1 s, with the text that is not saved in place of the disk's (`spUnsaved`): it is `hago check`,
+      0.05 s for a small program and 0.17 s for the gift cards, so nothing is kept in memory for it. Errors, layout and outline; the VS Code
+      extension is a client of it, without dependencies. Errors of a file with a drive of Windows's in its path had no place.
+- [ ] `hago lsp`: the type and the comment of what is under the cursor, where it is defined, completion, missing imports and signatures.
 
 ## How to check
 

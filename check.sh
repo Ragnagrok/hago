@@ -683,6 +683,20 @@ else
   echo "FAIL hago test examples/JournalTest.hgo gave:"; echo "$output"; failures=1
 fi
 
+# hago lsp: a session of an editor, and the VS Code extension, in node if there is one
+if output=$(timeout 120 python3 editors/test/session.py "$hago" 2>&1); then
+  echo "ok   hago lsp: $output"
+else
+  echo "FAIL hago lsp, in editors/test/session.py:"; echo "$output"; failures=1
+fi
+if ! command -v node >/dev/null; then
+  echo "     without node, editors/vscode is not tried"
+elif mkdir -p "$out/vscode" && output=$(timeout 120 node editors/test/extension.js "$hago" "$(realpath "$out/vscode")" 2>&1); then
+  echo "ok   editors/vscode: $output"
+else
+  echo "FAIL editors/vscode, in editors/test/extension.js:"; echo "$output"; failures=1
+fi
+
 # hago verify: verify/broken's errors, of every file at once and each once;
 # and verify/good is laid out, checked, tested and built, saying little
 cp -R verify "$out/verify"

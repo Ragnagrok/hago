@@ -145,7 +145,7 @@ A tag `v0.1.0`, the version that `hago.cabal` has, makes a release with the bina
 | `docs/library/` | the library's reference, made by `hago doc` |
 | `docs/status.md` | what there is, what is next and what is left out on purpose |
 | `docs/compare.md` | Hago beside Haskell 98, Haskell 2010, Go, Elm and PureScript |
-| `editors/vscode/` | the VS Code extension: the TextMate grammar, and `hago check` on save |
+| `editors/vscode/` | the VS Code extension: the TextMate grammar, and a client of `hago lsp`; `editors/README.md` says how other editors use it |
 | `search-path/` | a program whose modules are found through `-i` and `HAGO_PATH`, run in its own Go module |
 | `packages/` | a program that uses a package its `go.mod` requires (`app/`, `shapes/`), and three versions of another for `hago diff` (`diff/`) |
 | `hago-test/` | test files that fail in each way a test can, and what `hago test` says of them |

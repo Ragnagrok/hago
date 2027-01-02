@@ -63,7 +63,7 @@ as one, as `hago build` does, and `HAGO_PARTS=always` builds in parts the small 
 generated or built. It prints every error at once, up to twelve, of all the modules, and
 exits with 1, or exits with 0 and prints nothing. What only follows from another error is
 not said: a module that imports one with errors is checked with what is known of that one.
-With the cache full it takes about 0.05 s, so an editor can run it on every save. The file
+With the cache full it takes about 0.05 s. The file
 can be a program, one of its modules (`hago check examples/Text/Json.hgo` looks for
 `Text.Json`'s imports from
 [`examples/`](https://github.com/Ragnagrok/hago/tree/main/examples), since the module lives
@@ -374,11 +374,17 @@ With it both tests pass.
 
 ## Editors
 
-[`editors/vscode`](https://github.com/Ragnagrok/hago/tree/main/editors/vscode) is a VS Code
+`hago lsp` is what an editor talks to, by the Language Server Protocol: it says the errors of what
+is being typed, in the open files and in the modules they import, without saving them, and gives the
+layout of `hago fmt` and the outline of a file. An editor starts it, so there is nothing to run, nor
+anything to install besides `hago`.
+
+[`editors/vscode`](https://github.com/Ragnagrok/hago/tree/main/editors/vscode) is the VS Code
 extension, plain JavaScript that installs from the folder (see [its
-README](https://github.com/Ragnagrok/hago/blob/main/editors/vscode/README.md)): highlighting,
-comments, brackets and indentation for `.hgo` files, and the error of `hago check` in the editor
-every time a file is saved. Its TextMate grammar,
+README](https://github.com/Ragnagrok/hago/blob/main/editors/vscode/README.md)): all of that, and
+highlighting, comments, brackets and indentation for `.hgo` files. For Neovim, Helix and Emacs,
+[`editors`](https://github.com/Ragnagrok/hago/blob/main/editors/README.md) has the lines that their
+configuration needs. The TextMate grammar,
 [`editors/vscode/syntaxes/hago.tmLanguage.json`](https://github.com/Ragnagrok/hago/blob/main/editors/vscode/syntaxes/hago.tmLanguage.json),
 knows Hago's own forms (`foreign import go` with its `type` and `embed`, `Lazy`, `p.name`), and
 other tools that read TextMate grammars can use it too.

@@ -109,8 +109,8 @@ added since, what fits a strict language compiled by specialisation.
   and [the reference](library/README.md)).
 - An installer for Linux, macOS and Windows, which needs neither GHC nor Go
   ([Using it](guide/02-using-it.md)).
-- Tools: `hago build`, `run`, `check`, `test`, `repl`, `fmt`, `doc` and `diff`, and a VS Code
-  extension ([Using it](guide/02-using-it.md)). `hago test` finds a project's QuickCheck
+- Tools: `hago build`, `run`, `check`, `test`, `repl`, `fmt`, `doc` and `diff`, and `lsp`, for
+  editors, with a VS Code extension ([Using it](guide/02-using-it.md#editors)). `hago test` finds a project's QuickCheck
   properties by their type and runs them, and `Test.Model` goes through every state of a model
   ([Models](guide/02-using-it.md#models)). Errors quote the line, mark the place and say what to
   do; a hole says what fits there; a warning says where an orphan instance is. Every line of the
