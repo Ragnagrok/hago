@@ -1,0 +1,52 @@
+module Main where
+
+import Control.Exception (try)
+import Control.Monad.ST
+import qualified Data.Vector.Mutable as MV
+
+-- f <$> a <*> b runs a, then b, and gives f the two, whatever f is: an
+-- operator, a constructor, a lambda, a function given a part of what it takes.
+
+data V3 = V3 Double Double Double
+  deriving (Eq, Show)
+
+say :: String -> a -> IO a
+say what x = putStrLn what >> pure x
+
+distance :: MV.IOVector Double -> Int -> Int -> IO Double
+distance v i j = do
+  dx <- (-) <$> MV.read v i <*> MV.read v j
+  dy <- (-) <$> MV.read v (i + 1) <*> MV.read v (j + 1)
+  pure (dx * dx + dy * dy)
+
+-- The action that is read twice runs twice.
+twice :: MV.IOVector Double -> Int -> IO (Double, Double)
+twice v i = do
+  let bump = MV.modify v (+ 1) i >> MV.read v i
+  (,) <$> bump <*> bump
+
+clamp :: Int -> Int -> Int -> Int
+clamp low high x = max low (min high x)
+
+total :: [Int] -> Int
+total xs = runST $ do
+  v <- MV.fromList xs
+  a <- (+) <$> MV.read v 0 <*> MV.read v 1
+  b <- clamp 0 <$> MV.read v 2 <*> MV.read v 3
+  pure (a * 100 + b)
+
+main :: IO ()
+main = do
+  v <- MV.fromList [1, 2, 4, 6]
+  print =<< distance v 0 2
+  print =<< twice v 0
+  print =<< (V3 <$> say "x" 1 <*> say "y" 2 <*> say "z" 3)
+  print =<< ((\a b -> a * 10 + b) <$> say "first" (4 :: Int) <*> say "second" 2)
+  print (total [1, 2, 30, 40])
+  -- what fails does so in its turn: the first is said, the second is not
+  r <- try (div <$> say "before" (1 :: Int) <*> (say "then" () >> pure (div 1 (0 :: Int))))
+  putStrLn (either (const "failed") show r)
+  f <- pure (+) <*> say "one" (1 :: Int)
+  print (f 2, f 3)
+  q <- try (div <$> pure (7 :: Int) <*> say "zero" 0)
+  putStrLn (either (const "failed") show q)

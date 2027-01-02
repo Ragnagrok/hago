@@ -25,7 +25,10 @@
 -- * a value that costs nothing to make and cannot fail (a lambda, a
 --   suspension, a constructor of such values) can go where the parameter
 --   is used once, as long as that is not inside a lambda, which could make
---   it many times (a lambda can go anywhere it is used once);
+--   it many times (a lambda can go anywhere it is used once, and so can
+--   a function given fewer arguments than it takes, and a call to Go that
+--   makes an action, when what they are given costs nothing either: to make
+--   them again is not to run them);
 -- * anything else, one argument per call at most, only where the
 --   parameter is used once, outside lambdas and @do@ blocks, so that it is
 --   still computed once, before any action runs.
@@ -41,6 +44,7 @@ import Data.Functor.Identity (runIdentity)
 import qualified Data.IntMap as IM
 import Data.List (isInfixOf)
 import qualified Data.Map as M
+import Data.Maybe (fromMaybe)
 import qualified Data.Set as S
 import Hago.Core
 import qualified Hago.Names as N
@@ -69,6 +73,8 @@ data S = S
   { sNext :: Int                 -- ^ the next number for a name
   , sKnown :: Name -> Maybe Known   -- ^ what is known of the definitions before this one
   , sTop :: Name -> Bool         -- ^ whether a name was one of the top before any copy was made
+  , sArity :: Name -> Int        -- ^ how many arguments a function of the top takes, 0 if it is none
+  , sAction :: Name -> Int       -- ^ and a call to Go that makes an action
   , sMade :: Made
   }
 
@@ -102,6 +108,12 @@ inlineSmall prog0 = prog {progBinds = IM.elems (IM.fromList results) ++ reverse 
     -- callees first: specialisation adds its copies after their callers
     order = flattenSCCs (N.components [((k, tb), tbName tb, rs) | (k, tb, rs) <- zip3 [0 :: Int ..] (progBinds prog) (sideBySide [allOf (coreRefs (tbBody tb)) | tb <- progBinds prog])])
     allOf rs = length rs `seq` rs
+    arityIn t x = fromMaybe 0 (N.at x t)
+    arities = N.table ([(tbName tb, tbArity tb) | tb <- progBinds prog0] ++ [(f, fArity i) | (f, i) <- M.toList (progForeign prog0)] ++ [(f, arrows t) | (f, Forall _ _ t) <- M.toList primSchemes])
+    actions = N.table [(f, fArity i) | (f, i) <- M.toList (progForeign prog0), fArity i > 0, TCon "IO" _ <- [result (fArity i) (fType i)]]
+    result n = \case
+      TFun _ b | n > 0 -> result (n - 1 :: Int) b
+      t -> t
     globals = N.set (map tbName (progBinds prog0) ++ M.keys (progForeign prog0) ++ M.keys primSchemes)
     -- Each is simplified on whichever processor is free. One that needs what
     -- is known of another waits for it, which is not finished only if it is
@@ -114,7 +126,7 @@ inlineSmall prog0 = prog {progBinds = IM.elems (IM.fromList results) ++ reverse 
       _ -> 0
     inOrder _ made [] = ([], made)
     inOrder i made ((k, tb) : rest) =
-      let (r, s) = runState (top tb) (S (i * apiece) (before i) (`N.has` globals) made)
+      let (r, s) = runState (top tb) (S (i * apiece) (before i) (`N.has` globals) (arityIn arities) (arityIn actions) made)
           (rs, end) = inOrder (i + 1) (sMade s) rest
        in ((k, r, sNext s - i * apiece) : rs, end)
     -- the numbers of names start apart, so that no two definitions give the
@@ -290,6 +302,15 @@ app ret d f as0 = case f of
       Just (CLam rest' r' b') -> CLam rest' r' <$> simpAt True (d + 1) b'
       Just e -> pure e
       Nothing -> pure (CApp f as)
+  -- an action that ends giving a function, as f <$> a, and what is done with
+  -- it, as (<*>) applies it: the function goes where it is used, and there is
+  -- none to make. f <$> a <*> b is then a, b, and f given the two
+  CVar "primBindIO" (Inst [_, t] _) _ | [m, k@(CLam [_] _ _)] <- as, d < 8 -> do
+    roaming <- gets roams
+    k' <- if givesFunction roaming m then freshen k else pure k
+    case rebound roaming t m k' of
+      Just e -> simpAt ret (d + 1) e
+      Nothing -> pure (CApp f as)
   CVar x (Inst ts _) _ | d < 8 -> do
     found <- gets (`sKnown` x)
     isTop <- gets nowAtTop
@@ -323,6 +344,34 @@ app ret d f as0 = case f of
     as = case f of
       CVar x _ _ | x `elem` ["listFoldr", "listFoldl"] -> map withoutMarks as0
       _ -> as0
+
+-- | Whether what an action gives, at the end of its binds, is a function
+-- that can go where it is used.
+givesFunction :: (CExpr -> Bool) -> CExpr -> Bool
+givesFunction roaming = \case
+  CApp (CVar "primReturnIO" _ _) [v] -> roaming v || constructor v
+  CApp (CVar "primBindIO" _ _) [_, CLam [_] _ b] -> givesFunction roaming b
+  _ -> False
+  where
+    constructor = \case
+      CCon _ _ (TFun _ _) -> True
+      CApp (CCon _ _ t) as -> length as < arrows t && all atomic as
+      _ -> False
+
+-- | Such an action and then what is done with its function, which gives an
+-- action of the type given: by the laws of a monad, its binds and then the
+-- rest with the function in it. The names of the rest are fresh.
+rebound :: (CExpr -> Bool) -> Type -> CExpr -> CExpr -> Maybe CExpr
+rebound roaming t m k
+  | not (givesFunction roaming m) = Nothing
+  | otherwise = go m
+  where
+    go = \case
+      CApp (CVar "primReturnIO" _ _) [v] | CLam [p] _ body <- k -> substituted (const True) [(p, v)] body
+      CApp (CVar "primBindIO" (Inst [a, _] ds) _) [m', CLam [(x, xt)] _ b] | x `S.notMember` freeVars k ->
+        (\b' -> CApp (CVar "primBindIO" (Inst [a, t] ds) (TFun (io a) (TFun (TFun a (io t)) (io t)))) [m', CLam [(x, xt)] (io t) b']) <$> go b
+      _ -> Nothing
+    io a = TCon "IO" [a]
 
 -- Copies of functions for the functions they are given -----------------------------
 
@@ -503,12 +552,17 @@ bindArgs pas0 body0 = bindArgs' pas body
     pas = [pa | pa@((p, _), _) <- pas0, p `notElem` map fst resuspended]
 
 bindArgs' :: [((Name, Type), CExpr)] -> CExpr -> M (Maybe CExpr)
-bindArgs' pas body
+bindArgs' pas body = gets (\s -> substituted (roams s) pas body)
+
+-- | The body with the arguments in it, told which of them cost nothing to
+-- make as many times as it takes.
+substituted :: (CExpr -> Bool) -> [((Name, Type), CExpr)] -> CExpr -> Maybe CExpr
+substituted roaming pas body
   | all ok pas && length heavy <= 1 || forwards =
-      pure (Just (substVars (M.fromList [(p, a) | ((p, _), a) <- pas]) body))
-  | otherwise = pure Nothing
+      Just (substVars (M.fromList [(p, a) | ((p, _), a) <- pas]) body)
+  | otherwise = Nothing
   where
-    heavy = [p | ((p, _), a) <- pas, not (atomic a), not (value a)]
+    heavy = [p | ((p, _), a) <- pas, not (atomic a), not (value a), not (roaming a)]
     -- a body that is a call given the parameters as they are, as alter f k
     -- m = alterT noOwner f k m: however many arguments are expressions,
     -- each is still computed once, where the call was, and in the same
@@ -529,7 +583,7 @@ bindArgs' pas body
     increasing xs = and (zipWith (<) xs (drop 1 xs))
     ok ((p, _), a)
       | atomic a = True
-      | CLam {} <- a = uses p body <= 1
+      | roaming a = uses p body <= 1
       | value a = uses p body <= 1 && not (underLam p body)
       | otherwise = uses p body == 1 && not (underLam p body) && not (inDo p body)
 
@@ -556,6 +610,19 @@ value = \case
   CDelay {} -> True
   CApp (CCon {}) as -> all (\a -> atomic a || value a) as
   e -> atomic e
+
+-- | What can be made again at no cost, as it computes nothing and cannot
+-- fail, and so can go inside a lambda: a lambda, a function of the top given
+-- fewer arguments than it takes, and an action that a call to Go makes.
+roams :: S -> CExpr -> Bool
+roams s = \case
+  CLam {} -> True
+  CApp (CVar f _ _) as -> (length as < sArity s f || length as == sAction s f) && all free as
+  _ -> False
+  where
+    free = \case
+      CApp (CVar f _ _) as | f `elem` ["primAdd", "primSub", "primMul", "primNeg", "primIntToDouble"], length as == sArity s f -> all free as
+      e -> atomic e || value e || roams s e
 
 uses :: Name -> CExpr -> Int
 uses p e = length [() | CVar x _ _ <- exprsIn e, x == p]

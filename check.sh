@@ -158,6 +158,17 @@ in_parts() {
 export -f in_parts
 if each in_parts $examples; then echo "ok   every example built in parts (HAGO_PARTS=always)"; fi
 
+# a big module takes as much longer as it is longer: 4,000 functions full of
+# numbers take a second or two, and took minutes when the lexer went to the end
+# of the file for the width of each number
+{
+  echo "module Main where"
+  for i in $(seq 4000); do printf 'f%d :: Int -> Int\nf%d !x = x * %d + 0x%x - if x > 1_000 then 1.5e1 |> floor else n\n  where\n    n = x + %d\n' "$i" "$i" "$i" "$i" "$i"; done
+  echo "main :: IO ()"
+  echo "main = print (f1 1)"
+} >"$out/big-module.hgo"
+if timeout 40 "$hago" check "$out/big-module.hgo"; then echo "ok   a module of 4,000 functions is checked in time"; else echo "FAIL a module of 4,000 functions is not checked in 40 s"; failures=1; fi
+
 # the concurrent examples again under Go's race detector, which fails a
 # program that touches memory from two goroutines without synchronising. It
 # waits before the program exits, for the goroutines still running to show

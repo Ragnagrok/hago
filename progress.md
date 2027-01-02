@@ -2622,6 +2622,10 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       to 3.9, and to 4.2 if it adds a line, which moves those below; a small module's is the same, 3.7. Of those 3.9 s, 2 are Hago's: checking 0.3,
       specialising 0.25, the passes and the Go 1.2, of which 5 processors are busy, and writing the parts 0.25; the linker takes 0.7. More memory for
       the collector, or less, gains nothing. What is left on one processor are passes of 0.1 to 0.2 s each.
+- [x] **What a comparison with Odin found** (2027-01-02). `f <$> a <*> b` in IO and ST made a function at each step: an action that ends giving
+      one is bound by the laws of a monad to what applies it, so there is none to make, and the n bodies go from 2.15 s to 0.49 (Go 0.27,
+      Odin 0.16). The lexer went to the end of the file for the width of each number, which made a module of 2,000 functions take a
+      minute, and now 6 s, in proportion to its length; `check.sh` checks one of 4,000.
 - [ ] `hago lsp`: to rename a name, and to find where it is used.
 
 ## How to check

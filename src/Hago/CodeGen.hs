@@ -493,11 +493,15 @@ goReserved = words
   \uint16 uint32 uint64 uintptr true false iota nil append cap clear close complex copy delete \
   \imag len make max min new panic print println real recover main init List Nil Cons Tup2 Tup3 IO IOStep"
 
+-- | Whether it is one of those; asked of every name written.
+isReserved :: String -> Bool
+isReserved = (`N.has` N.set goReserved)
+
 mangle :: Name -> String
 mangle n
   -- a specialised operator keeps the letters of its types: ++__Int
   | isSymbolic n = "op_" ++ concatMap (\c -> if isAlphaNum c || c == '_' then [c] else symWord c) n
-  | s `elem` goReserved = s ++ "_"
+  | isReserved s = s ++ "_"
   | any (`isPrefixOf` s) ["rt_", "hg_"] = "u_" ++ s
   | otherwise = s
   where
@@ -528,7 +532,7 @@ tyVar :: Name -> String
 tyVar v = "T_" ++ concatMap (\c -> if c == '\'' then "_q" else [c]) v
 
 typeName :: Name -> String
-typeName c = if c' `elem` goReserved then c' ++ "_" else c'
+typeName c = if isReserved c' then c' ++ "_" else c'
   where c' = concatMap (\x -> if x == '.' then "_" else if x == '\'' then "_q" else [x]) c
 
 conStruct :: Program -> Name -> String
@@ -2175,7 +2179,7 @@ foreignArg ctx runtime decl ty e = case decl of
 
 -- | A library's package: its module's name, the last part, in small letters.
 goPackageName :: Name -> String
-goPackageName name = let p = map toLower (unqual name) in if p `elem` goReserved then p ++ "_" else p
+goPackageName name = let p = map toLower (unqual name) in if isReserved p then p ++ "_" else p
 
 -- | A Go function that runs a Hago one, or an action, given to be exported:
 -- with slices for its lists, several results for a tuple, and Go's two

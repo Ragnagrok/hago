@@ -4,6 +4,7 @@
 module Hago.Lexer (Tok (..), Token (..), lexer, lexerWithEnd, layout, lexChar, keywords) where
 
 import Data.Char
+import qualified Data.IntMap as IM
 import Data.List (intercalate, isPrefixOf, sortOn)
 import Data.Ratio ((%))
 
@@ -98,13 +99,12 @@ lexerWithEnd src = lambdaCase . forallDots . labels . fieldDots . prefixMarks sr
                 '.' : r1 | base == 16, Just (f, r2) <- digits isD r1 -> (f, r2)
                 _ -> ("", rest)
               (ex, rest2) = maybe ("0", rest1) id (if base == 16 then expo "pP" rest1 else Nothing)
-              text = take (length s - length rest2) s
-           in if length rest2 == length rest
-                then emit (TInt (inBase base ds)) (length text) rest
-                else emit (TFloat (hexFloat ds frac (read ex))) (length text) rest2
+           in if width rest rest2 == 0
+                then emit (TInt (inBase base ds)) (width s rest) rest
+                else emit (TFloat (hexFloat ds frac (read ex))) (width s rest2) rest2
       | isDigit ch, Just (d, rest) <- digits isDigit s =
           let expoE = fmap (\(ds, r) -> ("e" ++ ds, r)) . expo "eE"
-              float text r = emit (TFloat (read text)) (length s - length r) r
+              float text r = emit (TFloat (read text)) (width s r) r
            in case rest of
                 '.' : r | Just (frac, rest') <- digits isDigit r ->
                   let mant = d ++ "." ++ frac
@@ -113,7 +113,7 @@ lexerWithEnd src = lambdaCase . forallDots . labels . fieldDots . prefixMarks sr
                         Nothing -> float mant rest'
                 _ -> case expoE rest of
                   Just (ex, rest'') -> float (d ++ ".0" ++ ex) rest''
-                  Nothing -> emit (TInt (read d)) (length s - length rest) rest
+                  Nothing -> emit (TInt (read d)) (width s rest) rest
       | ch == '\'' = case lexChar cs of
           Just (Just v, n, '\'' : rest) -> emit (TChar v) (n + 2) rest
           _ -> Left (pos ++ ": bad character literal")
@@ -163,6 +163,11 @@ lexerWithEnd src = lambdaCase . forallDots . labels . fieldDots . prefixMarks sr
           '\n' : rest -> multiline (l' + 1) 1 ('\n' : acc) rest
           x : rest -> multiline l' (c' + 1) (x : acc) rest
           [] -> Left (pos ++ ": unterminated string")
+    -- how many characters a number takes, given the text from it on and the
+    -- text after it, without going through the rest of the file: what both
+    -- begin with that could be a number's is as much longer in the first
+    width from after = numeric from - numeric after
+    numeric = length . takeWhile (\x -> isAlphaNum x || x `elem` "_.+-")
     -- an exponent after one of the letters, and after underscores as in GHC:
     -- e10, e+10, p-10, _e3; its digits, with a minus if it has one
     expo letters r = case dropWhile (== '_') r of
@@ -301,12 +306,11 @@ unescape = \case
 prefixMarks :: String -> [Token] -> [Token]
 prefixMarks src = map mark
   where
-    ls = map expandTabs (lines src)
+    ls = IM.fromDistinctAscList (zip [1 ..] (map expandTabs (lines src)))
     mark t
       | Just marked <- lookup (tokVal t) [(TVarSym "!", TKey "!"), (TKey "@", TTypeArg)]
-      , l <- tokLine t, l <= length ls
-      , let line = ls !! (l - 1)
-            before = if tokCol t > 1 then Just (line !! (tokCol t - 2)) else Nothing
+      , Just line <- IM.lookup (tokLine t) ls
+      , let before = if tokCol t > 1 then Just (line !! (tokCol t - 2)) else Nothing
             after = drop (tokCol t) line
       , maybe True (\b -> isSpace b || b `elem` "([,;{") before
       , a : _ <- after, not (isSpace a), a `notElem` ")]},;" =
