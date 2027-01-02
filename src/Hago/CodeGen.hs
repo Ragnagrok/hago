@@ -1062,6 +1062,7 @@ freshName base = do
 
 genStmts :: Ctx -> CExpr -> Gen [String]
 genStmts ctx e = case e of
+  CMatch [s] [row] _ | Just field <- fieldRead ctx row -> (\s' -> ["return " ++ field s']) <$> genExpr ctx s
   CMatch scruts rows _ -> genMatch genStmts ctx scruts rows
   CLet bs _ _ | Just _ <- lineOfMark bs -> let (m, body) = splitMark ctx e in atMark ctx m (`genStmts` body)
   CLet bs body _ -> do
@@ -1290,6 +1291,28 @@ genPats ctx ((s, p) : rest) k = patTest ctx s p >>= maybe (inside p) cond
     cond c = do
       body <- genPats ctx rest k
       pure (["if " ++ c ++ " {"] ++ body ++ ["}"])
+
+-- | A match that only reads a field of a struct, as p.x is: what makes the Go
+-- of it, s.F0, from the Go of the value. An expression of Go's, where a
+-- function called on the spot is one more for its compiler to take away.
+fieldRead :: Ctx -> CRow -> Maybe (String -> String)
+fieldRead ctx = \case
+  CRow [CPCon k _ subs] [] [(Nothing, b)]
+    | isStruct k, CVar x _ _ <- snd (splitMark ctx b) -> case [(i, q) | (i, q) <- zip [0 :: Int ..] subs, not (isWild q)] of
+        [(i, CPVar y _)] | x == y -> Just (\s -> operand s ++ ".F" ++ show i)
+        [(i, CPForce (CPVar y _))] | x == y -> Just (\s -> operand s ++ ".F" ++ show i ++ ".force()")
+        _ -> Nothing
+  _ -> Nothing
+  where
+    isStruct k = tupleArity k /= Nothing || case M.lookup k (progCons (cxProg ctx)) >>= \ci -> M.lookup (ciType ci) (cxUnboxed ctx) of
+      Just Plain -> True
+      _ -> False
+    isWild = \case
+      CPWild -> True
+      _ -> False
+    operand s
+      | all (\c -> isAlphaNum c || c `elem` "_.") s = s
+      | otherwise = "(" ++ s ++ ")"
 
 -- | A pattern that looks at nothing.
 looksAtNothing :: CPat -> Bool
@@ -1550,6 +1573,7 @@ genText ctx e = case e of
   CForce inner -> (++ ".force()") <$> genExpr ctx inner
   CDo _ _ r stmts -> genDo ctx r stmts
   CFrac x t _ -> pure (fracLit (zonk (progSubst (cxProg ctx)) t) x)
+  CMatch [s] [row] _ | Just field <- fieldRead ctx row -> field <$> genExpr ctx s
   CMatch _ _ t -> iife t
   CLet bs body _ | Just _ <- lineOfMark bs -> genExpr ctx body
   CLet _ _ t -> iife t
@@ -1988,6 +2012,16 @@ vectorAccess ctx fo targs as = case (fSymbol fo, as) of
         , "if " ++ vv ++ ".mu == nil && uint(" ++ iv ++ ") < uint(len(" ++ vv ++ ".xs)) {"
         , yv ++ " = " ++ vv ++ ".xs[" ++ iv ++ "]", "} else {", yv ++ " = rt_mvecReadSlow(" ++ vv ++ ", " ++ iv ++ ")", "}" ]
       , yv )
+  ("rt_mvecModify", [v, f, i]) -> do
+    vv <- freshName "v"
+    fv <- freshName "f"
+    iv <- freshName "i"
+    pure $ Just
+      ( [ vv ++ " := " ++ v, fv ++ " := " ++ f, iv ++ " := " ++ i
+        , "if " ++ vv ++ ".mu == nil && uint(" ++ iv ++ ") < uint(len(" ++ vv ++ ".xs)) {"
+        , vv ++ ".xs[" ++ iv ++ "] = " ++ fv ++ "(" ++ vv ++ ".xs[" ++ iv ++ "])"
+        , "} else {", "rt_mvecModify(" ++ vv ++ ", " ++ fv ++ ", " ++ iv ++ ")", "}" ]
+      , "struct{}{}" )
   _ -> pure Nothing
 
 -- | Whether a function from Go makes an action.

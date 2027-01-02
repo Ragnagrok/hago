@@ -2626,6 +2626,8 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       one is bound by the laws of a monad to what applies it, so there is none to make, and the n bodies go from 2.15 s to 0.49 (Go 0.27,
       Odin 0.16). The lexer went to the end of the file for the width of each number, which made a module of 2,000 functions take a
       minute, and now 6 s, in proportion to its length; `check.sh` checks one of 4,000.
+      A field is read with Go's dot, and not with a function called on the spot: half the Go of a program full of records, which compiles
+      in a sixth less. `modify` of a mutable vector is written in place, as `read` and `write` are: a million records go in half the time.
 - [ ] `hago lsp`: to rename a name, and to find where it is used.
 
 ## How to check
