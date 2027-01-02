@@ -2630,12 +2630,14 @@ What was left, decided one by one (2026-12-05); what Hago leaves out is in
       in a sixth less. `modify` of a mutable vector is written in place, as `read` and `write` are: a million records go in half the time.
 - [x] **An `Either` is not lost** (2027-01-02), as Odin has it: a line of a `do` that gives one, and an action given to `mapM_`, `>>` and
       their kind (`droppers`, in Hago.Typecheck), is an error, which says how to look at it and how to leave it out on purpose. It found
-      eleven places in the examples and the library, and four in Líf.
+      nineteen lines in the examples and the library, and four in Líf.
 - [x] Go that did not parse, for a loop over a map written in its header (`Map.mapKeysWith … (Map.singleton …)`): it goes in parentheses.
 - [x] **A vector read in a loop, `v !? i ?? 0`, makes nothing** (2027-01-02, from comparing with Julia): the product of two matrices of a
       thousand took 25.5 s and takes 0.8 s. `!?` went through an `Either` made from a Go error and two functions, and the second of `??`
       was a suspension at each step. A small function given a suspension is copied in the middle of an expression too (Hago.Inline),
       where its branch computes it, so no `m ?? x` makes one.
+- [ ] `MV.modify v (\p -> p {x = …}) i` copies the whole record there and back, which Go does in memory where it has more than four fields: 2.3 s for
+      200 million where writing the field takes 0.8.
 - [ ] `hago lsp`: to rename a name, and to find where it is used.
 
 ## How to check
